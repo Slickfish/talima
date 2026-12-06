@@ -51,9 +51,11 @@ the identity is ambient: the proxy attaches the tester's login to every
 request the tester's browser sends, so a page from another site that the
 tester opens could post to NEXUS as the tester (the verifier forged
 /kb/seed/offline?confirmed=true, /kb/trails/backfill/confirm?confirmed=true
-and /kairos/cycle with a plain form). NEXUS cannot compare Origin with its
-own origin: it reads no Host, and a proxy may rewrite it. The browser can,
-and says what it found in Sec-Fetch-Site (Chrome 76, Firefox 90, Safari 16.4
+and /kairos/cycle with a plain form). The rule does not compare Origin with
+the console's own origin: the Host rule (W16 part 4d) reads Host and refuses
+an Origin naming another host, but the scheme and the port the browser was
+served on are the proxy's to know. The browser knows them, and says what it
+found in Sec-Fetch-Site (Chrome 76, Firefox 90, Safari 16.4
 and later); the console's own fetches say `same-origin`. A client that is no
 browser (curl, the operator's scripts, the simulated UAT) sends neither
 header and is not refused. A browser too old to send Sec-Fetch-Site sends
@@ -75,10 +77,29 @@ each entry parsed as that middleware parses it. Under start.py's launch
 (`--no-proxy-headers`) the peer is the socket's own, and a real proxy's
 X-Forwarded-For names its client, never the proxy's own connection.
 
+THE HOST RULE, IN BOTH MODES (W16 part 4d, the operator's ruling of 28
+November; run/specs/W16.md E17 to E19). A web page whose host name an attacker
+rebinds to this machine is, to the browser, the console's own origin, and
+before part 4d nothing read `Host`: such a page fetched the console, took its
+session and wrote. So a request is answered only when it carries exactly one
+non-empty Host that names the instance, `localhost`, `127.0.0.1` or `[::1]`
+on the port the request arrived at (`scope["server"]`; a Host with no port is
+port 80), or an entry of `NEXUS_ALLOWED_HOSTS`, and every Origin it carries
+names the same (`null` names nothing). `HostGate` applies it to the console,
+outside the proxy-mode gate; the interceptor calls `host_refused` at the top
+of every request. `NEXUS_ALLOWED_HOSTS` is how a deployment behind Caddy or an
+identity proxy declares the names its clients use: `host[:port]` entries
+separated by commas, compared in lower case; a name with no port matches it
+on any port (behind a proxy the port is the published one, which this
+process cannot know), `name:port` that port only. An empty entry, a wildcard
+(`*`, or a name that begins with `.`), a scheme, a path, a user or a port
+outside 1 to 65535 is refused by name at startup, having opened nothing.
+
 THE HEADERS ARE READ IN ONE FUNCTION (D5): `read_request_headers`, one pass
 over `scope["headers"]` for the identity header, the forwarded-for entries
-the peer rule needs, and Sec-Fetch-Site and Origin for the cross-site step.
-No refusal echoes a presented login or origin, and nothing here logs one.
+the peer rule needs, Sec-Fetch-Site and Origin for the cross-site step,
+Host for the Host rule, and whether a proxy's header arrived (W16-B31). No refusal echoes a presented login, origin or host,
+and nothing here logs one.
 
 Standard library only, the shape of `backend/providers/backends.py`:
 `start.py` imports this before its dependency check.
@@ -112,6 +133,17 @@ ORIGIN = b"origin"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # The one Sec-Fetch-Site value a browser sends for a request from the console's own pages.
 SAME_ORIGIN = "same-origin"
+# W16-B31 — the headers a proxy adds to a request it relays, any value: a request that carries one came through a
+# proxy, even from a loopback peer (Caddy on the same host adds X-Forwarded-For by default), so it is not this
+# machine's own client. Every X-Forwarded-* header counts, whatever follows the prefix. The last two lines of the set
+# are the verifier's S12: names a CDN, a load balancer or a mesh adds (Envoy, Fastly, Cloudflare's CDN-Loop, an ingress's
+# X-Original-Forwarded-For). A relay that adds none of these (a TCP relay such as `ssh -L` or `socat`, or nginx's
+# `proxy_pass` with no forwarding header set) is not seen: THREAT_MODEL.md says so.
+RELAYED_HEADERS = frozenset({b"forwarded", b"via", b"x-real-ip", b"x-client-ip", b"true-client-ip",
+                             b"cf-connecting-ip",
+                             b"x-forwarded", b"forwarded-for", b"client-ip", b"x-cluster-client-ip", b"fastly-client-ip",
+                             b"x-original-forwarded-for", b"x-envoy-external-address", b"cdn-loop"})
+RELAYED_PREFIX = b"x-forwarded-"
 # W4's close (V6): HTTP's optional whitespace (RFC 9110, OWS: space and horizontal tab), the only
 # characters trimmed from the identity header's value and from NEXUS_OWNER_IDENTITY.
 OWS = " \t"
@@ -119,6 +151,14 @@ OWS = " \t"
 _FIELD_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 # A websocket is refused before it is accepted: close code 1008, policy.
 WEBSOCKET_REFUSED = 1008
+# W16 part 4d — the Host rule's setting, the header it reads, and the instance's own names, answered on the port a
+# request arrived at (a Host with no port is HTTP's default).
+HOSTS_SETTING = "NEXUS_ALLOWED_HOSTS"
+HOST = b"host"
+OWN_NAMES = frozenset({"localhost", "127.0.0.1", "[::1]"})
+DEFAULT_HTTP_PORT = 80
+_DNS_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*")
+_PORT = re.compile(r"[0-9]{1,5}")
 
 # The refusals: fixed sentences. None names a presented value.
 NOT_LOOPBACK = "unauthorized: proxy mode accepts a request only from a loopback peer"
@@ -135,6 +175,11 @@ CROSS_SITE = ("forbidden: proxy mode accepts a request that can change state (an
               "(Sec-Fetch-Site: same-origin); this one came from another site, or from a browser that does not say")
 # require_token's, in proxy mode, when no verdict is on the request.
 NO_ESTABLISHED = "unauthorized: no identity was established for this request (proxy mode)"
+# W16 part 4d — the Host rule's refusal, by name; like the others it names no presented value.
+HOST_REFUSAL = "host_not_allowed"
+HOST_REFUSED = ("forbidden: this request is addressed to a name that is not this instance's: its Host, or an Origin "
+                "it carries, names neither localhost, 127.0.0.1 nor [::1] on the port it arrived at, nor a name "
+                "NEXUS_ALLOWED_HOSTS declares; nothing was run")
 
 # GET /whoami's note, per mode.
 NOTES = {
@@ -160,6 +205,17 @@ class BadIdentityHeader(AuthConfigError):
     request could ever carry it."""
 
 
+class OwnerWithoutProxy(AuthConfigError):
+    """`NEXUS_OWNER_IDENTITY` is set and the mode is token (W16 part 7d). An owner's login is checked in proxy mode
+    only, so these settings name an owner and would admit whoever holds the token or the console's session."""
+
+
+class BadAllowedHosts(AuthConfigError):
+    """`NEXUS_ALLOWED_HOSTS` is not a closed list of `host[:port]` values
+    (W16 part 4d): an empty entry, a wildcard, a scheme, a path, a user or a
+    port outside 1 to 65535."""
+
+
 @dataclass(frozen=True)
 class IdentityConfig:
     """The three settings as the factory read them (Law 1: replaced, never
@@ -168,6 +224,8 @@ class IdentityConfig:
     mode: str
     header: str
     owner: "str | None"
+    # W16 part 4d — NEXUS_ALLOWED_HOSTS as read: (name in lower case, port or None) per entry, in order.
+    hosts: tuple = ()
 
     @property
     def is_proxy(self) -> bool:
@@ -202,10 +260,30 @@ def _header_name(environ) -> str:
 
 def auth_config_reason(environ=None) -> "str | None":
     """Why the factory would refuse these settings, else None: a mode NEXUS
-    does not know (named, with the two that exist), or, in proxy mode, an
-    identity header no request could carry. One text for start.py's checks
-    and the factory's exception."""
+    does not know (named, with the two that exist), in proxy mode an
+    identity header no request could carry, in token mode an owner (W16
+    part 7d: `owner_reason`), or a `NEXUS_ALLOWED_HOSTS` that
+    is not a closed list of host[:port] values (W16 part 4d). One text for
+    start.py's checks, the interceptor's and the factory's exception."""
     environ = os.environ if environ is None else environ
+    return _gate_reason(environ) or owner_reason(environ) or allowed_hosts_reason(environ)
+
+
+def owner_reason(environ=None) -> "str | None":
+    """Why an owner is refused in token mode, else None (W16 part 7d; the Essential Eight's multi-factor row).
+    NEXUS has no logins: an owner's login is the identity proxy's word, read in proxy mode alone. Token mode with
+    an owner set would name an owner and check none, which is the hosted profile without its gate: each of its
+    services declares its tester as its owner. The text names both settings and never the owner's value."""
+    environ = os.environ if environ is None else environ
+    if auth_mode_name(environ) == TOKEN and _trimmed(environ.get(OWNER_SETTING) or ""):
+        return (f"{OWNER_SETTING} is set and {MODE_SETTING} is {TOKEN}: an owner's login is checked only in "
+                f"{PROXY} mode, so this process would name an owner and answer whoever holds its token. Set "
+                f"{MODE_SETTING}={PROXY} behind an identity proxy (docs/DEPLOY.md), or unset {OWNER_SETTING}")
+    return None
+
+
+def _gate_reason(environ) -> "str | None":
+    """The mode's and the identity header's reason, else None."""
     name = auth_mode_name(environ)
     if name not in KNOWN_MODES:
         return (f"{MODE_SETTING}={environ.get(MODE_SETTING)!r} is not an auth mode NEXUS knows "
@@ -218,16 +296,126 @@ def auth_config_reason(environ=None) -> "str | None":
 
 def identity_config(environ=None) -> IdentityConfig:
     """The settings, read now (the factory's call, never an import's).
-    Raises `UnknownAuthMode` or `BadIdentityHeader` by name."""
+    Raises `UnknownAuthMode`, `BadIdentityHeader`, `OwnerWithoutProxy` or `BadAllowedHosts` by name."""
     environ = os.environ if environ is None else environ
-    reason = auth_config_reason(environ)
+    reason = _gate_reason(environ)
     if reason is not None and auth_mode_name(environ) not in KNOWN_MODES:
         raise UnknownAuthMode(reason)
     if reason is not None:
         raise BadIdentityHeader(reason)
+    owned = owner_reason(environ)
+    if owned is not None:
+        raise OwnerWithoutProxy(owned)
+    hosts_reason = allowed_hosts_reason(environ)
+    if hosts_reason is not None:
+        raise BadAllowedHosts(hosts_reason)
     # The owner is trimmed as the header's value is, spaces and tabs only (V6), so the two compare exactly.
     return IdentityConfig(mode=auth_mode_name(environ), header=_header_name(environ),
-                          owner=_trimmed(environ.get(OWNER_SETTING) or "") or None)
+                          owner=_trimmed(environ.get(OWNER_SETTING) or "") or None,
+                          hosts=tuple(_authority(entry) for entry in _host_entries(environ)))
+
+
+# ---------------------------------------------------------------------------
+# W16 part 4d — the names a request may be addressed to
+# ---------------------------------------------------------------------------
+
+def _authority(text: str) -> "tuple[str, int | None] | None":
+    """`host[:port]` as a Host header or a declared entry writes it, as (the name in lower case, the port or None);
+    None when it is not one. The name is an IPv6 address in brackets, an IPv4 address or a DNS name (ASCII letters,
+    digits and hyphens, in dot-separated labels); the port is 1 to 65535, in ASCII digits."""
+    value = text.strip(OWS).lower()
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 0:
+            return None
+        name, rest = value[:end + 1], value[end + 1:]
+        try:
+            ipaddress.IPv6Address(name[1:-1])
+        except ValueError:
+            return None
+    else:
+        name, colon, port = value.partition(":")
+        rest = colon + port
+        if not _DNS_NAME.fullmatch(name):
+            return None
+    if not rest:
+        return name, None
+    if not rest.startswith(":") or not _PORT.fullmatch(rest[1:]) or not 1 <= int(rest[1:]) <= 65535:
+        return None
+    return name, int(rest[1:])
+
+
+def _host_entries(environ) -> list:
+    """NEXUS_ALLOWED_HOSTS's entries as written, each stripped of spaces and tabs; [] when unset or blank."""
+    raw = environ.get(HOSTS_SETTING) or ""
+    return [] if not raw.strip(OWS) else [entry.strip(OWS) for entry in raw.split(",")]
+
+
+def allowed_hosts_reason(environ=None) -> "str | None":
+    """Why NEXUS_ALLOWED_HOSTS is refused, by name, else None (unset or blank declares no name)."""
+    environ = os.environ if environ is None else environ
+    raw = environ.get(HOSTS_SETTING)
+    for entry in _host_entries(environ):
+        why = None
+        if not entry:
+            why = "an empty entry (two commas together, or one at an end)"
+        elif "*" in entry or entry.startswith("."):
+            why = f"{entry!r} is a wildcard; each name is declared on its own"
+        elif "://" in entry or "/" in entry or "@" in entry:
+            why = f"{entry!r} is not host[:port]: no scheme, path or user"
+        elif _authority(entry) is None:
+            why = f"{entry!r} is not host[:port]: a name or an address, and a port from 1 to 65535"
+        if why:
+            return (f"{HOSTS_SETTING}={raw!r} is not a closed list of host[:port] values separated by commas: "
+                    f"{why}")
+    return None
+
+
+def allowed_hosts(environ=None) -> tuple:
+    """NEXUS_ALLOWED_HOSTS as the rule reads it, each entry `name` or `name:port` in lower case, in order; raises
+    `BadAllowedHosts` by name."""
+    environ = os.environ if environ is None else environ
+    reason = allowed_hosts_reason(environ)
+    if reason is not None:
+        raise BadAllowedHosts(reason)
+    return tuple(name if port is None else f"{name}:{port}"
+                 for name, port in (_authority(entry) for entry in _host_entries(environ)))
+
+
+def _origin_authority(origin: str) -> "tuple[str, int | None] | None":
+    """An Origin's `host[:port]`, or None: `null`, a scheme that is not http or https, or anything with a path."""
+    scheme, sep, rest = origin.strip(OWS).partition("://")
+    if not sep or scheme.lower() not in ("http", "https") or not rest or "/" in rest or "@" in rest:
+        return None
+    return _authority(rest)
+
+
+def _arrived_at(scope) -> "int | None":
+    """The port the request arrived at (`scope["server"]`), or None: a Unix socket, or no server address."""
+    server = scope.get("server")
+    if not isinstance(server, (tuple, list)) or len(server) != 2:
+        return None
+    port = server[1]
+    return port if isinstance(port, int) and not isinstance(port, bool) else None
+
+
+def _names_the_instance(authority, port, hosts) -> bool:
+    if authority is None:
+        return False
+    name, given = authority
+    if name in OWN_NAMES and port is not None and (DEFAULT_HTTP_PORT if given is None else given) == port:
+        return True
+    return any(name == declared and (fixed is None or fixed == given) for declared, fixed in hosts)
+
+
+def host_refused(config: IdentityConfig, scope) -> bool:
+    """Whether the Host rule refuses this request: anything but exactly one Host naming the instance, or an Origin
+    that does not (W16 part 4d). Read through `read_request_headers`, like every request header."""
+    headers = read_request_headers(scope, config.header_key)
+    port = _arrived_at(scope)
+    if len(headers.host) != 1 or not _names_the_instance(_authority(headers.host[0]), port, config.hosts):
+        return True
+    return not all(_names_the_instance(_origin_authority(o), port, config.hosts) for o in headers.origin)
 
 
 # ---------------------------------------------------------------------------
@@ -261,8 +449,10 @@ def is_loopback_address(host: str) -> bool:
 
 
 def is_loopback_peer(client) -> bool:
-    """A loopback address with a real port (1 to 65535): a rewritten peer
-    carries port 0, and no socket does."""
+    """A loopback address with a real port (1 to 65535): port 0 is no
+    socket's. A peer uvicorn rewrote from X-Forwarded-For keeps the port its
+    entry names (0.54.0, `_forwarded_address` below), so the rules that need
+    to know of a rewrite read the request's headers too."""
     peer = _peer(client)
     return peer is not None and 0 < peer[1] <= 65535 and is_loopback_address(peer[0])
 
@@ -304,22 +494,31 @@ class RequestHeaders:
     the spaces and tabs around it are trimmed), the addresses its
     X-Forwarded-For entries name, and, for the cross-site step (W4's close),
     every Sec-Fetch-Site value in arrival order (each trimmed as a field
-    value is) and every Origin value, as they came. An absent header is ()."""
+    value is) and every Origin value, as they came; and, for the Host rule
+    (W16 part 4d), every Host value as it came. An absent header is ().
+    `relayed` (W16-B31): whether any header a proxy adds arrived
+    (RELAYED_HEADERS, or a name beginning X-Forwarded-)."""
     identity: "str | None"
     forwarded: frozenset
     fetch_site: tuple = ()
     origin: tuple = ()
+    host: tuple = ()
+    relayed: bool = False
 
 
 def read_request_headers(scope, header_key: bytes) -> RequestHeaders:
-    """THE one function that reads a request's headers in proxy mode (D5):
-    one pass over the ASGI scope's header list, for the identity header
-    (`header_key`, lower case), the forwarded-for entries, Sec-Fetch-Site and
-    Origin. Nothing else in the backend but the bearer's `require_token`
-    reads a request's headers (tests/test_w4_identity.py, I7)."""
-    identity_values, forwarded_values, fetch_site, origin = [], [], [], []
+    """THE one function that reads a request's headers (D5): one pass over
+    the ASGI scope's header list, for the identity header (`header_key`,
+    lower case), the forwarded-for entries, Sec-Fetch-Site, Origin and, for
+    the Host rule in both modes, Host. Nothing else in the backend but the
+    bearer's `require_token` reads a request's headers
+    (tests/test_w4_identity.py, I7)."""
+    identity_values, forwarded_values, fetch_site, origin, host = [], [], [], [], []
+    relayed = False
     for name, value in scope.get("headers") or ():
         name = bytes(name).lower()
+        if name in RELAYED_HEADERS or name.startswith(RELAYED_PREFIX):
+            relayed = True
         if name == header_key:
             identity_values.append(bytes(value))
         if name == FORWARDED_FOR:
@@ -328,6 +527,8 @@ def read_request_headers(scope, header_key: bytes) -> RequestHeaders:
             fetch_site.append(_trimmed(bytes(value).decode("latin-1")))
         if name == ORIGIN:
             origin.append(bytes(value).decode("latin-1"))
+        if name == HOST:
+            host.append(bytes(value).decode("latin-1"))
     identity = None
     if len(identity_values) == 1:
         try:
@@ -337,7 +538,19 @@ def read_request_headers(scope, header_key: bytes) -> RequestHeaders:
     entries = ", ".join(forwarded_values).split(",") if forwarded_values else []
     return RequestHeaders(identity=identity,
                           forwarded=frozenset(_forwarded_address(e.strip()) for e in entries),
-                          fetch_site=tuple(fetch_site), origin=tuple(origin))
+                          fetch_site=tuple(fetch_site), origin=tuple(origin), host=tuple(host), relayed=relayed)
+
+
+def is_local_console_client(scope) -> bool:
+    """W16-B31 — whether a request comes from this machine's own client: a loopback peer with a real port (1 to
+    65535; port 0 is no socket's) whose request carries none of the headers a proxy adds (`RELAYED_HEADERS`, or any
+    X-Forwarded-*). A peer uvicorn's proxy-headers middleware rewrote from X-Forwarded-For keeps the port its entry
+    names (0.54.0: `127.0.0.1:5555` arrives as ('127.0.0.1', 5555)); it is not local because that header stays in
+    the request. Only such a client is given the console's session by its pages; a client beyond loopback is asked
+    for the token. Read through the one reader of a request's headers (D5)."""
+    if not is_loopback_peer(scope.get("client")):
+        return False
+    return not read_request_headers(scope, DEFAULT_HEADER.lower().encode()).relayed
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +621,41 @@ async def _refuse(send, refusal: Refusal) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
+async def _refuse_host(send) -> None:
+    body = json.dumps({"refused": HOST_REFUSAL, "detail": HOST_REFUSED}, separators=(",", ":")).encode("utf-8")
+    await send({"type": "http.response.start", "status": 403,
+                "headers": [(b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode("ascii"))]})
+    await send({"type": "http.response.body", "body": body})
+
+
+class HostGate:
+    """The Host rule's gate for the console (W16 part 4d), in both modes: pure ASGI, outside the proxy-mode gate,
+    the session and every route, inside the security headers, so its refusal carries them. `lifespan` passes
+    through; an `http` request the rule refuses is answered 403 `{"refused": "host_not_allowed", "detail": ...}`
+    and runs nothing; a `websocket` it refuses is closed before it is accepted; any other scope type is refused by
+    raising. /health and /healthz are no exception: a container's healthcheck asks by the instance's own name."""
+
+    def __init__(self, app, config: IdentityConfig):
+        self.app = app
+        self.config = config
+
+    async def __call__(self, scope, receive, send):
+        kind = scope.get("type")
+        if kind == "lifespan":
+            await self.app(scope, receive, send)
+            return
+        if kind not in ("http", "websocket"):
+            raise RuntimeError(f"HostGate refuses an ASGI scope type it does not know: {kind!r}")
+        if host_refused(self.config, scope):
+            if kind == "websocket":
+                await send({"type": "websocket.close", "code": WEBSOCKET_REFUSED})
+            else:
+                await _refuse_host(send)
+            return
+        await self.app(scope, receive, send)
+
+
 class IdentityGate:
     """The proxy-mode gate: pure ASGI, not `BaseHTTPMiddleware`, because
     `/chat` streams. `lifespan` passes through; an `http` request is decided
@@ -443,10 +691,12 @@ class IdentityGate:
         await self.app(scope, receive, send)
 
 
-__all__ = ["AuthConfigError", "BadIdentityHeader", "CROSS_SITE", "DEFAULT_HEADER", "EXIT_AUTH_CONFIG",
-           "EstablishedIdentity", "HEADER_SETTING", "IdentityConfig", "IdentityGate", "KNOWN_MODES",
+__all__ = ["AuthConfigError", "BadAllowedHosts", "BadIdentityHeader", "CROSS_SITE", "DEFAULT_HEADER",
+           "EXIT_AUTH_CONFIG", "EstablishedIdentity", "HEADER_SETTING", "HOSTS_SETTING", "HOST_REFUSAL",
+           "HOST_REFUSED", "HostGate", "IdentityConfig", "IdentityGate", "KNOWN_MODES", "OWN_NAMES",
+           "allowed_hosts", "allowed_hosts_reason", "host_refused",
            "MODE_SETTING", "NOTES", "NO_ESTABLISHED", "NO_IDENTITY", "NOT_LOOPBACK", "NOT_OWNER", "OPEN_PATHS",
-           "OWNER_NOT_SET", "OWNER_SETTING", "PROXY", "REWRITTEN", "Refusal", "RequestHeaders", "SAFE_METHODS",
+           "OWNER_NOT_SET", "OWNER_SETTING", "OwnerWithoutProxy", "owner_reason", "PROXY", "REWRITTEN", "Refusal", "RequestHeaders", "SAFE_METHODS",
            "SCOPE_KEY", "TOKEN", "UnknownAuthMode", "auth_config_reason", "auth_mode_name", "decide",
-           "identity_config", "identity_on_scope", "is_cross_site", "is_loopback_address", "is_loopback_peer",
-           "read_request_headers"]
+           "identity_config", "identity_on_scope", "is_cross_site", "is_local_console_client",
+           "is_loopback_address", "is_loopback_peer", "read_request_headers", "RELAYED_HEADERS", "RELAYED_PREFIX"]

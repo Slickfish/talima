@@ -6,6 +6,9 @@
     python nexus_verify.py --action ACTION.json [--identity ...]   (a governed action's receipt, W10b)
     python nexus_verify.py --chain CHAIN.json [--identity ...]     (a chain document, W11d)
     any of them with --tsa-cert AUTHORITY.pem to check the anchor receipts it carries
+    any of them with --strict to refuse the two older forms no conforming producer writes (docs/TALIMA_SPEC.md,
+        Appendix A): a layout-1 block, and a record sealed as its bare hash and bound later. What --strict
+        accepts is what conforms, as far as a document shows (W16 part 5c)
 
 One file, the Python standard library only, and no NEXUS import: it runs with
 nothing but the credential, the instance's published identity (the body of
@@ -45,30 +48,39 @@ Checked, and the name each failure carries:
                         the key was active for (a period is blocks, from the one that
                         announced the key to the one where the next key took over; a
                         signature made at issue is held to the period's end only)
+  signature_by_revoked_key   (specification 1.1) a signature by a key the key list says is revoked
+                        from that block or an earlier one, made as the block was appended or at issue
+  revocation_mismatch   (1.1) a revocation the key list states does not hash to its record hash
+  revocation_not_sealed (1.1, --chain) a revocation the key list states in a block the document shows
+                        is not a leaf of that block's revocation root
+  revocation_unstated   (1.1, --chain) a block seals a revocation the key list does not state for it:
+                        the identity is older than the chain, or leaves a revocation out
   key_unpinned          no --identity or --key was given
   malformed             input that is not a credential, a receipt or a chain document of this version, or
                         that section 3 of docs/TALIMA_SPEC.md refuses: as it is read, a NaN or a number
                         past every float, a name given twice in one object, half of a character pair;
-                        where it is decoded, a byte string not in lower-case hexadecimal; and a member of
-                        the document's own structure typed as an integer that is not one
+                        where it is decoded, a byte string not in lower-case hexadecimal; a member of
+                        the document's own structure typed as an integer that is not one; and a key's
+                        `revocations` (1.1) that is not a list of objects, each with its two blocks
   record_malformed      (W11d, docs/TALIMA_SPEC.md section 4) the record commits no field of a core name, a
                         disclosed core field is of another type, or a disclosed field states its default
   record_mismatch       every field is disclosed, and together they do not hash to the record's hash
   block_malformed       a block's header lacks a member, has one of another type, states a default, or
                         seals a tree of no leaves under another root than the empty one; or the block is
-                        labelled a layout its document does not rest on (a proof: 2, or the older 1; a
-                        binding, a receipt and a chain: 2)
+                        labelled a layout its document does not rest on (a proof: 2, or the older 1, which
+                        --strict refuses; a binding, a receipt and a chain: 2)
   key_id_mismatch       a signature's key id is not the SHA-256 of the public key listed under it
   index_gap             (--chain) the blocks' indices do not run in order with none missing
   chain_link_broken     (--chain) a block's previous hash is not the hash of the block before it, block
                         0's is not 64 zeros, or a later block's is
   roots_mismatch        (--chain) the leaves listed for a root are not the leaves that root is over
-  leaf_malformed        (--chain) a listed leaf is not as long as its root's leaves are
+  leaf_malformed        (--chain) a listed leaf is not as long as its root's leaves are (a revocation
+                        leaf, 1.1, is 32 bytes; under --strict a lineage leaf is 64, never the bare hash)
   lineage_id_mismatch   the proof names a record, and the credential does not disclose that name
 
 Said in a note, which changes no verdict:
   signed_at_issue       a block's signature was made when the document was issued, not as the block was
-                        appended
+                        appended: the block was appended unsigned, or a revocation withdrew its own (1.1)
   record_recomputed     every field is disclosed, and together they hash to the record's hash
   accountable           (--action) the accountable identity: disclosed, or committed and not shown
   action                (--action) what the action was, and what kind of evidence its record is
@@ -77,7 +89,8 @@ Said in a note, which changes no verdict:
   no_anchor             --tsa-cert was given and a block carries no anchor
   partial_chain         (--chain) the document begins after block 0; nothing before it is checked
   leaves_not_listed     (--chain) some roots list no leaves here, and are taken as sealed
-  bare_hash_leaves      (--chain) a block sealed a record as its bare hash, the older form
+  bare_hash_leaves      (--chain) a block sealed a record as its bare hash, the older form (under --strict
+                        it is the failure leaf_malformed, not a note)
 """
 from __future__ import annotations
 
@@ -330,8 +343,10 @@ GENESIS_HASH = "0" * 64
 EMPTY_ROOT = hashlib.sha256(b"").hexdigest()        # M-MRK-1: the root of no leaves
 # Section 7: what a leaf under each root is, in bytes. A root this table does not name has leaves of any length.
 # A `lineage` leaf of 32 bytes is the older form (Appendix A): a record sealed as its bare hash and bound later.
-LEAF_BYTES = {"lineage": (64, 32), "binding": (64,), "commit": (32,), "action": (32,)}
+# Specification 1.1 names a sixth root: `revocation`, each leaf one 32-byte revocation record hash (section 8).
+LEAF_BYTES = {"lineage": (64, 32), "binding": (64,), "commit": (32,), "action": (32,), "revocation": (32,)}
 CHAIN = "nexus.chain"
+REVOCATION_FIELDS = ("key_id", "from_block", "reason", "revoked_at")       # M-REV-1: the record, and no more
 
 
 def _is(kind: str, value) -> bool:
@@ -421,16 +436,99 @@ def _sealed_list(block) -> list:
     return hashes
 
 
+def _revocations_problem(where: str, key: dict) -> "str | None":
+    """Specification 1.1: why a key entry's `revocations` is not a list of revocations, each an object that
+    states the block it withdraws from and the block that sealed it, as integers; None when it is, or is absent.
+    Its other members are held where they are compared (`revocation_mismatch`)."""
+    if "revocations" not in key:
+        return None
+    listed = key["revocations"]
+    if not isinstance(listed, list):
+        return f"revocations in {where} is not a list"
+    for n, revocation in enumerate(listed):
+        if not isinstance(revocation, dict):
+            return f"revocations[{n}] in {where} is not an object"
+        for name in ("from_block", "in_block"):
+            if not _is("integer", revocation.get(name)) or revocation[name] < 0:
+                return f"{name} in revocations[{n}] of {where} is not a block index"
+    return None
+
+
 def _keys_problem(keys) -> "str | None":
     """The same for the key list the signatures are checked against, the pinned identity's included."""
     if not isinstance(keys, list):
         return "the key list is not a list"
     for n, key in enumerate(keys):
-        why = _not_integers(f"key {n} of the list", key, PERIOD, True) if isinstance(key, dict) \
+        why = (_not_integers(f"key {n} of the list", key, PERIOD, True) or
+               _revocations_problem(f"key {n} of the list", key)) if isinstance(key, dict) \
             else f"key {n} of the list is not an object"
         if why:
             return why
     return None
+
+
+def _revocation_hash(record: dict) -> str:
+    """M-REV-1: a revocation's hash, over its four members and nothing it is carried with."""
+    return _canonical_hash({name: record[name] for name in REVOCATION_FIELDS})
+
+
+def _revoked_from(periods: list) -> "int | None":
+    """The first block a key's signature is not taken for: the least `from_block` among the revocations its
+    entries state. A revocation is never withdrawn, so the least one holds. None for a key with none."""
+    blocks = [r["from_block"] for k in periods for r in k.get("revocations") or []]
+    return min(blocks) if blocks else None
+
+
+def _check_revocation_hashes(keys: list, failures: list) -> None:
+    """M-REV-1, on the key list itself: each revocation it states hashes to the record hash stated with it. A
+    key with several periods states its revocations in each; one is named once."""
+    seen = set()
+    for key in keys:
+        for revocation in key.get("revocations") or []:
+            stated = revocation.get("record_hash")
+            try:
+                made = _revocation_hash({**revocation, "key_id": key.get("key_id")})
+            except (KeyError, TypeError, ValueError):
+                made = None
+            mark = (key.get("key_id"), revocation["from_block"], revocation["in_block"], str(stated))
+            if (made is None or made != stated) and mark not in seen:
+                seen.add(mark)
+                failures.append(f"revocation_mismatch: the revocation the key list states in block "
+                                f"{revocation['in_block']} (from block {revocation['from_block']}) does not hash "
+                                "to its record hash")
+
+
+def _check_revocations(blocks: list, keys: list, failures: list) -> None:
+    """Specification 1.1, a chain document held to the key list's revocations. M-REV-2: a revocation stated in
+    a block the document shows is a leaf of that block's `revocation` root. M-REV-3: every revocation such a
+    block seals is one the key list states for it, so an identity taken before a revocation, or one that leaves
+    it out, verifies nothing against the chain that holds it. Where a block's revocation leaves are not listed,
+    its root's size is held instead: it is in the header, under the block's hash."""
+    shown = {b.get("index"): b for b in blocks if isinstance(b.get("header"), dict)
+             and isinstance(b["header"].get("roots"), dict)}
+    stated: dict = {}
+    for key in keys:
+        for revocation in key.get("revocations") or []:
+            stated.setdefault(revocation["in_block"], set()).add(str(revocation.get("record_hash")))
+    for index in sorted(shown):
+        block = shown[index]
+        entry = block["header"]["roots"].get("revocation")
+        sealed = entry.get("size") if isinstance(entry, dict) and _is("integer", entry.get("size")) else 0
+        leaves = (block.get("leaves") or {}).get("revocation") if isinstance(block.get("leaves"), dict) else None
+        here = stated.get(index, set())
+        if isinstance(leaves, list):
+            absent = sorted(here - set(leaves))
+            unstated = [leaf for leaf in leaves if leaf not in here]
+        else:
+            absent = sorted(here)[:max(0, len(here) - sealed)]
+            unstated = [None] * max(0, sealed - len(here))
+        if absent:
+            failures.append(f"revocation_not_sealed: the key list states {len(absent)} revocation(s) in block "
+                            f"{index} that {'its revocation root is not over' if entry else 'seals none'}")
+        if unstated:
+            failures.append(f"revocation_unstated: block {index} seals {len(unstated)} revocation(s) the key list "
+                            "does not state for it: the identity is older than this chain, or leaves a "
+                            "revocation out. Take the producer's identity again")
 
 
 def _header_problem(header) -> "str | None":
@@ -791,6 +889,7 @@ def _check_signatures(signatures: list, blocks: list, keys: list, failures: list
     if why:
         failures.append(f"malformed: {why}")
         return covered
+    _check_revocation_hashes(keys, failures)
     for sig in signatures:
         index = sig.get("block_index")
         block = next((b for b in blocks if b.get("index") == index and b.get("block_hash") == sig.get("block_hash")),
@@ -812,14 +911,22 @@ def _check_signatures(signatures: list, blocks: list, keys: list, failures: list
             failures.append(f"signature_invalid: block {index}'s signature does not verify")
             continue
         at = int(index)
+        cut = _revoked_from(periods)
+        if cut is not None and at >= cut:           # M-KEY-3 (1.1): `seal` or `issue`, whenever it was made
+            failures.append(f"signature_by_revoked_key: block {index}'s signature is by a key that the key list "
+                            f"it was checked against says is revoked from block {cut}. A revoked key's word is "
+                            "not taken for that block or any after it, whenever the signature was made; its "
+                            "producer signs such a block at issue with the key in force")
+            continue
         if sig.get("signed") == "issue":
             # Made when the credential was issued, over a block appended before its instance signed blocks: the
             # key must still have been active once that block existed, so the block falls before its range closed.
             if not any(k.get("until_block") is None or at < k["until_block"] for k in periods):
                 failures.append(_outside(at, True, periods))
                 continue
-            notes.append(f"signed_at_issue: block {index} was sealed before its instance signed blocks; "
-                         "its signature was made when the credential was issued")
+            notes.append(f"signed_at_issue: block {index}'s signature was made when the document was issued, "
+                         "not as the block was appended: the block was appended unsigned, or a revocation "
+                         "withdrew its own signature")
         else:                                       # `seal`, or any other label or none: the strict reading
             anywhere = any(_start(k) is None and k.get("until_block") is None for k in periods)
             inside = any(_start(k) is not None and _start(k) <= at
@@ -860,12 +967,18 @@ def _check_anchors(anchors: list, blocks: list, tsa_cert, failures: list, notes:
 
 UNPINNED = ("key_unpinned: no --identity or --key was given, so the signatures were checked against the keys this "
             "document lists itself, which says nothing about who sealed it")
+# W16 part 5c — said with each of the two forms --strict refuses (verify_credential, verify_chain).
+OLDER_FORM = ("the older form (docs/TALIMA_SPEC.md, Appendix A), which a conforming producer does not write and "
+              "--strict refuses")
 
 
-def verify_credential(credential: dict, keys=None, tsa_cert=None) -> dict:
+def verify_credential(credential: dict, keys=None, tsa_cert=None, older_forms: bool = True) -> dict:
     """`{"verified": bool, "failures": [...], "notes": [...], "disclosed": {...}}`.
     `keys` is the pinned key list (`/identity`'s `keys`); None checks the
-    signatures against the credential's own list and fails `key_unpinned`."""
+    signatures against the credential's own list and fails `key_unpinned`.
+    `older_forms=False` is `--strict`: Appendix A's two older forms are
+    refused, a layout-1 block (`block_malformed`) and a leaf that is the
+    record's bare hash, with or without its binding (`leaf_mismatch`)."""
     failures, notes = [], []
     try:
         _strict(credential, "credential")
@@ -901,6 +1014,9 @@ def verify_credential(credential: dict, keys=None, tsa_cert=None) -> dict:
                     _hex(element)
         for sealed in _sealed_list(proof.get("block")):          # and a layout-1 block's sealed list, read the same
             _hex(sealed)
+        if not older_forms and ("binding" in proof or len(proof.get("leaf") or "") != 128):
+            failures.append("leaf_mismatch: the leaf is the record's bare hash, bound to its commitment root later: "
+                            + OLDER_FORM)
         why = verify_proof(proof)
         if why:
             failures.append(why)
@@ -920,9 +1036,10 @@ def verify_credential(credential: dict, keys=None, tsa_cert=None) -> dict:
             keys = credential.get("keys") or []
             failures.append(UNPINNED)
         blocks = [proof["block"]] + ([proof["binding"]["block"]] if "binding" in proof else [])
-        if blocks[0].get("layout") not in (1, 2):
+        if blocks[0].get("layout") not in ((1, 2) if older_forms else (2,)):
             failures.append(f"block_malformed: block {blocks[0].get('index')}: a proof rests on a layout-2 block, "
-                            "or on the older layout 1")
+                            + ("or on the older layout 1" if older_forms or blocks[0].get("layout") != 1 else
+                               "and this one is layout 1: " + OLDER_FORM))
         if len(blocks) == 2 and blocks[1].get("layout") != 2:   # W8's check reads its header whatever it is called
             failures.append(f"block_malformed: block {blocks[1].get('index')}: a binding rests on a layout-2 block")
         _distinct(blocks, failures)
@@ -1059,11 +1176,13 @@ def verify_action(receipt: dict, keys=None, tsa_cert=None) -> dict:
                 "action": None}
 
 
-def verify_chain(document: dict, keys=None, tsa_cert=None) -> dict:
+def verify_chain(document: dict, keys=None, tsa_cert=None, older_forms: bool = True) -> dict:
     """W11d (docs/TALIMA_SPEC.md, section 11) — a chain document: each block's header and hash, the indices in
     order, each link and block 0's, each root whose leaves are listed, and a signature for every block. What it
     proves: these blocks are one chain, sealed by the key pinned. Not that the chain is the producer's whole
-    chain (a document may begin after block 0, and says so), and not when, until an anchor verifies."""
+    chain (a document may begin after block 0, and says so), and not when, until an anchor verifies.
+    `older_forms=False` is `--strict`: a listed `lineage` leaf that is a bare hash is refused (`leaf_malformed`)
+    where it is otherwise said in a note."""
     failures, notes = [], []
     out = {"blocks": 0, "first_index": None, "head": None}
     try:
@@ -1107,9 +1226,12 @@ def verify_chain(document: dict, keys=None, tsa_cert=None) -> dict:
                     continue
                 leaves = [_hex(x) for x in block["leaves"][name]]
                 listed += 1
-                if name in LEAF_BYTES and any(len(leaf) not in LEAF_BYTES[name] for leaf in leaves):
+                lengths = (64,) if name == "lineage" and not older_forms else LEAF_BYTES.get(name)
+                if lengths and any(len(leaf) not in lengths for leaf in leaves):
+                    bare = lengths != LEAF_BYTES[name] and all(len(leaf) in LEAF_BYTES[name] for leaf in leaves)
                     failures.append(f"leaf_malformed: block {index} lists a {name} leaf that is not "
-                                    f"{' or '.join(str(n) for n in LEAF_BYTES[name])} bytes")
+                                    f"{' or '.join(str(n) for n in lengths)} bytes"
+                                    + (": a record sealed as its bare hash, " + OLDER_FORM if bare else ""))
                     continue
                 if name == "lineage" and any(len(leaf) == 32 for leaf in leaves):
                     notes.append(f"bare_hash_leaves: block {index} sealed a record as its bare hash, the older "
@@ -1129,6 +1251,8 @@ def verify_chain(document: dict, keys=None, tsa_cert=None) -> dict:
             keys = document.get("keys") or []
             failures.append(UNPINNED)
         _distinct(blocks, failures)
+        if _keys_problem(keys) is None:             # a key list that does not read is named by the signatures' check
+            _check_revocations(blocks, keys, failures)
         covered = _check_signatures(document.get("signatures") or [], blocks, keys, failures, notes)
         for b in blocks:
             if b.get("block_hash") not in covered:
@@ -1234,6 +1358,9 @@ def main(argv=None, name=None) -> int:
     pin.add_argument("--key", help="one public key, 64 hex characters, active at any time")
     ap.add_argument("--tsa-cert", help="the time-stamping authority's certificate (PEM or DER), to check anchors")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
+    ap.add_argument("--strict", action="store_true",
+                    help="refuse the two older forms no conforming producer writes (docs/TALIMA_SPEC.md, Appendix "
+                         "A): what this mode accepts is what conforms")
     args = ap.parse_args(argv)
     if args.key is not None:
         args.key = _typed(args.key)
@@ -1276,10 +1403,10 @@ def main(argv=None, name=None) -> int:
             print(json.dumps({"verified": False, "failures": [f"malformed: {type(e).__name__}: {e}"], "notes": []},
                              sort_keys=True, indent=2))
         return 2
-    result = (verify_chain(document, keys, tsa_cert) if args.chain
+    result = (verify_chain(document, keys, tsa_cert, older_forms=not args.strict) if args.chain
               else verify_action(document, keys, tsa_cert) if args.action
               else verify_reveal(document, content, args.salt, keys, tsa_cert) if args.reveal
-              else verify_credential(document, keys, tsa_cert))
+              else verify_credential(document, keys, tsa_cert, older_forms=not args.strict))
     if args.json:
         print(json.dumps(result, sort_keys=True, indent=2))
     else:

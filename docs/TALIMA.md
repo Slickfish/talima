@@ -28,6 +28,15 @@ verifier holds each (a chain's rules where a chain is shown, a record's as far a
 key's period as far as a signature's label allows): the project's tests break each rule in turn, in a second producer written from the specification alone (`conformance/minimal_producer.py`,
 the Python standard library only), and require the failure the specification names.
 
+A producer conforms when `talima-verify --strict` accepts what it emits. Without `--strict` the verifier also
+accepts two older forms that stores from before version 1 hold and no conforming producer writes (a layout-1
+block, and a record sealed as its bare hash and bound later); with it, each is refused by name.
+
+Version 1.1 adds one thing, a key's revocation: a producer withdraws a key's word from a block on, its chain seals
+the record, its identity states it, and a verifier takes no signature by that key for that block or a later one.
+A document of version 1 is unchanged by it, and every document still says `"version": 1`. A verifier made for
+version 1 passes over a revocation, so an identity that states one is for a verifier of 1.1.
+
 ## The rule
 
 *v1 identifiers keep the `nexus.*` spelling; a later version may add `talima.*` identifiers, and every verifier then

@@ -71,6 +71,20 @@ def health_timeout() -> httpx.Timeout:
     return httpx.Timeout(DEFAULT_HEALTH_TIMEOUT, connect=probe_connect_timeout())
 
 
+def after_answer_timeout() -> httpx.Timeout:
+    """The budget of a read made of a model server that has just answered: W0b's digest and version reads, which
+    follow the answering stream. The server is there, so the connect is given the whole budget, not the probes'.
+
+    The probes' short connect (`probe_connect_timeout()`, R.2) is for a server that may not be there. The HTTP
+    client starts a name's second address one stagger after its first (anyio's `happy_eyeballs_delay`, 0.25 s), so
+    that budget, at its default, expires as the second attempt begins. Where `localhost` is `::1` first, the
+    daemon listens on 127.0.0.1 alone and a closed port is not refused at once (Windows: R.2's 2.45 s), both reads
+    ended `ConnectTimeout` on every turn and no record carried a digest, though the model had answered on the same
+    URL (the operator's question of 4 December; tests/test_digest_read_budget.py). The probes keep their budget:
+    its default is R.2's ratchet and a ruling of its own (BACKLOG DIGEST-B1)."""
+    return httpx.Timeout(DEFAULT_LIST_MODELS_TIMEOUT)
+
+
 def num_ctx_for(prompt_chars: int, *, ceiling: int = 8192) -> int:
     """A SIZED context for a prompt of `prompt_chars`: the project's token
     estimate, doubled (the char/4 estimate undercounts dense text, and the

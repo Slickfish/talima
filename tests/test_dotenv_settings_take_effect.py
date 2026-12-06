@@ -321,7 +321,9 @@ PROBES: dict[str, tuple[str, str]] = {
         "__import__('backend.learning', fromlist=['x']).frozen_since()"),
     # W4 part 1 — the identity boundary's three settings, probed through the
     # one reader the factory and start.py both call (`backend/identity.py`),
-    # at call time: the mode as decided, the header name as written, the owner.
+    # at call time: the mode as decided, the header name as written, the owner. Since W16 part 7d an owner in
+    # token mode is refused at start, so the owner (the one key in the probe's `.env`) is read as proxy mode
+    # reads it: the file's value through the same reader, the mode added in the expression.
     "NEXUS_AUTH_MODE": (
         "proxy",
         "__import__('backend.identity', fromlist=['x']).identity_config().mode"),
@@ -330,7 +332,12 @@ PROBES: dict[str, tuple[str, str]] = {
         "__import__('backend.identity', fromlist=['x']).identity_config().header"),
     "NEXUS_OWNER_IDENTITY": (
         "owner@example.test",
-        "__import__('backend.identity', fromlist=['x']).identity_config().owner"),
+        "__import__('backend.identity', fromlist=['x']).identity_config("
+        "{{**__import__('os').environ, 'NEXUS_AUTH_MODE': 'proxy'}}).owner"),
+    # W16 part 4d — the Host rule's declared names, through the same reader, as the rule reads them.
+    "NEXUS_ALLOWED_HOSTS": (
+        "nexus.example.test,203.0.113.7:8443",
+        "','.join(__import__('backend.identity', fromlist=['x']).allowed_hosts())"),
     # W10c — the interceptor's five settings, each probed through the reader `load()` composes, at call time.
     "NEXUS_INTERCEPT_UPSTREAM": (
         "https://provider.example/base",

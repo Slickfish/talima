@@ -1733,12 +1733,21 @@ def section_hosted(run: Run) -> None:
 
 
 def _hosted_processes(run: Run, server: "dict | None", keys: list, passwords: dict) -> None:
-    """The three testers, the two refusal processes, the forwarders, and every step on them."""
-    testers = []
-    for (key, login), pg_key in zip(TESTERS, keys):
+    """The three testers, the two refusal processes, the forwarders, and every step on them. Each forwarder, the
+    identity proxy's stand-in, passes the Host its client sent, so it is made first and its name is declared to the
+    process it reaches (NEXUS_ALLOWED_HOSTS, W16 part 4d), as an operator declares their proxy's."""
+    testers, fwds, to_t1 = [], {}, {}
+    for index, ((key, login), pg_key) in enumerate(zip(TESTERS, keys)):
         install, root, port = run.work / f"hosted-{key}-install", run.work / f"hosted-{key}", free_port()
+        fwds[key] = run.forwarder(port, login)
+        reaching = [fwds[key]]
+        if index == 0:                       # the two that present another login to tester 1 reach it too
+            to_t1["another login"] = run.forwarder(port, TESTERS[1][1])
+            to_t1["the login in another case"] = run.forwarder(port, login.upper())
+            reaching += list(to_t1.values())
         settings = {"LLM_BACKEND": "stub", "NEXUS_AUTH_MODE": "proxy", "NEXUS_OWNER_IDENTITY": login,
-                    "NEXUS_DATA_ROOT": root, "NEXUS_PORT": port}
+                    "NEXUS_DATA_ROOT": root, "NEXUS_PORT": port,
+                    "NEXUS_ALLOWED_HOSTS": ",".join(f"{LOOPBACK}:{f.port}" for f in reaching)}
         shown = {}
         if server is not None:
             settings["NEXUS_STORE"] = "postgres"
@@ -1753,21 +1762,31 @@ def _hosted_processes(run: Run, server: "dict | None", keys: list, passwords: di
     lines = [f"{t.key}: {t.login} on port {t.port}" for t in testers]
     run.check("operator", "install settings: one .env per tester (proxy mode, its owner, data root and port)",
               "; ".join(lines) + ("; NEXUS_STORE=postgres, NEXUS_DATABASE_URL per tester" if server else "; SQLite"),
-              expected="three installs, each in proxy mode with its own owner, data root and port",
-              ok=all(env_values(t.install / ".env").get("NEXUS_AUTH_MODE") == "proxy" for t in testers),
+              expected="three installs, each in proxy mode with its own owner, data root and port, and the name its "
+                       "proxy addresses it by declared",
+              ok=all(env_values(t.install / ".env").get("NEXUS_AUTH_MODE") == "proxy"
+                     and f"{LOOPBACK}:{fwds[t.key].port}" in (env_values(t.install / ".env").get("NEXUS_ALLOWED_HOSTS")
+                                                             or "").split(",")
+                     for t in testers),
               seen=", ".join(f"{t.key} {env_values(t.install / '.env').get('NEXUS_OWNER_IDENTITY')}" for t in testers))
     # the two refusal processes: no owner (loopback), and an owner bound beyond loopback
     no_owner = Tester("no-owner", "", run.work / "hosted-no-owner-install", run.work / "hosted-no-owner", free_port())
+    fwds[no_owner.key] = run.forwarder(no_owner.port, OTHER_LOGIN)
     run.install(no_owner.install, {"LLM_BACKEND": "stub", "NEXUS_AUTH_MODE": "proxy",
-                                   "NEXUS_DATA_ROOT": no_owner.root, "NEXUS_PORT": no_owner.port})
+                                   "NEXUS_DATA_ROOT": no_owner.root, "NEXUS_PORT": no_owner.port,
+                                   "NEXUS_ALLOWED_HOSTS": f"{LOOPBACK}:{fwds[no_owner.key].port}"})
     address, found = host_address()
     beyond = None
     if address is not None:
         beyond = Tester("beyond", NON_LOOPBACK_OWNER, run.work / "hosted-beyond-install", run.work / "hosted-beyond",
                         free_port())
+        # The host's own address is a name this process is reached by: declared, so the Host rule lets the
+        # request through to the peer rule this process exists to show (W16 part 4d).
+        reached = f"[{address}]:{beyond.port}" if ":" in address else f"{address}:{beyond.port}"
         run.install(beyond.install, {"LLM_BACKEND": "stub", "NEXUS_AUTH_MODE": "proxy",
                                      "NEXUS_OWNER_IDENTITY": NON_LOOPBACK_OWNER, "NEXUS_HOST": address,
-                                     "NEXUS_DATA_ROOT": beyond.root, "NEXUS_PORT": beyond.port})
+                                     "NEXUS_DATA_ROOT": beyond.root, "NEXUS_PORT": beyond.port,
+                                     "NEXUS_ALLOWED_HOSTS": reached})
     command = run.inp("operator", "command", "python start.py --serve (one per process)")
     started = time.monotonic()
     procs = [(t, run.start(f"hosted {t.key}", [sys.executable, str(START), "--serve"], run.env(t.install)))
@@ -1791,9 +1810,9 @@ def _hosted_processes(run: Run, server: "dict | None", keys: list, passwords: di
                        f"{short(identity, 120)}; store {short((health or {}).get('store'), 140)}"
                        + ("" if states[t.key] == "serving" else f"; {child.tail()}"))
     serving = [t for t in testers if states[t.key] == "serving"]
-    records, fwds = {}, {}
+    records = {}
     for t in serving:
-        fwd = fwds[t.key] = run.forwarder(t.port, t.login)
+        fwd = fwds[t.key]
         via = Http(LOOPBACK, fwd.port)
         forged = run.inp("tester", "a forged identity header the client sends", OTHER_LOGIN)
         who = via.call("GET", "/whoami", headers={IDENTITY_HEADER: forged})
@@ -1849,20 +1868,23 @@ def _hosted_processes(run: Run, server: "dict | None", keys: list, passwords: di
               ok=len(serving) == 3 and not crossed, seen="; ".join(crossed) or "none crossed")
     t1, t2 = (testers[0], testers[1])
     if states[t1.key] == "serving":
-        mismatch = run.forwarder(t1.port, t2.login)
+        mismatch = to_t1["another login"]
         login = run.inp("tester", "another tester's login, presented to tester 1's process", t2.login)
         r = Http(LOOPBACK, mismatch.port).call("GET", "/whoami")
         run.check("tester", "refused: another login (tester 2's, presented to tester 1's process)", login,
-                  expected="403, not the owner", ok=r.status == 403 and "forbidden" in str((r.json() or {}).get("detail")),
+                  expected="403, not the owner",
+                  ok=r.status == 403 and "not this instance's owner" in str((r.json() or {}).get("detail")),
                   seen=f"{r.status} {short(r.json() or r.text, 200)}")
         # W4's close (V2): the login is compared exactly, case included, so tester 1's own login in another
         # case is another login.
         cased = run.inp("tester", "tester 1's own login in upper case, presented to tester 1's process",
                         t1.login.upper())
-        r = Http(LOOPBACK, run.forwarder(t1.port, cased).port).call("GET", "/whoami")
+        upper = to_t1["the login in another case"]
+        r = Http(LOOPBACK, upper.port).call("GET", "/whoami")
         run.check("tester", "refused: tester 1's own login in another case (compared exactly, case included)", cased,
                   expected="403, not the owner",
-                  ok=r.status == 403 and "forbidden" in str((r.json() or {}).get("detail")),
+                  ok=r.status == 403 and upper.login == cased
+                  and "not this instance's owner" in str((r.json() or {}).get("detail")),
                   seen=f"{r.status} {short(r.json() or r.text, 200)}")
         via = Http(LOOPBACK, fwds[t1.key].port) if t1.key in fwds else None
         if via is not None:
@@ -1894,7 +1916,7 @@ def _hosted_processes(run: Run, server: "dict | None", keys: list, passwords: di
                     "read back)", "-", expected="403, 403, then 200 with the unit first seen",
                     reason="tester 1's NEXUS did not serve")
     if states[no_owner.key] == "serving":
-        fwd = run.forwarder(no_owner.port, OTHER_LOGIN)
+        fwd = fwds[no_owner.key]
         r = Http(LOOPBACK, fwd.port).call("GET", "/whoami")
         run.check("tester", "refused: a process with no owner (NEXUS_OWNER_IDENTITY unset)",
                   f"{IDENTITY_HEADER}: {OTHER_LOGIN} through the proxy",
@@ -1935,10 +1957,11 @@ def _hosted_cross_site(run: Run, t1: Tester, via: Http, fwd: Forwarder) -> None:
     """W4's close (V1, and the critic's C1: the exit's own coverage of it). A
     cross-site form POST through tester 1's proxy, carrying what a browser
     sends with a form (the forwarder passes Sec-Fetch-Site and Origin through
-    as they came), is refused and writes no claim. Then the same request
-    from the console's own origin is served, and the product's answer says
-    the work unit the forged one named is first seen then: the forged one
-    made none."""
+    as they came), is refused and writes no claim: since W16 part 4d by the
+    Host rule, which meets the page's Origin before the cross-site step does.
+    Then the same request from the console's own origin is served, and the
+    product's answer says the work unit the forged one named is first seen
+    then: the forged one made none."""
     unit = run.inp("tester", "work unit named in a forged form's action URL", f"WU-forged-{secrets.token_hex(3)}")
     target = f"/kb/seed/offline?confirmed=true&work_unit={unit}"
     page = run.inp("tester", "Origin of the page from another site that the tester opened", CROSS_SITE_PAGE)
@@ -1951,9 +1974,11 @@ def _hosted_cross_site(run: Run, t1: Tester, via: Http, fwd: Forwarder) -> None:
     run.check("tester", "refused: a cross-site form POST through tester 1's proxy (a page from another site, open in "
                         "the tester's browser, whose request the proxy gives the tester's login)",
               f"POST {target} as a form from {page} (Origin: {page}, Sec-Fetch-Site: cross-site)",
-              expected="403, the cross-site refusal, naming neither the page's origin nor the login; no claim written",
-              ok=(r.status == 403 and "same-origin" in detail and "evil.example" not in detail
-                  and t1.login not in detail and isinstance(before, int) and before == after),
+              expected="403, refused for the page's Origin (the Host rule, W16 part 4d), naming neither the page's "
+                       "origin nor the login; no claim written",
+              ok=(r.status == 403 and (r.json() or {}).get("refused") == "host_not_allowed"
+                  and "evil.example" not in detail and t1.login not in detail and isinstance(before, int)
+                  and before == after),
               seen=f"{r.status} {short(r.json() or r.text, 200)}; claims {before} -> {after}")
     own = f"http://{LOOPBACK}:{fwd.port}"
     r = via.call("POST", target, headers={"Origin": own, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors",

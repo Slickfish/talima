@@ -27,18 +27,28 @@ WHAT IS HELD HERE
         three commands: read `ghcr.io/<github.repository>` lower-cased, hand it on as the step's output, print
         it; it is built under that output with the release's tag and `latest`; the login is to ghcr.io; the two
         pushes are those two tags); and exactly one step of the release job is the one written out as creating
-        the release (its keys, its four lines, its notes word for word by their hash).
+        the release (its keys, its lines, its notes word for word by their hash, and under the notes the
+        "Security hardening" section `scripts/security_notes.py` writes from docs/SECURITY_MAPPING.md (W16 part
+        7g; the dry run prints it too), then the sha256 of each file as the step before verified it).
+        Since W16 part 6d the image job held here is longer, and the reading says what it does in order: it says
+        what its base's tag names now; lists what the built image ships, inside it and with no network; logs in;
+        pushes the release's tag; reads that tag's digest from the registry; fetches cosign by its version and
+        holds it to its sha256; signs the digest; verifies the signature against this workflow at this tag;
+        attests the digest's provenance with GitHub's attest action (named by its commit) to the registry too;
+        verifies it; and only then pushes `latest`. Its permissions and its one output are held with it.
         A LIST BESIDE IT, which names an obvious edit in words and proves nothing about the rest. Outside the
         image job and that one step: no step's commands hold the words `gh release` or one of the eight tools
         and four registry hosts of OF_AN_IMAGE; every job's commands are run by bash and no step has a shell of
-        its own; every action a step uses is one of four, at whatever version; no job calls a workflow kept
-        elsewhere; the workflow has no environment of its own (the tag job reads the tag: test_release_tag.py).
+        its own; every action a step uses is one of four, at whatever version, or GitHub's attest action at the
+        one commit held here, which outside the image job is given files by their path and nothing else (told
+        to, it pushes to a registry); no job calls a workflow kept elsewhere; the workflow has no environment of
+        its own (the tag job reads the tag: test_release_tag.py).
         On a system with a shell the naming step's own text is run as the file has it, by bash with the options
         a runner gives `shell: bash` (the text handed over with `-c` where a runner writes a file), with the one
         expression Actions fills in filled in: for the public repository it gives IMAGE; and a step whose first
         command fails stops there.
     P4  Companions. An image default left elsewhere, in each of the four files in turn; the label and the
-        contact at another address. Fifty-four altered workflows, each named by the reading or the list ALONE
+        contact at another address. Sixty-two altered workflows, each named by the reading or the list ALONE
         (the text's hash names every altered file, so it is left out of that check): where the reading is the
         check the plant is something it does not name, and for each part of the list (a tool, a host in either
         case, `gh release`, a word broken across a continued line) one plant holds a word of the list, because a
@@ -93,7 +103,7 @@ CONTACT = re.compile(r"\((https?://[^;)]+); ")
 
 # --- the release workflow: its text, and what was read off it ---------------------------------------------------
 WORKFLOW = ".github/workflows/release.yml"
-WORKFLOW_SHA256 = "ad302f53809d5172883efb73352080b8c298c68c5a22ea59c2794a3c2167c58f"
+WORKFLOW_SHA256 = "7756e3d7ed3e74e6ceb58d0081d2687ea2149353b2e2289bac9c672dc7a692cf"
 FROM_THE_REPOSITORY = "${{ github.repository }}"
 LOWERED = "tr '[:upper:]' '[:lower:]'"
 READS = 'image=$(echo "ghcr.io/' + FROM_THE_REPOSITORY + '" | ' + LOWERED + ")"
@@ -103,12 +113,22 @@ NAMES_IT = (READS + "\n"
 NAMED = '"${{ steps.name.outputs.image }}'
 TAGS = [NAMED + ':$RELEASE_TAG"', NAMED + ':latest"']
 PUBLISHING, DRY = "env.DRYRUN == 'false'", "env.DRYRUN == 'true'"
+# W16 part 6d: GitHub's attest action at the commit reviewed (v4.2.2), cosign's release binary and its sha256 as
+# its release's own checksums give it, and the image as it is signed and attested: by the digest the registry
+# gave the pushed tag.
+ATTEST_ACTION = "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6"
+COSIGN_URL = "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64"
+COSIGN_SHA256 = "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
+THE_DIGEST = "${{ steps.digest.outputs.digest }}"
+BY_DIGEST = '"${{ steps.name.outputs.image }}@' + THE_DIGEST + '"'
 # Since Amendment 11 the tag job checks the tag before any build, and every job reads the tag and the flag from it
 FROM_THE_TAG_JOB = {"RELEASE_TAG": "${{ needs.tag.outputs.tag }}", "DRYRUN": "${{ needs.tag.outputs.dryrun }}"}
 BASH = {"run": {"shell": "bash"}}
 # The image job whole, as YAML gives it: every key it has, and each step's commands character for character.
 IMAGE_JOB = {
     "name": "image (ghcr.io)", "needs": "tag", "runs-on": "ubuntu-24.04", "timeout-minutes": 45,
+    "permissions": {"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"},
+    "outputs": {"digest": THE_DIGEST},
     "env": FROM_THE_TAG_JOB,
     "defaults": BASH,
     "steps": [
@@ -120,21 +140,69 @@ IMAGE_JOB = {
             "  -t " + TAGS[0] + " \\\n"
             "  -t " + TAGS[1] + " . 2>&1 | tail -n 20\n"
             "docker image inspect " + TAGS[0] + " --format 'built {{.Id}} ({{.Size}} bytes)'\n")},
+        {"name": "The base image, against its tag",
+         "run": 'python3 scripts/check_base_image.py --report-only | tee -a "$GITHUB_STEP_SUMMARY"'},
+        {"name": "List what the image ships", "run": (
+            "docker run --rm --network none " + TAGS[0] + " python -m pip freeze --all > "
+            '"nexus-$RELEASE_TAG-image.freeze.txt"\n'
+            'echo "the image ships $(wc -l < "nexus-$RELEASE_TAG-image.freeze.txt") distributions"\n')},
+        {"uses": "actions/upload-artifact@v4",
+         "with": {"name": "nexus-image-list", "path": "nexus-${{ env.RELEASE_TAG }}-image.freeze.txt",
+                  "retention-days": 7}},
         {"name": "Log in to GHCR", "if": PUBLISHING,
          "run": 'echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin'},
-        {"name": "Push", "if": PUBLISHING, "run": "docker push " + TAGS[0] + "\ndocker push " + TAGS[1] + "\n"},
+        {"name": "Push the tag", "if": PUBLISHING, "run": "docker push " + TAGS[0] + "\n"},
+        {"name": "The digest the registry gives the pushed tag", "id": "digest", "if": PUBLISHING, "run": (
+            "digest=$(docker buildx imagetools inspect " + TAGS[0] + " --format '{{.Manifest.Digest}}')\n"
+            'if [[ ! "$digest" =~ ^sha256:[0123456789abcdef]{64}$ ]]; then\n'
+            '  echo "::error::the registry gave no sha256 digest for the pushed tag"\n'
+            "  exit 1\n"
+            "fi\n"
+            'echo "digest=$digest" >> "$GITHUB_OUTPUT"\n'
+            'echo "image: ${{ steps.name.outputs.image }}:$RELEASE_TAG@$digest" | tee -a "$GITHUB_STEP_SUMMARY"\n')},
+        {"name": "Fetch cosign, held to its checksum", "if": PUBLISHING, "run": (
+            'curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cosign" ' + COSIGN_URL + "\n"
+            'echo "' + COSIGN_SHA256 + '  $RUNNER_TEMP/cosign" | sha256sum --check --strict\n'
+            'chmod +x "$RUNNER_TEMP/cosign"\n')},
+        {"name": "Sign the image (cosign, keyless)", "if": PUBLISHING,
+         "run": '"$RUNNER_TEMP/cosign" sign --yes ' + BY_DIGEST + "\n"},
+        {"name": "Verify the signature against this workflow at this tag", "if": PUBLISHING, "run": (
+            '"$RUNNER_TEMP/cosign" verify ' + BY_DIGEST + " \\\n"
+            '  --certificate-identity "https://github.com/${{ github.workflow_ref }}" \\\n'
+            "  --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null\n")},
+        {"name": "Attest the image's provenance, to the registry too", "if": PUBLISHING, "uses": ATTEST_ACTION,
+         "with": {"subject-name": "${{ steps.name.outputs.image }}", "subject-digest": THE_DIGEST,
+                  "push-to-registry": True, "create-storage-record": False}},
+        {"name": "Verify the image's provenance", "if": PUBLISHING, "run": (
+            'GH_TOKEN="${{ github.token }}" gh attestation verify "oci://${{ steps.name.outputs.image }}@'
+            + THE_DIGEST + '" \\\n'
+            '  --repo "$GITHUB_REPOSITORY" \\\n'
+            '  --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \\\n'
+            '  --source-ref "refs/tags/$RELEASE_TAG" > /dev/null\n')},
+        {"name": "Push latest", "if": PUBLISHING, "run": "docker push " + TAGS[1] + "\n"},
         {"name": "Dry run", "if": DRY, "run": (
-            'echo "dry run ($RELEASE_TAG): the image was built and NOT pushed; no login happened" | '
-            'tee -a "$GITHUB_STEP_SUMMARY"\n')},
+            'echo "dry run ($RELEASE_TAG): the image was built and listed, and NOT pushed, signed or attested; '
+            'no login happened" | tee -a "$GITHUB_STEP_SUMMARY"\n')},
     ],
 }
-# The step that creates the release: its keys, its four lines (the second, the notes, by its SHA-256; it begins
+# The step that creates the release: its keys, its lines (the second, the notes, by its SHA-256; it begins
 # `notes="NEXUS $RELEASE_TAG. Image: $image:$RELEASE_TAG.`), and the empty line a block's last line end leaves.
+# Since W16 part 6d's second commit the notes are given as a file: that line, and under it the sha256 of each file
+# as the gate before this step verified it (tests/test_w16_release_assets.py, R4, runs the two steps).
 CREATES = {"name": "Create the release with the bundles as assets", "if": PUBLISHING}
-NOTES_SHA256 = "9aba4d9fed5d42376836217a18eb3fccd045c271d4e0feead485d3c44fa4652e"
-AROUND_THE_NOTES = [READS, "mapfile -t files < <(find assets -type f | sort)",
-                    'gh release create "$RELEASE_TAG" --verify-tag --title "NEXUS $RELEASE_TAG" --notes "$notes" '
-                    '"${files[@]}"', ""]
+NOTES_SHA256 = "1d858449739805d3d9492fd6b091f03d2e76a67a8f4f76f5a93a043d7a1d16f0"
+AROUND_THE_NOTES = [READS,
+                    "{",
+                    "  printf '%s\\n\\n' \"$notes\"",
+                    "  python3 scripts/security_notes.py",
+                    "  echo",
+                    '  echo "sha256 of each file, as it was verified before this release was created:"',
+                    "  echo",
+                    "  sed 's/^/    /' \"$RUNNER_TEMP/sha256sums.txt\"",
+                    '} > "$RUNNER_TEMP/notes.md"',
+                    "mapfile -t files < <(find assets -type f | sort)",
+                    'gh release create "$RELEASE_TAG" --verify-tag --title "NEXUS $RELEASE_TAG" '
+                    '--notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"', ""]
 CANNOT_PUSH = ("actions/checkout@", "actions/setup-python@", "actions/upload-artifact@", "actions/download-artifact@")
 OF_AN_IMAGE = re.compile(r"\b(?:docker|podman|skopeo|crane|oras|buildah|regctl|nerdctl)\b"
                          r"|\b(?:ghcr|docker|quay|gcr)\.io\b"
@@ -221,7 +289,7 @@ def text_problems(workflow: str) -> list:
 
 
 def creates_the_release(step: dict) -> bool:
-    """Whether a step is the one held here as creating the release: its keys, its four lines, its notes."""
+    """Whether a step is the one held here as creating the release: its keys, its lines, its notes."""
     lines = str(step.get("run") or "").split("\n")
     return ({key: value for key, value in step.items() if key != "run"} == CREATES
             and [lines[0], *lines[2:]] == AROUND_THE_NOTES
@@ -258,7 +326,7 @@ def reading_problems(workflow: str) -> list:
     if len(creating) != 1:
         named = [step for step in release if step.get("name") == CREATES["name"]]
         problems.append(f"{len(creating)} step(s) of the release job are the one held here as creating the release "
-                        f"(its keys, its four lines, its notes word for word by their hash): not one. "
+                        f"(its keys, its lines, its notes word for word by their hash): not one. "
                         f"{len(named)} have its name" + "".join(f": {step}" for step in named[:1]))
     if wf.get("env"):
         problems.append(f"the workflow has an environment of its own, {sorted(wf['env'])}: the tag is read by the tag "
@@ -272,9 +340,13 @@ def reading_problems(workflow: str) -> list:
             uses = str(step.get("uses") or "")
             if "shell" in step:
                 problems.append(f"{name}: the step {step.get('name')!r} has a shell of its own: {step['shell']}")
-            if uses and not uses.startswith(CANNOT_PUSH):
+            if uses and not uses.startswith(CANNOT_PUSH) and uses != ATTEST_ACTION:
                 problems.append(f"{name}: a step uses {uses}, which is not one of the four actions held to be unable "
-                                "to push")
+                                "to push, nor the attest action at the commit held here")
+            if uses == ATTEST_ACTION and name != "image" and set(step.get("with") or {}) != {"subject-path"}:
+                problems.append(f"{name}: the step {step.get('name')!r} gives the attest action "
+                                f"{sorted(step.get('with') or {})}: outside the image job it attests files by "
+                                "their path and nothing else (told to, it pushes to a registry)")
             if name == "image" or any(step is held for held in creating):
                 continue
             found = sorted(set(OF_AN_IMAGE.findall(commands(step))))
@@ -456,8 +528,8 @@ ALTERED = [
     ("the owner read from the repository and the name written out, in the naming step (the workflow before the ruling)",
      READS, BY_THE_OWNER, 1),
     ("the same in the notes step alone", READS + "\n          notes=", BY_THE_OWNER + "\n          notes=", 1),
-    ("notes that give another image than the one read", "Image: $image:$RELEASE_TAG.",
-     "Image: ghcr.io/someone/console:$RELEASE_TAG.", 1),
+    ("notes that give another image than the one read", "Image: $image:$RELEASE_TAG (",
+     "Image: ghcr.io/someone/console:$RELEASE_TAG (", 1),
     ("what was read is not lower-cased", READS, 'image="ghcr.io/' + FROM_THE_REPOSITORY + '"', 1),
     ("lower-casing in a comment only", READS, 'image="ghcr.io/' + FROM_THE_REPOSITORY + '"  # ' + LOWERED, 1),
     ("a name of its own after the repository's", '"ghcr.io/' + FROM_THE_REPOSITORY + '"',
@@ -519,15 +591,18 @@ ALTERED = [
      "docker login ghcr.io.mirror.example -u", 1),
     ("the image lengthened after it was read, in the notes step", READS + "\n          notes=",
      READS + '\n          image+="/console"\n          notes=', 1),
-    ("a second notes line", '          mapfile -t files < <(find assets -type f | sort)\n',
-     '          notes="Image: ghcr.io/someone/console"\n'
-     '          mapfile -t files < <(find assets -type f | sort)\n', 1),
-    ("the release edited after it was created", '--notes "$notes" "${files[@]}"\n',
-     '--notes "$notes" "${files[@]}"\n'
+    ("a second notes line", "          {\n            printf '%s",
+     '          notes="Image: ghcr.io/someone/console"\n' "          {\n            printf '%s", 1),
+    ("the release edited after it was created", '--notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"\n',
+     '--notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"\n'
      '          gh release edit "$RELEASE_TAG" --notes "Image: quay.io/someone/console"\n', 1),
-    ("a substitution inside the notes option", '--notes "$notes"', '--notes "${notes//talima/console}"', 1),
-    ("a second image beside the one read, in the notes", "Image: $image:$RELEASE_TAG.",
-     "Image: $image:$RELEASE_TAG. Also ghcr.io/someone/console.", 1),
+    ("a substitution where the notes are written", "printf '%s\\n\\n' \"$notes\"",
+     "printf '%s\\n\\n' \"${notes//talima/console}\"", 1),
+    ("the notes given beside the file and not from it", '--notes-file "$RUNNER_TEMP/notes.md"', '--notes "$notes"', 1),
+    ("the list under the notes read from another file", "\"$RUNNER_TEMP/sha256sums.txt\"\n          } >",
+     "\"$RUNNER_TEMP/assets.txt\"\n          } >", 1),
+    ("a second image beside the one read, in the notes", "signed with cosign (keyless) and attested.",
+     "signed with cosign (keyless) and attested. Also ghcr.io/someone/console.", 1),
     ("every tag pushed at once", "          docker push " + NAMED + ':latest"\n',
      "          docker image push --all-tags " + NAMED + '"\n', 1),
     ("an image named in an environment of the workflow's own", "\njobs:\n",
@@ -579,6 +654,26 @@ ALTERED = [
      '        run: find assets -type f | sort | tee "$RUNNER_TEMP/assets.txt"\n',
      '        run: find assets -type f | sort | tee "$RUNNER_TEMP/assets.txt"; '
      'curl -sf -X PUT "https://QUAY.IO/v2/someone/console/manifests/latest"\n', 1),
+    # W16 part 6d: what the longer image job and the attest job could be made to do
+    ("the signature made for the tag and not for the digest", '" sign --yes ' + BY_DIGEST,
+     '" sign --yes ' + NAMED + ':$RELEASE_TAG"', 1),
+    ("cosign from another place", COSIGN_URL, "https://downloads.example/cosign-linux-amd64", 1),
+    ("cosign not held to its checksum", " | sha256sum --check --strict\n", " | sha256sum --check || true\n", 1),
+    ("latest pushed before the image is signed", "      - name: Push the tag\n        if: env.DRYRUN == 'false'\n"
+     "        run: |\n          docker push " + NAMED + ':$RELEASE_TAG"\n',
+     "      - name: Push the tag\n        if: env.DRYRUN == 'false'\n"
+     "        run: |\n          docker push " + NAMED + ':$RELEASE_TAG"\n          docker push ' + NAMED + ':latest"\n', 1),
+    ("the signature verified against any workflow of the repository",
+     '--certificate-identity "https://github.com/${{ github.workflow_ref }}"',
+     '--certificate-identity-regexp "https://github.com/.*"', 1),
+    ("the attest action at a tag and not at the commit held", "uses: " + ATTEST_ACTION + " # v4.2.2\n        with:\n"
+     "          subject-path:", "uses: actions/attest@v4\n        with:\n          subject-path:", 1),
+    ("the attest job's action told to push to a registry", "          subject-path: assets/**\n",
+     "          subject-name: ghcr.io/someone/console\n          subject-digest: sha256:" + "0" * 64 + "\n"
+     "          push-to-registry: true\n", 1),
+    ("an attestation of what another job was not asked for", "          subject-path: assets/**\n",
+     "          subject-path: assets/**\n          predicate-type: https://example.org/approved/v1\n"
+     "          predicate: '{}'\n", 1),
 ]
 
 @pytest.mark.parametrize("what, old, new, times", ALTERED,
@@ -599,15 +694,15 @@ def test_p4_companion_the_image_jobs_problem_says_where_it_differs():
                                        "      DRYRUN:", 1))
     assert len(outside) == 1 and outside[0].endswith("it differs in ['env']"), outside
     inside = reading_problems(swapped(workflow, LAST_PUSH, LAST_PUSH + "          docker compose push\n", 1))
-    assert len(inside) == 1 and "it differs in ['steps']; it has 6 step(s) for the 6 held, and the first that " \
-        "differs is step 5: {'name': 'Push'" in inside[0], inside
+    assert len(inside) == 1 and "it differs in ['steps']; it has 16 step(s) for the 16 held, and the first that " \
+        "differs is step 15: {'name': 'Push latest'" in inside[0], inside
     last = reading_problems(swapped(workflow, 'echo "dry run ($RELEASE_TAG): the image was built',
                                     'echo "dry run: the image was built', 1))
-    assert len(last) == 1 and "the first that differs is step 6: {'name': 'Dry run'" in last[0], last
+    assert len(last) == 1 and "the first that differs is step 16: {'name': 'Dry run'" in last[0], last
     start = workflow.index("      - name: Dry run\n")
     gone = reading_problems(workflow[:start] + workflow[workflow.index("\n  bundles:\n", start):])
-    assert len(gone) == 1 and gone[0].endswith("it has 5 step(s) for the 6 held, and the first that differs is "
-                                               "step 6: missing"), gone
+    assert len(gone) == 1 and gone[0].endswith("it has 15 step(s) for the 16 held, and the first that differs is "
+                                               "step 16: missing"), gone
 
 
 def test_p4_companion_a_release_job_that_does_not_hold_the_creating_step_once_is_named_by_the_count_alone():
@@ -636,8 +731,9 @@ QUIET = [
      'buildctl build --output type=image,name=registry.example/someone/console,push=true .\n'),
     ("a name of its own in the release job's environment", "      GH_TOKEN: ${{ github.token }}\n",
      "      GH_TOKEN: ${{ github.token }}\n      GH_REPO: someone/elsewhere\n"),
-    ("a key written twice, of which YAML keeps the last", "      - name: Push\n        if: env.DRYRUN == 'false'\n",
-     "      - name: Push\n        run: docker push registry.example/someone/console\n"
+    ("a key written twice, of which YAML keeps the last",
+     "      - name: Push latest\n        if: env.DRYRUN == 'false'\n",
+     "      - name: Push latest\n        run: docker push registry.example/someone/console\n"
      "        if: env.DRYRUN == 'false'\n"),
 ]
 

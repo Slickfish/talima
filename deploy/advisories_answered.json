@@ -1,0 +1,49 @@
+{
+  "about": "Advisories the release's audit reports that NEXUS answers for in place of an upgrade. scripts/release_audit.py reads this file; tests/test_w16_release_audit.py holds its shape. An answer stops counting the day a fixed version is published: the release is then refused until the upgrade is made.",
+  "answers": [
+    {
+      "package": "chromadb",
+      "ids": [
+        "CVE-2026-45829",
+        "GHSA-f4j7-r4q5-qw2c",
+        "PYSEC-2026-311"
+      ],
+      "why": "The advisory is code injection through the server's collections endpoint (a model repository with trust_remote_code, sent before authentication). NEXUS runs no Chroma server and exposes none of Chroma's HTTP API. It opens chromadb.PersistentClient on a local folder in one module (backend/vector/chroma.py) and makes its two collections with a fixed name and a literal metadata. No request reaches a collection's configuration.",
+      "held_by": "tests/test_w16_release_audit.py::test_a3_no_chroma_server_runs",
+      "answered": "2026-12-04"
+    },
+    {
+      "package": "chromadb",
+      "ids": [
+        "CVE-2026-45833",
+        "GHSA-36p7-vc44-83pf",
+        "PYSEC-2026-3814"
+      ],
+      "why": "The advisory is code injection through the server's collection update endpoint, by a caller the server has authenticated. NEXUS runs no Chroma server and exposes none of Chroma's HTTP API. It opens chromadb.PersistentClient on a local folder in one module (backend/vector/chroma.py) and makes its two collections with a fixed name and a literal metadata. No request reaches a collection's configuration.",
+      "held_by": "tests/test_w16_release_audit.py::test_a3_no_chroma_server_runs",
+      "answered": "2026-12-04"
+    },
+    {
+      "package": "chromadb",
+      "ids": [
+        "CVE-2026-45831",
+        "GHSA-xph7-9rjv-w5fr",
+        "PYSEC-2026-3815"
+      ],
+      "why": "The advisory is in SimpleRBACAuthorizationProvider, an authorisation provider of the server, which does not check the tenant a permission applies to. NEXUS runs no Chroma server and exposes none of Chroma's HTTP API. It opens chromadb.PersistentClient on a local folder in one module (backend/vector/chroma.py) and makes its two collections with a fixed name and a literal metadata. It has no tenants and configures no authorisation provider.",
+      "held_by": "tests/test_w16_release_audit.py::test_a3_no_chroma_server_runs",
+      "answered": "2026-12-04"
+    },
+    {
+      "package": "chromadb",
+      "ids": [
+        "CVE-2026-45830",
+        "GHSA-2wm9-hf6c-p5cr",
+        "PYSEC-2026-3813"
+      ],
+      "why": "The advisory is the server's missing authorisation check between tenants' collections. NEXUS runs no Chroma server and exposes none of Chroma's HTTP API. It opens chromadb.PersistentClient on a local folder in one module (backend/vector/chroma.py) and makes its two collections with a fixed name and a literal metadata. The only caller of the embedded store is the NEXUS process itself.",
+      "held_by": "tests/test_w16_release_audit.py::test_a3_no_chroma_server_runs",
+      "answered": "2026-12-04"
+    }
+  ]
+}

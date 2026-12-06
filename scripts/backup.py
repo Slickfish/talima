@@ -19,6 +19,16 @@ chroma's chroma.sqlite3 the same way, chroma's other files, the snapshots
 and the logs as plain copies; the lock file itself is never copied (it is
 the running process's), but the holder at backup time is recorded.
 
+THE INSTANCE'S KEY (W16 part 7b) is left out: `instance_key.json` is on no
+list above, and whoever holds it can sign as the instance. The manifest
+says so (`instance_key`: whether the data root held one and whether this
+backup does) and so does one line of the output. `--with-key` copies it,
+through the identity module (exclusively, its owner's alone before its
+bytes are written), names the key's id in the manifest and says what the
+folder then is. A key file that cannot be read as a key is refused before
+anything is written. The source's key file is only read: not its bytes, its
+time or its access list change.
+
 One folder per backup, `<out>/<UTC stamp>/`, with MANIFEST.json beside the
 files: when it was taken, the source, the lock holder, the row counts per
 table of both databases, the chain's block count and head, the lineage
@@ -45,8 +55,10 @@ The data root's files are copied as above. The store itself:
   script exports inside one REPEATABLE READ, READ ONLY transaction. The
   manifest's counts, chain head, lineage digest and lock holder are read in
   that same transaction, so they describe exactly the dump.
-`pg_dump` must be at least the server's major (refused by name otherwise),
-and the password reaches it in its environment, never on a command line:
+`pg_dump` must be the server's major (refused by name otherwise: an older
+one cannot dump the server, and a newer one writes an archive that may not
+restore into it, W11-B3), and the password reaches it in its environment,
+never on a command line:
 the URL pg_dump is given carries no secret libpq reads (W3b close, F6: the
 userinfo's and the query's `password=` taken out, the password the one
 libpq would use, percent-decoded), and a URL carrying a secret libpq has no
@@ -85,7 +97,7 @@ Exit codes: 0 done; 2 bad arguments, a data root or database that is not a
 NEXUS store, two stores named (the setting's URL and a data root that holds
 SQLite store files), a database that does not answer, a role that could
 write, a URL whose secret cannot be kept off a command line, or a pg_dump
-older than the server;
+of another major than the server's;
 5 a copied database fails integrity_check, or the dump fails or does not
 list (the backup folder is kept and named, so it can be inspected; it is not
 a backup to restore from); 6 no consistent pair of the SQLite stores: the
@@ -133,6 +145,11 @@ COPIED_DIRS = ("snapshots",)
 LOCK_FILE = "kb.db.lock"
 MANIFEST = "MANIFEST.json"
 STAMP = "%Y%m%dT%H%M%SZ"
+#: W16 part 7b — the instance's key file beside the store (`backend.memory.instance_key.KEY_FILE`; a test holds the
+#: two equal, so a backup that copies no key imports no key code). It is on no list above: a backup leaves it out
+#: unless --with-key asks for it, and its manifest (`instance_key`) and its output say which.
+KEY_FILE = "instance_key.json"
+WITH_KEY = "--with-key"
 
 
 def sha256(path: Path) -> str:
@@ -259,7 +276,64 @@ def setting_source(name: str, in_environment: bool, env_files: list[Path]) -> st
     return "a .env file" + (f" ({', '.join(p.as_posix() for p in env_files)})" if env_files else "")
 
 
-def take_backup(data_root: Path, out: Path, *, now: float | None = None) -> tuple[Path, dict, list[str]]:
+def key_refusal(data_root: Path) -> "str | None":
+    """Why --with-key cannot be honoured for this data root, else None: asked before anything is written. No key
+    file is nothing to refuse (the manifest says there was none)."""
+    src = data_root / KEY_FILE
+    if not src.is_file():
+        return None
+    from backend.memory import instance_key
+    try:
+        instance_key.key_id_at(src)
+    except instance_key.KeyMismatch as e:
+        return f"{WITH_KEY} was given and {src.as_posix()} cannot be copied as a key: {e}"
+    except OSError as e:
+        return f"{WITH_KEY} was given and {src.as_posix()} could not be read ({type(e).__name__})"
+    return None
+
+
+def backup_key(data_root: Path, folder: Path, with_key: bool) -> dict:
+    """What the manifest says of the instance's key, and its copy when the backup was asked for it. The copy is
+    the identity module's (exclusive, its owner's alone before the bytes are written); the source is only read."""
+    src = data_root / KEY_FILE
+    if not src.is_file():
+        return {"in_data_root": False, "in_backup": False}
+    if not with_key:
+        return {"in_data_root": True, "in_backup": False}
+    from backend.memory import instance_key
+    copy = instance_key.copy_for_backup(src, folder / KEY_FILE)
+    state = {"in_data_root": True, "in_backup": True, "key_id": copy.key_id, "access": copy.access}
+    if copy.detail:
+        state["access_detail"] = copy.detail
+    return state
+
+
+#: The access states under which a key's copy is its owner's alone (`backend.memory.key_access.STATES`).
+OWNERS_ALONE = ("owner_only", "restricted")
+
+
+def access_said(access: "str | None", detail: "str | None") -> str:
+    """What a key's copy's access state means, in words (W16's verifier, S3)."""
+    if access in OWNERS_ALONE:
+        return f"the copy is its owner's alone ({access})"
+    return (f"the copy is NOT its owner's alone ({access}{': ' + detail if detail else ''}): the folder's own "
+            f"permissions are its only protection")
+
+
+def key_line(state: "dict | None") -> str:
+    """The backup's one line about the key."""
+    if not state or not state.get("in_data_root"):
+        return "instance key: none in the data root (no key has been made there; nothing to leave out or copy)"
+    if state.get("in_backup"):
+        said = f"; {access_said(state['access'], state.get('access_detail'))}" if "access" in state else ""
+        return (f"instance key: COPIED into this backup ({WITH_KEY}; key {str(state.get('key_id'))[:16]}){said}. "
+                f"Whoever holds this folder can sign as the instance: keep it as you keep the key")
+    return (f"instance key: left out of this backup. A restore from it makes a new key, and the old key's later "
+            f"blocks are disowned (docs/OPERATOR_RUNBOOK.md); {WITH_KEY} copies the key")
+
+
+def take_backup(data_root: Path, out: Path, *, now: float | None = None,
+                with_key: bool = False) -> tuple[Path, dict, list[str]]:
     """One backup folder under `out`. Returns (folder, manifest, the
     integrity failures)."""
     stamp = time.strftime(STAMP, time.gmtime(now if now is not None else time.time()))
@@ -285,6 +359,7 @@ def take_backup(data_root: Path, out: Path, *, now: float | None = None) -> tupl
         if (folder / name).is_file():
             integrity[name] = integrity_check(folder / name)
     copy_side_files(data_root, folder, timings, integrity)
+    key_state = backup_key(data_root, folder, with_key)
     counts: dict[str, dict] = {}
     for name in DATABASES:
         if (folder / name).is_file():
@@ -308,6 +383,7 @@ def take_backup(data_root: Path, out: Path, *, now: float | None = None) -> tupl
         "chain": chain if "archive.db" in counts else None,
         "lineage": lineage if "kb.db" in counts else None,
         "pair_attempts": pair_attempts,
+        "instance_key": key_state,
         "files": {p.relative_to(folder).as_posix(): sha256(p) for p in sorted(folder.rglob("*")) if p.is_file()},
     }
     (folder / MANIFEST).write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
@@ -417,7 +493,8 @@ def db_lock_holder(db) -> "dict | None":
         return {"unreadable": True}
 
 
-def take_pg_backup(data_root: Path, url: str, out: Path, *, now: float | None = None) -> tuple[Path, dict, list[str]]:
+def take_pg_backup(data_root: Path, url: str, out: Path, *, now: float | None = None,
+                   with_key: bool = False) -> tuple[Path, dict, list[str]]:
     """One backup folder for a hosted store: the data root's files beside the
     store, and the store as `pg_dump -Fc` from a snapshot the manifest's
     figures are read in. A kb.db or archive.db in the data root is not
@@ -426,8 +503,8 @@ def take_pg_backup(data_root: Path, url: str, out: Path, *, now: float | None = 
     backed up this way at all). Raises BackupRefused (before any folder is
     made) for a URL whose secret cannot be kept off a command line (before
     anything runs or connects), a database that does not answer, a role
-    that could write, a store that is not NEXUS's or a pg_dump older than
-    the server."""
+    that could write, a store that is not NEXUS's or a pg_dump of another
+    major than the server's."""
     plain, password = url_without_password(url)
     try:
         db = open_read_only(url, url_ok=True)
@@ -444,9 +521,13 @@ def take_pg_backup(data_root: Path, url: str, out: Path, *, now: float | None = 
         server_version = str(db.execute("SHOW server_version").fetchone()[0])
         dump_tool, dump_major, dump_version = pg_client("pg_dump")
         list_tool, _list_major, _ = pg_client("pg_restore")
-        if dump_major < server_major:
-            raise BackupRefused(f"pg_dump {dump_major} is older than the server ({server_major}): pg_dump must be at "
-                                f"least the server's major ({dump_version})")
+        if dump_major != server_major:
+            # W11-B3: a newer pg_dump dumps the server, but its archive may not restore into it (17's
+            # `SET transaction_timeout`, `ci` 109), and restore_verify restores into this server's major.
+            way = "older" if dump_major < server_major else "newer"
+            raise BackupRefused(f"pg_dump {dump_major} is {way} than the server ({server_major}): pg_dump must be the "
+                                f"server's major, since an older one cannot dump it and a newer one's archive may not "
+                                f"restore into it ({dump_version})")
         stamp = time.strftime(STAMP, time.gmtime(now if now is not None else time.time()))
         folder = out / stamp
         n = 1
@@ -457,6 +538,7 @@ def take_pg_backup(data_root: Path, url: str, out: Path, *, now: float | None = 
         timings: dict[str, float] = {}
         integrity: dict[str, str] = {}
         copy_side_files(data_root, folder, timings, integrity)
+        key_state = backup_key(data_root, folder, with_key)       # W16 part 7b: the key is the data root's here too
         left_out = sqlite_store_files(data_root)      # read as the side files are copied: what this folder lacks
         schema, database = db.schema, str(db.execute("SELECT current_database()").fetchone()[0])
         db.execute("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -500,6 +582,7 @@ def take_pg_backup(data_root: Path, url: str, out: Path, *, now: float | None = 
         "counts": counts,
         "chain": chain,
         "lineage": lineage,
+        "instance_key": key_state,
         "files": {p.relative_to(folder).as_posix(): sha256(p) for p in sorted(folder.rglob("*")) if p.is_file()},
     }
     (folder / MANIFEST).write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
@@ -529,6 +612,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--data-root", required=True, help="the data root to back up (read-only)")
     ap.add_argument("--out", required=True, help="where the backup folders go")
     ap.add_argument("--keep", type=int, default=None, help="remove the oldest backups beyond N (default: remove none)")
+    ap.add_argument(WITH_KEY, action="store_true",
+                    help="copy the instance's key file into the backup too (default: left out, and said). Whoever "
+                         "holds such a backup can sign as the instance")
     ap.add_argument("--database-url", default=None,
                     help="the hosted store (NEXUS_STORE=postgres): a postgresql:// URL for a role that cannot write; "
                          f"dumped beside the data root's files (default: {BACKUP_URL_SETTING}, so the URL need not "
@@ -596,14 +682,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.keep is not None and args.keep < 1:
         print(f"REFUSED: --keep {args.keep}: at least one backup is kept")
         return EXIT_ARGS
+    if args.with_key:
+        refused = key_refusal(data_root)
+        if refused:
+            print(f"REFUSED: {refused.rstrip('.')}. Nothing was written.")
+            return EXIT_ARGS
     if args.database_url is not None:
         try:
-            folder, manifest, failures = take_pg_backup(data_root, args.database_url, out)
+            folder, manifest, failures = take_pg_backup(data_root, args.database_url, out, with_key=args.with_key)
         except BackupRefused as e:
             print(f"REFUSED: {str(e).rstrip('.')}. Nothing was written.")
             return EXIT_ARGS
     else:
-        folder, manifest, failures = take_backup(data_root, out)
+        folder, manifest, failures = take_backup(data_root, out, with_key=args.with_key)
         if manifest.get("pair_attempts", 1) is None:
             print(f"FAIL: {failures[0]}. Run the backup again.")
             return EXIT_NO_PAIR
@@ -626,6 +717,7 @@ def main(argv: list[str] | None = None) -> int:
     if manifest["lineage"]:
         print(f"lineage: {manifest['lineage']['count']} records")
     print(f"files: {len(manifest['files'])}; manifest: {(folder / MANIFEST).as_posix()}")
+    print(key_line(manifest.get("instance_key")))
     holder = manifest["lock_holder_at_backup"]
     print("lock holder at backup: " + (f"pid {holder.get('pid')} ({holder.get('mode')}), released={holder.get('released')}"
                                         if isinstance(holder, dict) and "pid" in holder

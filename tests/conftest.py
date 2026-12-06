@@ -119,6 +119,11 @@ _ENV_ROOT_SANDBOX.mkdir(parents=True, exist_ok=True)
 os.environ["NEXUS_ENV_ROOT"] = str(_ENV_ROOT_SANDBOX)
 
 os.environ.setdefault("NEXUS_API_TOKEN", "test-token")
+# W16 part 4d — the Host rule answers only the names a request may be addressed to. Every TestClient addresses its
+# app as `testserver`, so the suite declares that name, as a deployment declares its own; set outright, not by
+# default, so a value in the operator's own shell cannot make every TestClient refused. The rule's own tests set
+# their own (tests/test_w16_s10_rebinding.py, tests/test_w16_host_rule.py).
+os.environ["NEXUS_ALLOWED_HOSTS"] = "testserver"
 # Redirect the calibration accrual before anything can append to it. The
 # logger resolves this at call time (calibration_log.log_path()).
 os.environ["NEXUS_CALIBRATION_LOG"] = str(SESSION_TMP / "calibration_log.jsonl")

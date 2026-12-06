@@ -158,16 +158,21 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      # W16 part 6f (W16-B2): S1 drives a real Chromium through the console and fails where there is none, so
+      # every job that runs the suite installs Playwright at one version, and that version's Chromium, by the
+      # interpreter the suite runs under (tests/test_w16_ci_playwright.py). requirements.txt does not name it.
+      - name: Install Playwright and its Chromium
+        run: |
+          python -m pip install playwright==1.63.0
+          python -m playwright install --with-deps chromium
+
       - name: Platform stamp
         run: |
           python - <<'EOF'
           import os, platform, sys
           print(f"platform: {sys.platform} / {platform.platform()} / python {platform.python_version()} / sep {os.sep!r}")
-          try:
-              import playwright  # noqa: F401
-              print("playwright: installed")
-          except ImportError:
-              print("playwright: not installed (its tests skip by name)")
+          import importlib.metadata
+          print("playwright:", importlib.metadata.version("playwright"))
           EOF
 
       - name: data/ sentinel (before the suite)
@@ -253,16 +258,21 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      # W16 part 6f (W16-B2): S1 drives a real Chromium through the console and fails where there is none, so
+      # every job that runs the suite installs Playwright at one version, and that version's Chromium, by the
+      # interpreter the suite runs under (tests/test_w16_ci_playwright.py). requirements.txt does not name it.
+      - name: Install Playwright and its Chromium
+        run: |
+          python -m pip install playwright==1.63.0
+          python -m playwright install --with-deps chromium
+
       - name: Platform stamp
         run: |
           python - <<'EOF'
           import os, platform, sys
           print(f"platform: {sys.platform} / {platform.platform()} / python {platform.python_version()} / sep {os.sep!r}")
-          try:
-              import playwright  # noqa: F401
-              print("playwright: installed")
-          except ImportError:
-              print("playwright: not installed (its tests skip by name)")
+          import importlib.metadata
+          print("playwright:", importlib.metadata.version("playwright"))
           EOF
 
       - name: data/ sentinel (before the suite)
@@ -390,6 +400,14 @@ jobs:
           .venv/Scripts/python.exe -m pip install --upgrade pip
           .venv/Scripts/python.exe -m pip install -r requirements.txt
 
+      # W16 part 6f (W16-B2): S1 drives a real Chromium through the console and fails where there is none, so
+      # every job that runs the suite installs Playwright at one version, and that version's Chromium, by the
+      # interpreter the suite runs under (tests/test_w16_ci_playwright.py). requirements.txt does not name it.
+      - name: Install Playwright and its Chromium
+        run: |
+          .venv/Scripts/python.exe -m pip install playwright==1.63.0
+          .venv/Scripts/python.exe -m playwright install --with-deps chromium
+
       - name: The suite's interpreter is a virtual environment's launcher
         run: |
           .venv/Scripts/python.exe - <<'EOF'
@@ -406,11 +424,8 @@ jobs:
           .venv/Scripts/python.exe - <<'EOF'
           import os, platform, sys
           print(f"platform: {sys.platform} / {platform.platform()} / python {platform.python_version()} / sep {os.sep!r}")
-          try:
-              import playwright  # noqa: F401
-              print("playwright: installed")
-          except ImportError:
-              print("playwright: not installed (its tests skip by name)")
+          import importlib.metadata
+          print("playwright:", importlib.metadata.version("playwright"))
           EOF
 
       - name: data/ sentinel (before the suite)
@@ -543,6 +558,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      # W16 part 6f (W16-B2): S1 drives a real Chromium through the console and fails where there is none, so
+      # every job that runs the suite installs Playwright at one version, and that version's Chromium, by the
+      # interpreter the suite runs under (tests/test_w16_ci_playwright.py). requirements.txt does not name it.
+      - name: Install Playwright and its Chromium
+        run: |
+          python -m pip install playwright==1.63.0
+          python -m playwright install --with-deps chromium
+
       - name: The database answers
         run: |
           python - <<'EOF'
@@ -553,12 +576,25 @@ jobs:
               print("extra_float_digits:", c.execute("SHOW extra_float_digits").fetchone()[0])
           EOF
 
+      - name: The client tools of the service's major (W11-B3)
+        timeout-minutes: 10
+        run: |
+          # The runner's own client tools are a later major than this job's
+          # postgres:16, and a pg_dump newer than the server writes an archive
+          # the server cannot restore, which the backup refuses by name
+          # (W11-B3); so the service's major is installed and put first on
+          # PATH for the steps after this one (tests/test_w3_ci.py C19).
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+
       - name: The client tools (the hosted backup's tests need them; W3b part 5)
         run: |
           # tests/test_w3b_backup.py skips by name without pg_dump and
           # pg_restore on PATH; on this job that would hide the hosted
-          # backup's tests, so their absence fails here, named.
-          pg_dump --version
+          # backup's tests, so their absence fails here, named, and so does
+          # a pg_dump of another major than the service's (W11-B3).
+          pg_dump --version | grep -F "(PostgreSQL) 16."
           pg_restore --version
           createdb --version
 
@@ -740,10 +776,22 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      - name: The client tools of the service's major (W11-B3)
+        timeout-minutes: 10
+        run: |
+          # The runner's own client tools are a later major than this job's
+          # postgres:16, and a pg_dump newer than the server writes an archive
+          # the server cannot restore, which the backup refuses by name
+          # (W11-B3); so the service's major is installed and put first on
+          # PATH for the steps after this one (tests/test_w3_ci.py C19).
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+
       - name: The client tools (the init script runs psql; their absence fails here, named)
         run: |
           psql --version
-          pg_dump --version
+          pg_dump --version | grep -F "(PostgreSQL) 16."
           pg_restore --version
           createdb --version
 

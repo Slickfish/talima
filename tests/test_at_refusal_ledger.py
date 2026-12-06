@@ -126,7 +126,8 @@ def _published_templates(client, lineage_id) -> dict[str, dict]:
     publishes, plus the lineage view's pre-filled outcome template."""
     templates = {}
     for path in ("/kb/dedup/pending", "/kb/index/pending", "/kb/trails",
-                 "/search/pending", "/governance/envelope"):
+                 "/search/pending", "/governance/envelope",
+                 "/governance/revocations"):          # W16 part 5b
         body = client.get(path).json()
         for key, block in body.items():
             if key.startswith("confirm") and isinstance(block, dict) \
@@ -154,7 +155,7 @@ def test_the_derived_set_is_not_vacuous(rig):
             "/kb/dedup/confirm", "/kb/assert/confirm", "/kb/index/confirm",
             "/kb/trails/backfill/confirm", "/kb/seed/offline",
             "/kb/seed/conceptnet", "/kb/seed/wikidata", "/search/confirm",
-            "/search/execute"} <= set(gated), sorted(gated)
+            "/search/execute", "/governance/revocations/confirm"} <= set(gated), sorted(gated)
 
 
 def test_every_gated_route_records_its_law3_refusal_or_accepts_false_as_an_act(rig):

@@ -87,6 +87,10 @@ x-nexus: &nexus
     NEXUS_LEARNING_FROZEN_SINCE: ${NEXUS_LEARNING_FROZEN_SINCE:-}
     NEXUS_API_TOKEN: ${NEXUS_API_TOKEN:-}
     SEARXNG_URL: http://searxng:8080
+    # W16 part 4d — the names a request may be addressed to besides the instance's own on port 8000 (which the
+    # healthcheck uses): Caddy passes the browser's Host through, so its name, NEXUS_DOMAIN (`localhost` unset),
+    # is declared here; NEXUS_ALLOWED_HOSTS overrides it (docs/DEPLOY.md). A tester's is its own, below.
+    NEXUS_ALLOWED_HOSTS: ${NEXUS_ALLOWED_HOSTS:-${NEXUS_DOMAIN:-localhost}}
   healthcheck:
     test: ["CMD", "python", "-c", "import sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4); sys.exit(0 if r.status == 200 else 1)"]
     interval: 30s
@@ -109,6 +113,9 @@ x-tester-env: &tester_env
   NEXUS_AUTH_MODE: proxy
   NEXUS_IDENTITY_HEADER: ${NEXUS_IDENTITY_HEADER:-Tailscale-User-Login}
   NEXUS_STORE: postgres
+  # W16 part 4d — each tester declares the names its identity proxy addresses it by (NEXUS_T1_HOSTS and on, below);
+  # none declared, a tester's NEXUS refuses its proxy's name, as it refuses every request with no owner.
+  NEXUS_ALLOWED_HOSTS: ""
 
 x-relay: &relay
   # Pinned as the generic caddy is (the release current when W3 wrote it).
@@ -196,8 +203,11 @@ services:
   #              reaches it, in proxy mode (NEXUS_AUTH_MODE=proxy, W4 part 1):
   #              it answers only a loopback peer that carries the identity
   #              header once, and only for its owner (NEXUS_TN_OWNER; unset,
-  #              every request is refused with 403 "owner not set"). Its own
-  #              data volume, and tester N's role and database (W4 part 0).
+  #              it accepts no request but the health checks: its proxy's
+  #              name is refused, 403 host_not_allowed, until NEXUS_TN_HOSTS
+  #              declares it, and then every other request, 403 "owner not
+  #              set"). Its own data volume, and tester N's role and database
+  #              (W4 part 0).
   #              It lives in the namespace its pod had when it started.
   #              Measured: a pod restarted in place (`docker restart`, or its
   #              restart policy after a crash) leaves it with no interface but
@@ -222,6 +232,7 @@ services:
     environment:
       <<: *tester_env
       NEXUS_OWNER_IDENTITY: ${NEXUS_T1_OWNER:-}
+      NEXUS_ALLOWED_HOSTS: ${NEXUS_T1_HOSTS:-}
       NEXUS_DATABASE_URL: postgresql://nexus_t1:${NEXUS_T1_PASSWORD:-}@postgres:5432/nexus_t1
     depends_on:
       hosted-t1:
@@ -240,6 +251,7 @@ services:
     environment:
       <<: *tester_env
       NEXUS_OWNER_IDENTITY: ${NEXUS_T2_OWNER:-}
+      NEXUS_ALLOWED_HOSTS: ${NEXUS_T2_HOSTS:-}
       NEXUS_DATABASE_URL: postgresql://nexus_t2:${NEXUS_T2_PASSWORD:-}@postgres:5432/nexus_t2
     depends_on:
       hosted-t2:
@@ -258,6 +270,7 @@ services:
     environment:
       <<: *tester_env
       NEXUS_OWNER_IDENTITY: ${NEXUS_T3_OWNER:-}
+      NEXUS_ALLOWED_HOSTS: ${NEXUS_T3_HOSTS:-}
       NEXUS_DATABASE_URL: postgresql://nexus_t3:${NEXUS_T3_PASSWORD:-}@postgres:5432/nexus_t3
     depends_on:
       hosted-t3:

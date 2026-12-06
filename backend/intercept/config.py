@@ -10,7 +10,9 @@
     NEXUS_INTERCEPT_PROXY_HEADERS  behind the identity proxy: the proxy's own headers, named (each exact, or a
                                 prefix ending in `*`), in place of the guess from the identity header's name.
 
-The identity boundary is W4's (`backend/identity.py`: NEXUS_AUTH_MODE, NEXUS_IDENTITY_HEADER, NEXUS_OWNER_IDENTITY).
+The identity boundary is W4's (`backend/identity.py`: NEXUS_AUTH_MODE, NEXUS_IDENTITY_HEADER, NEXUS_OWNER_IDENTITY),
+and so is the Host rule's setting, NEXUS_ALLOWED_HOSTS (W16 part 4d): the names a request may be addressed to besides
+this machine's own on the interceptor's port.
 Every refusal is `<reason>: <why>` and the process exits `EXIT_CONFIG` having opened nothing: no store, no lock, no
 socket. Nothing here imports the memory engine (tests/test_w10c_standalone.py).
 """
@@ -162,7 +164,9 @@ def load(environ=None, *, host: "str | None" = None, port: "int | None" = None,
     environ = os.environ if environ is None else environ
     reason = identity.auth_config_reason(environ)
     if reason:
-        raise ConfigRefused(f"bad_auth_mode: {reason}")
+        named = ("bad_allowed_hosts" if reason == identity.allowed_hosts_reason(environ)
+                 else "owner_without_proxy" if reason == identity.owner_reason(environ) else "bad_auth_mode")
+        raise ConfigRefused(f"{named}: {reason}")
     ident = identity.identity_config(environ)
     injecting = inject(environ)
     bind = (host or DEFAULT_HOST).strip()

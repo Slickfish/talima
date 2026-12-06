@@ -1,0 +1,7 @@
+# The two tools the release's audit job installs (W16 part 6c), each at an exact version.
+# deploy/release-tools.txt is this list resolved, every dependency pinned and hashed:
+#   pip-compile --generate-hashes --allow-unsafe --no-header --no-annotate --strip-extras \
+#       -o deploy/release-tools.txt deploy/release-tools.in
+# (pip-tools 7.7.0, on the Python the job runs, 3.11). The job installs it with --require-hashes.
+pip-audit==2.10.1
+cyclonedx-bom==9.0.2

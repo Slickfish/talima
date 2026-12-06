@@ -149,6 +149,8 @@
     transition:opacity 0.8s;
   }
   #loading.hidden { opacity:0; pointer-events:none; }
+  /* W16 part 3c: the header's one style attribute, moved here (the policy refuses style attributes). */
+  .chain-ok { color: rgba(0,229,255,0.55); }
 </style>
 </head>
 <body>
@@ -164,7 +166,7 @@
       <span id="stat-nodes"><b>—</b> nodes</span> ·
       <span id="stat-edges"><b>—</b> edges</span><br>
       <span id="stat-archive"><b>—</b> archive blocks</span><br>
-      <span style="color:rgba(0,229,255,0.55)">chain integrity verified</span>
+      <span class="chain-ok">chain integrity verified</span>
     </div>
   </div>
 

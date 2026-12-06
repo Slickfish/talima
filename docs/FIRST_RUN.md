@@ -142,7 +142,8 @@ lineage: 1 records
 restore verification: 5 of 5 checks passed; taken 2026-11-18T15:37:37Z from .../data
 ```
 
-A backup never copies the instance's private key (`data/instance_key.json`): a restored instance makes a new one,
+A backup leaves the instance's private key (`data/instance_key.json`) out unless you make it with `--with-key`: an
+instance restored without the key makes a new one,
 and credentials issued under the old key still verify against the new `/identity` (`docs/OPERATOR_RUNBOOK.md`).
 
 ## 8. Stop
@@ -230,8 +231,8 @@ no date reads "frozen since: undeclared".
 Two settings to look at now:
 
 - `NEXUS_API_TOKEN`: the bearer token for every state-changing route and the gated reads. Left empty, the server
-  generates one per process the first time a gated request or the console page needs it, and prints it in its
-  console (run here); it changes with every restart, so set one. To make one (run here):
+  generates one per process the first time a gated request arrives (opening the console makes one), and prints it
+  in its console (run here); it changes with every restart, so set one. To make one (run here):
 
   ```bash
   python -c "import secrets;print(secrets.token_urlsafe(32))"
@@ -282,7 +283,8 @@ Run that way, unset those variables yourself, and set `NEXUS_LEARNING=frozen` un
 
 > `--host 0.0.0.0` exposes the server on your network. The default posture is localhost only: read
 > `THREAT_MODEL.md` and `SECURITY.md` first. `python start.py` binds `127.0.0.1` unless `NEXUS_HOST` says otherwise,
-> and warns for any host that is not loopback.
+> and in token mode refuses any host that is not loopback (exit 2). Launched by uvicorn directly, as above, no bind
+> is checked: the rule is `start.py`'s.
 
 Open http://localhost:8000 for the console; http://localhost:8000/memory is the memory view.
 

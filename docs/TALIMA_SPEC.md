@@ -7,6 +7,11 @@ on (a credential, a receipt, a chain), and how each is verified. It is written t
 any implementation. NEXUS is the reference producer and `talima-verify` the reference verifier; `docs/TALIMA.md`
 is the short introduction.
 
+**Version 1.1** adds one thing to version 1: a producer can revoke a key (section 8). Every sentence it adds says
+"version 1.1", and Appendix B lists them. Nothing of version 1 is changed: a document made under version 1 is a
+document of version 1.1 as it stands, every document still says `"version": 1`, and a reader of version 1 passes
+over the members 1.1 adds.
+
 ## 1. Roles and conformance
 
 A **producer** writes records, seals them into blocks, signs the blocks and issues documents. A **holder** keeps a
@@ -22,11 +27,13 @@ capitals. In this document:
   text says why it cannot be more.
 
 **A producer conforms** when every document it emits satisfies every rule of this document. The test the project
-runs is that `talima-verify` accepts them: every conforming document passes it. It is a test and not the whole
-definition, because the reference verifier also accepts two older forms that no conforming producer writes
-(Appendix A), and no verifier sees what no document shows (the SHOULDs). **A verifier conforms** when it gives
-the verdict stated for every test vector of section 14 and reports the failure section 13 names for each broken
-rule; whether it accepts Appendix A's older forms is its own choice.
+runs is that `talima-verify --strict` accepts them. Strict mode refuses the two older forms that no conforming
+producer writes (Appendix A), so that, as far as a document shows, what it accepts and what conforms are one
+thing. It is a test and not the whole definition, because no verifier sees what no document shows (the SHOULDs).
+Without `--strict` the reference verifier also accepts those two forms, for the stores that hold them. **A
+verifier conforms** when it gives the verdict stated for every test vector of section 14, strict or not, and
+reports the failure section 13 names for each broken rule; whether it accepts Appendix A's older forms outside a
+strict mode is its own choice.
 
 ## 2. Notation
 
@@ -200,14 +207,15 @@ Version 1 names five roots. `lineage`: the records (M-BLK-4). `commit`: held com
 commitment (section 10). `action`: governed actions, each leaf one 32-byte action record hash (section 10).
 `governance` and `binding` are the reference producer's own: its policy changes; and the records it sealed before
 they had a commitment root, each bound to one later by a `binding` leaf of 64 bytes, made as a `lineage` leaf is
-(Appendix A). No rule of this document governs what a `governance` leaf holds. Where a chain document lists a
-root's leaves (section 11), a `lineage`, `binding`, `commit` or `action` leaf is held to its length
-(`leaf_malformed`); a `governance` leaf, and a leaf of a root this section does not name, is of any length.
+(Appendix A). No rule of this document governs what a `governance` leaf holds. Version 1.1 names a sixth,
+`revocation`: key revocations, each leaf one 32-byte revocation record hash (section 8). Where a chain document
+lists a root's leaves (section 11), a `lineage`, `binding`, `commit`, `action` or `revocation` leaf is held to its
+length (`leaf_malformed`); a `governance` leaf, and a leaf of a root this section does not name, is of any length.
 
 The reference verifier accepts one older form there and says so in a note (`bare_hash_leaves`): a `lineage` leaf
 of 32 bytes, the record hash alone (Appendix A). That is its own choice and no part of conformance: a conforming
 producer writes no such leaf (M-BLK-4), so no conforming document's verdict turns on it, and another verifier may
-refuse one.
+refuse one. Run with `--strict`, the reference verifier refuses it too (`leaf_malformed`).
 
 A block's time is the producer's word. Section 12 says how a third party dates a block.
 
@@ -256,6 +264,47 @@ is that the key signed the block before its period closed, not that the block wa
 reference producer writes `issue` for any block it appended unsigned: before it had a key, or while its key
 could not be read (Appendix A).
 
+**Revocation (version 1.1).** A producer whose key may have been copied withdraws that key's word from a block
+on. A **revocation record** is
+
+```
+{"key_id": <hash>, "from_block": <integer>, "reason": <string>, "revoked_at": <number>}
+```
+
+`key_id` is the key revoked; `from_block` the first block for which its signature is no longer taken; `reason`
+one line, the producer's own word; `revoked_at` when the producer recorded it, its own word too. The record names
+no person: an identity document is published.
+
+- **M-REV-1.** A revocation's record hash MUST be `H(canonical(record))`, the record being exactly those four
+  members.
+- **M-REV-2.** The record hash MUST be a leaf of the `revocation` root of the block that sealed it, each leaf of
+  that root being one 32-byte record hash.
+- **M-REV-3.** An identity document MUST state every revocation its producer's chain has sealed, in the entry of
+  the key revoked.
+- **M-KEY-3.** A document MUST NOT rest a block on the signature of a key revoked from that block or an earlier
+  one, whether the signature was made as the block was appended or at issue.
+
+An identity document states a key's revocations in that key's entry, oldest first, in a member `revocations`:
+
+```
+"revocations": [{"from_block": <integer>, "in_block": <integer>, "record_hash": <hash>,
+                 "reason": <string>, "revoked_at": <number>}, ...]
+```
+
+`in_block` is the block that sealed the revocation. The member is absent from the entry of a key that has none,
+and a key listed in several entries carries it in each. The record a verifier hashes (M-REV-1) is the entry's own
+`key_id` with the revocation's `from_block`, `reason` and `revoked_at`. A revocation is never withdrawn: where a
+key has several, the least `from_block` holds, and a later revocation only ever states an earlier block.
+`from_block` is any block from 0 to the end of the key's period. The end itself withdraws no signature and says
+only that the key is not to be trusted from there; block 0 withdraws every signature the key made.
+
+A producer does not revoke the key it signs with. It replaces that key first, so the block that seals a
+revocation is signed by the key that follows. For a block whose own signature a revocation has withdrawn, a
+producer signs at issue with its key in force (`issue`), as for a block it appended unsigned; a key that is
+itself revoked from a block signs nothing for it. A verifier pinned to one public key by hand knows no
+revocation, and a verifier of version 1 passes over the member and takes a revoked key's signatures: an identity
+that states a revocation is for a verifier of 1.1.
+
 A private key SHOULD never leave the producer, and a verifier SHOULD obtain the identity document from a source
 it trusts rather than from the document it is checking. Neither can be shown by a document: a document checked
 against the keys it lists itself proves nothing about who sealed it, and a verifier says so (`key_unpinned`).
@@ -277,7 +326,7 @@ A proof MAY also name its record, in a member `lineage_id` (M-DOC-6). `proof_ver
 
 `block` is a **block reference**: the block's layout, its index, its hash and its header. `layout` is 2, and a
 block labelled otherwise is `block_malformed`. (Under a proof the reference verifier also reads the older layout
-1, whose reference carries the block's `body` in place of a header: Appendix A.) A receipt (section 10) and a
+1, whose reference carries the block's `body` in place of a header: Appendix A; not under `--strict`.) A receipt (section 10) and a
 chain document (section 11) hold the same reference, and rest on layout-2 blocks only.
 
 A **credential** is a proof with the record's commitments, the fields its holder discloses, and what a verifier
@@ -408,6 +457,13 @@ hash, which no later block may claim (M-CHN-3). Those three are rules of a chain
 a chain is shown: here. A credential or a receipt shows one block, and what its header says of the block before
 it is not checked there. A chain document holds layout-2 blocks only.
 
+Version 1.1 holds a chain document to the revocations of the identity it is checked against, block by block:
+every `revocation` leaf a block lists is a revocation that identity states for that block (M-REV-3), and every
+revocation the identity states in a block the document shows is among that block's `revocation` leaves (M-REV-2).
+Where a block's `revocation` leaves are not listed, the root's `size`, which the header seals, is held to the
+number the identity states there. So an identity taken before a revocation, or one that leaves it out, verifies
+nothing against the chain that holds it.
+
 `leaves` is optional, root by root: a holder may list the leaves of some roots and not of others, and a root whose
 leaves are not listed is taken as sealed. `keys` may be empty: a verifier pins the keys from the identity
 document. A document MAY begin after block 0; nothing before its first block is checked then, and the verifier
@@ -442,7 +498,8 @@ sealed leaf is the credential's. (6) The decision fields are committed. (7) The 
 disclosed core field has its type, and no disclosed field states a default. (8) When every field is disclosed, the
 body they make hashes to the record hash. (9) Every block the proof rests on carries a signature that names it by
 index and hash, by a key on the pinned list whose id is the hash of its public key, over the statement, inside the
-key's period. (10) Each anchor it carries dates the block it names.
+key's period, and (version 1.1) before the block the pinned list says that key is revoked from, each revocation
+it states hashing to its record hash. (10) Each anchor it carries dates the block it names.
 
 **A receipt.** Its name and version; the commitment is opened by the content and salt the holder supplies (a
 commitment receipt), or the fields hash to the record hash and a disclosed identity opens its commitment (an action
@@ -450,7 +507,8 @@ receipt); then the header, the size, the path to the `commit` or `action` root, 
 for a credential.
 
 **A chain.** Its name and version; each block's header, hash and index; the indices in order; each link, and
-block 0's; each listed root; a signature for every block, as for a credential; the anchors.
+block 0's; each listed root; (version 1.1) the revocations, as section 11 says; a signature for every block, as
+for a credential; the anchors.
 
 | Rule | What a producer broke | The failure reported |
 |---|---|---|
@@ -482,6 +540,10 @@ block 0's; each listed root; a signature for every block, as for a credential; t
 | M-CHN-3 | block 0 with another previous hash | `chain_link_broken` |
 | M-KEY-1 | a key id that is not the key's hash | `key_id_mismatch` |
 | M-KEY-2 | a block signed outside the key's period | `signature_outside_key_period` |
+| M-KEY-3 | a block resting on a revoked key's signature | `signature_by_revoked_key` |
+| M-REV-1 | a revocation that does not hash to its record hash | `revocation_mismatch` |
+| M-REV-2 | a revocation its block's root is not over | `revocation_not_sealed` |
+| M-REV-3 | a revocation the identity does not state | `revocation_unstated` |
 | M-SIG-1 | another statement signed | `signature_invalid` |
 | M-SIG-2 | a block with no signature | `unsigned` |
 | M-SIG-3 | a signature that names another block | `signature_invalid` |
@@ -519,7 +581,8 @@ Other failures may stand beside these: what follows from the first one is report
 A rule has more clauses than its row names, and a clause may be reported under another name: a path that does
 not fit its tree is named by the path check itself (`index_out_of_range`, `path_too_long`, `path_too_short`)
 rather than `root_mismatch`; a tree's size that is not the header's is `size_mismatch`; a listed leaf of the
-wrong length is `leaf_malformed`; a member typed as an integer that is not one is `malformed`, or
+wrong length is `leaf_malformed`; a key's `revocations` that is not a list of objects, each stating its two
+blocks as integers, is `malformed`; a member typed as an integer that is not one is `malformed`, or
 `block_malformed` in a header; a block labelled a layout its document does not rest on (section 9), and an empty
 tree whose root is not the empty root, are `block_malformed`. `key_unpinned` is the verifier's own: it was given no
 identity.
@@ -537,8 +600,11 @@ types after `--key` or `--salt` is not a document: its case and its spaces are p
 `conformance/minimal_producer.py` is a second producer, written from this document alone: one file, the Python
 standard library only, importing nothing of NEXUS. It makes a key, three records, three linked blocks, an identity
 document, a credential with one field disclosed, a credential with every field disclosed, a commitment receipt
-with its content and salt, an action receipt and a chain document, and `talima-verify` accepts each. The project's
-tests break each rule of section 13 in it, one at a time, and require the failure the table names.
+with its content and salt, an action receipt and a chain document, and `talima-verify` accepts each. For version
+1.1 it goes on: a fourth record in a fourth block, a second key, and a fifth block that revokes the first key
+from the fourth; the identity states the revocation, the chain document shows its block, and the fourth record's
+credential is signed at issue by the second key. The project's tests break each rule of section 13 in it, one at
+a time, and require the failure the table names.
 
 The vectors of version 1 are files of `tests/fixtures/tb_golden/`, made by the reference producer and committed
 before any of this document's rules were named, and a chain document made since from the same store. A conforming
@@ -558,6 +624,19 @@ verifier gives each the verdict shown:
 Each digest is of the file's bytes as committed. The JSON vectors end their lines with LF; a copy whose line ends
 were rewritten is the same document and another digest. The content file's own line ends (CRLF) are part of what
 its commitment is over, and the repository keeps every vector's bytes as committed on any checkout.
+
+The vectors of version 1.1 are files of `tests/fixtures/v1_1/`, made by the reference producer from a store whose
+first key sealed two blocks, was replaced, and was revoked from the second of them. A verifier that conforms to
+1.1 gives each the verdict shown; the last is the same record as the one before it, resting on the revoked key's
+own signature, as a copy of that key would present it:
+
+| File | SHA-256 | Given to the verifier as | Verdict |
+|---|---|---|---|
+| `../v1_1/identity_1_1.json` | `75315c4d239e925ad74c5d932a7e3fc8bdb50640be21777c8a76a7815a8db26f` | the identity the others are pinned to | |
+| `../v1_1/chain_1_1.json` | `be651bf4e0e242bed84e40ca1da7fbb586b1c16cc9d3aa1f819ad8f0a471e0a5` | `--chain chain_1_1.json --identity identity_1_1.json` | verified |
+| `../v1_1/credential_before_revocation.json` | `9373e5be79099c7720ae7e1ad844849d7a959bfbc7cbe9cc4a27852a80c9ed4c` | `credential_before_revocation.json --identity identity_1_1.json` | verified |
+| `../v1_1/credential_signed_at_issue.json` | `804f86577bcf3b02c02df9a5e5bc2c3bc6586cfb1ec0235b2432217737dc9a7d` | `credential_signed_at_issue.json --identity identity_1_1.json` | verified |
+| `../v1_1/credential_by_revoked_key.json` | `23d55d598230903a351327dd33f072b68bf033f31754e737819291688efe96de` | `credential_by_revoked_key.json --identity identity_1_1.json` | not verified: `signature_by_revoked_key` |
 
 The worked examples below are checked by the project's tests against the second producer's functions and the
 verifier's: canonical encodings (section 3), Merkle roots over the leaves shown as hexadecimal (section 6), one
@@ -724,7 +803,9 @@ A verified credential shows that the holder of the key named sealed a record who
 the values shown, in a block that key signed. It does not show that the content is true; nor when the record was
 sealed, until an anchor verifies; nor who held the key, unless the identity was pinned from a trusted source; nor
 that the producer recorded everything it did; nor that the chain a document shows is the only one its key has
-signed (two chains that part at some block each verify alone, and only someone holding both can see it). Each producer states its own coverage: what it records and what it
+signed (two chains that part at some block each verify alone, and only someone holding both can see it); nor, of
+a key since revoked (version 1.1), that no other hand used it before the block its revocation names: a signature
+over an earlier block is taken as before, and only a chain or an anchor shows more. Each producer states its own coverage: what it records and what it
 cannot see.
 
 ## Appendix A. Forms older than this document (informative)
@@ -743,3 +824,22 @@ holds these things of them and no others: a binding's block is layout 2; a bindi
 are typed and read as a proof's are, and a binding that names its record is held as a proof is (M-DOC-6); a
 layout-1 block's sealed list is a list of lower-case hexadecimal (M-CAN-8). A layout-1 body is otherwise taken
 as it is hashed: its other members are not typed, as a header's are (M-BLK-2).
+
+Run with `--strict`, the reference verifier refuses both, each by the failure of the rule it breaks. A layout-1
+block is `block_malformed`: it has no header (M-BLK-2). A bare hash is `leaf_mismatch` under a proof, with its
+binding or without (M-BLK-4), and `leaf_malformed` where a chain document lists it, in place of the note. A
+signature made at issue is version 1's own (section 8) and is taken in both modes. Strict mode is the one
+conformance is tested in (section 1): every vector of section 14 gets its verdict in it, and so does every
+document the second producer makes.
+
+## Appendix B. What version 1.1 adds (informative)
+
+One thing, a key's revocation, in these places and no others. Section 7: the sixth root, `revocation`, and its
+leaf's length. Section 8: the revocation record and its hash (M-REV-1), its seal (M-REV-2), the identity
+document's `revocations` member (M-REV-3), and what a signature by a revoked key is taken for (M-KEY-3). Section
+11: a chain document held to the identity's revocations. Section 13: those checks, and four failures,
+`signature_by_revoked_key`, `revocation_mismatch`, `revocation_not_sealed` and `revocation_unstated`. Section 14:
+the second producer's rotation and revocation, and five vectors. Section 15: what a revocation does not show.
+
+A document of version 1 holds none of it and verifies as it did. A verifier of 1.1 given an identity of version 1
+finds no `revocations` and holds nothing more than version 1 does.

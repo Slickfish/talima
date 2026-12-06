@@ -1,0 +1,43 @@
+{
+  "algorithm": "ed25519",
+  "created_at": 1796310933.4291756,
+  "key_id": "d9494171b714100cb041b29bc1bf5de384567610cca0eddd4b5eb4bb68393533",
+  "keys": [
+    {
+      "active_from": 1700000000.000096,
+      "active_to": 1796310933.4309318,
+      "algorithm": "ed25519",
+      "announced_in": 0,
+      "key_id": "8541dfa9b67e10e70db91a791ff5aa9dbf2f5f510314d57cd50fa8e35e519b14",
+      "previous_key_id": null,
+      "public_key": "fd11bbc9cacebc8c6801590347a553b61bb8ed7c54f630e0d291150053188cca",
+      "reason": "first",
+      "revocations": [
+        {
+          "from_block": 1,
+          "in_block": 2,
+          "reason": "the key file was copied from a backup of the data folder",
+          "record_hash": "3e7b76348dbd9b1f8070318d14d3af78762bbd31bcf70c3a8450cc202238b6e7",
+          "revoked_at": 1796310933.430799
+        }
+      ],
+      "until_block": 2
+    },
+    {
+      "active_from": 1796310933.4309318,
+      "active_to": null,
+      "algorithm": "ed25519",
+      "announced_in": 2,
+      "key_id": "d9494171b714100cb041b29bc1bf5de384567610cca0eddd4b5eb4bb68393533",
+      "previous_key_id": "8541dfa9b67e10e70db91a791ff5aa9dbf2f5f510314d57cd50fa8e35e519b14",
+      "public_key": "e3364890b59a014837c764f8f734136113e58841a9d22ccc21ccf8116bb9182a",
+      "reason": "rotation",
+      "until_block": null
+    }
+  ],
+  "public_key": "e3364890b59a014837c764f8f734136113e58841a9d22ccc21ccf8116bb9182a",
+  "signing": {
+    "last_error": null,
+    "unsigned_appends_since_start": 0
+  }
+}

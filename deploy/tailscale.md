@@ -18,8 +18,10 @@ These are NEXUS's own rules, and the repository tests them.
 - One NEXUS process per tester. Each one answers for one login, its owner
   (`NEXUS_T1_OWNER` for tester 1, and so on), compared exactly, case
   included. Only the spaces and tabs around a login are trimmed. A request
-  with any other login gets 403. With no owner set, every request gets 403
-  "owner not set". NEXUS never adopts a login.
+  with any other login gets 403. With no owner set, every request but the
+  health checks gets 403 "owner not set" once `NEXUS_T1_HOSTS` declares the
+  proxy's name (below); until then the name itself is refused (403
+  `host_not_allowed`). NEXUS never adopts a login.
 - The login arrives in one header, `NEXUS_IDENTITY_HEADER`
   (`Tailscale-User-Login` unless you set it). It must arrive exactly once,
   and not empty. Without it, a request gets 401.
@@ -79,6 +81,15 @@ Set each tester's owner to the login Tailscale sends for them, exactly:
 
     NEXUS_T1_OWNER=<tester 1's Tailscale login>
 
+And the name each tester's NEXUS is addressed by (W16 part 4d): the Host
+Serve sends, which is the address the tester's browser shows *(from memory,
+not checked here: if Serve sends its target's name instead, declare that; a
+request refused for its name answers 403 `host_not_allowed`)*:
+
+    NEXUS_T1_HOSTS=nexus.<your tailnet>.ts.net
+    NEXUS_T2_HOSTS=nexus.<your tailnet>.ts.net:8443
+    NEXUS_T3_HOSTS=nexus.<your tailnet>.ts.net:10000
+
 ## What Tailscale does, as remembered
 
 - Serve terminates HTTPS on the node and forwards to the target it is
@@ -137,3 +148,5 @@ The rule does not cover two things:
    and a tag to pin.
 7. That Serve passes a browser's `Sec-Fetch-Site` and `Origin` headers
    through unchanged. NEXUS's cross-site rule reads them.
+8. That signing in to the tailnet requires a second factor: it is the
+   identity provider's setting, and NEXUS has none of its own.

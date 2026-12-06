@@ -3,7 +3,7 @@
 (run/specs/W3.md D5; RUN_WORKLIST W3: restore verification is a product
 feature, not ops hygiene).
 
-    python scripts/restore_verify.py BACKUP_FOLDER [--into SCRATCH]
+    python scripts/restore_verify.py BACKUP_FOLDER [--into SCRATCH] [--restore-into DIR]
 
 BACKUP_FOLDER is one folder `scripts/backup.py` wrote (it holds
 MANIFEST.json). The backup itself is never written: it is copied into
@@ -13,7 +13,10 @@ PASS or FAIL with what it saw:
 
   R1  every file the manifest names is present and hashes to its sha256,
       and no file is present that the manifest does not name (a restored
-      copy that differs from the backup is not a restore);
+      copy that differs from the backup is not a restore); and the backup's
+      own verdicts, the manifest's `integrity_check`, are each `ok`:
+      `backup.py` writes the manifest of a backup whose copy failed it and
+      says it is NOT a backup to restore from (W16's verifier, M3);
   R2  the row counts per table of kb.db and archive.db equal the
       manifest's, read through the read-only open (scripts/_readonly.py);
   R3  the chain's block count and head equal the manifest's, and the chain
@@ -70,22 +73,44 @@ result of its own, after the five: `FAIL cleanup: the scratch database
 lines stand as printed, and the run fails: it never reads N of N with a
 copy of the store left behind. With both dropped, a `cleanup:` line says so.
 
-Exit codes: 0 every check passed (and, for a hosted backup, neither scratch
-database is left); 1 a check failed or a scratch database is left; 2 bad
-arguments or a folder with no manifest (or a hosted backup without
---database-url).
+--restore-into DIR (W16 part 7c) copies the verified backup into DIR, a
+folder that is empty or absent and that neither the scratch folder nor the
+backup is, holds or sits inside, asked before anything is verified. The
+files are copied into a folder inside DIR (DIR is made when absent), each
+hashed against the manifest there, and each put in place once nothing else
+has come into DIR, so DIR may be a mount point in a folder nobody can write
+(W16's delta check): a file by a hard link, or an exclusive copy where the
+file system makes none, each refusing a name that came since in the step
+that would make it (on Windows a rename, which refuses one itself), so a
+file that came since is never written over; a folder by a rename, which can
+replace only an empty folder of its name. A restore that fails takes back
+what it moved, removes its folder and the folders it made, and leaves DIR as
+it found it; a part it cannot remove is named, and the run never says
+nothing was left. A restore made whose emptied folder cannot be removed
+stands, and the folder is named.
+
+Exit codes: 0 every check passed (for a hosted backup, neither scratch
+database is left; with --restore-into, the restore was made); 1 a check
+failed, a scratch database is left, or the restore was not made; 2 bad
+arguments, a folder with no manifest (or a hosted backup without
+--database-url), or a --restore-into folder that holds something or
+overlaps the scratch folder or the backup.
 """
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -95,9 +120,12 @@ if str(ROOT) not in sys.path:
 from scripts._console import force_utf8_stdio                                    # noqa: E402
 from scripts._env import load_env                                                # noqa: E402
 from scripts._readonly import open_read_only, redacted                           # noqa: E402
-from scripts.backup import MANIFEST, NOT_IN_BACKUP, chain_head, copy_database, sha256, table_counts  # noqa: E402
+from scripts.backup import KEY_FILE, MANIFEST, NOT_IN_BACKUP, access_said, chain_head, copy_database, sha256, table_counts  # noqa: E402
 
 EXIT_OK, EXIT_FAIL, EXIT_ARGS = 0, 1, 2
+#: W16 part 7b — what a backup may hold and this script never copies: the instance's key (a backup made with
+#: --with-key). It is checked against the manifest where it lies, read only, so no scratch folder holds a seed.
+NOT_RESTORED_INTO_SCRATCH = (KEY_FILE,)
 
 
 def say(check: str, ok: bool, detail: str) -> bool:
@@ -106,20 +134,233 @@ def say(check: str, ok: bool, detail: str) -> bool:
 
 
 def restore(backup: Path, scratch: Path) -> Path:
-    """The backup copied into `scratch/restored`; the backup is read only."""
+    """The backup copied into `scratch/restored`, less what is never copied (NOT_RESTORED_INTO_SCRATCH: the
+    instance's key, at the folder's top); the backup is read only."""
     target = scratch / "restored"
-    shutil.copytree(backup, target)
+    held_back = set(NOT_RESTORED_INTO_SCRATCH)
+    shutil.copytree(backup, target,
+                    ignore=lambda folder, names: [n for n in names if Path(folder) == backup and n in held_back])
     return target
 
 
-def r1_files(restored: Path, manifest: dict) -> bool:
+def verdict_problems(manifest: dict) -> "tuple[list, str]":
+    """The backup's own verdicts (the manifest's `integrity_check`, one a copied database or dump) that are not
+    `ok`, as `name: verdict`, and a word for R1's line: `ok`, `none recorded`, or how many failed."""
+    verdicts = manifest.get("integrity_check") or {}
+    unsound = sorted(f"{name}: {verdict}" for name, verdict in verdicts.items() if verdict != "ok")
+    if not verdicts:
+        return [], "none recorded"
+    return unsound, ("ok" if not unsound else f"{len(unsound)} of {len(verdicts)} failed when it was taken")
+
+
+def r1_files(restored: Path, manifest: dict, backup: "Path | None" = None) -> bool:
+    """Every file the manifest names is present and hashes to its sha256, and nothing else is present; and the
+    backup's own integrity verdicts are each `ok`. A file that is never copied into scratch is read where it lies,
+    in the backup."""
+    in_place = {name for name in NOT_RESTORED_INTO_SCRATCH if backup is not None}
     files = {p.relative_to(restored).as_posix() for p in restored.rglob("*") if p.is_file()} - {MANIFEST}
+    files |= {name for name in in_place if (backup / name).is_file()}
     named = set(manifest["files"])
     missing = sorted(named - files)
     extra = sorted(files - named)
-    differ = sorted(k for k in named & files if sha256(restored / k) != manifest["files"][k])
-    return say("R1 files", not (missing or extra or differ),
-               f"{len(named)} named; missing {missing or 'none'}; unnamed {extra or 'none'}; differing {differ or 'none'}")
+    differ = sorted(k for k in named & files
+                    if sha256((backup if k in in_place else restored) / k) != manifest["files"][k])
+    unsound, verdicts = verdict_problems(manifest)
+    return say("R1 files", not (missing or extra or differ or unsound),
+               f"{len(named)} named; missing {missing or 'none'}; unnamed {extra or 'none'}; differing {differ or 'none'}"
+               f"; the backup's own integrity check: {verdicts}"
+               + (f" ({'; '.join(unsound)}): scripts/backup.py said it is NOT a backup to restore from" if unsound else ""))
+
+
+def restore_refusal(target: Path, hosted: bool) -> "str | None":
+    """Why --restore-into cannot be honoured, else None: asked before anything is verified."""
+    if hosted:
+        return ("--restore-into copies a SQLite store's backup into a data root. This backup is a hosted store's: "
+                "its store is restored with pg_restore (docs/OPERATOR_RUNBOOK.md, The hosted store)")
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        return (f"--restore-into {target.as_posix()} holds something already. A restore never writes over a data "
+                f"root: name a folder that is empty or does not exist (to restore for real, stop NEXUS and move "
+                f"the live data root aside first)")
+    return None
+
+
+class RestoreRefused(Exception):
+    """The restore was not put in place: the reason names why. `left` is None when nothing of the backup is at the
+    target or beside it, else the first path that could not be removed (the reason names each)."""
+
+    def __init__(self, reason: str, left: "Path | None" = None):
+        super().__init__(reason)
+        self.left = left
+
+
+class Restored(NamedTuple):
+    files: int
+    key: "object | None"                 # the key's copy (`instance_key.KeyCopy`), when the backup carried it
+    left: "Path | None" = None           # the emptied staging folder, when it could not be removed (the restore stands)
+
+
+def _overlap(a: Path, b: Path) -> bool:
+    return a == b or b in a.parents or a in b.parents
+
+
+def scratch_refusal(target: Path, scratch: Path) -> "str | None":
+    """Why the restore's folder and the scratch folder cannot both be these, else None (W16's verifier, S2)."""
+    if _overlap(target, scratch):
+        return (f"--restore-into {target.as_posix()} and the scratch folder {scratch.as_posix()} overlap: the checks "
+                f"run in the scratch folder and the restore must not share it. Name two folders apart")
+    return None
+
+
+def backup_refusal(target: Path, backup: Path) -> "str | None":
+    """Why the restore's folder and the backup cannot both be these, else None (W16's delta check): a restore never
+    writes into the backup it restores, nor around it."""
+    if _overlap(target, backup):
+        return (f"--restore-into {target.as_posix()} and the backup {backup.as_posix()} overlap: a restore never "
+                f"writes into the backup it copies, nor holds it. Name a folder apart from the backup")
+    return None
+
+
+def _take_back(staging: Path, moved: list, made: list) -> list:
+    """Undo a restore that failed: what it moved into the target and its staging folder removed, then each folder
+    this restore made, the target first (W16's second delta check: the parents too). Returns what could not be
+    removed of the backup's, each path still there."""
+    for path in reversed(moved):
+        try:
+            shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        except OSError:
+            pass
+    shutil.rmtree(staging, ignore_errors=True)
+    for folder in made:                                  # deepest first; one that is not empty stops the climb
+        try:
+            folder.rmdir()
+        except OSError:
+            break
+    return [p for p in [*moved, staging] if os.path.lexists(p)]
+
+
+#: The errors with which a file system says it makes no hard link: the entry is then renamed, as on Windows.
+_NO_HARD_LINKS = {errno.EPERM, errno.EXDEV, errno.EMLINK, errno.ENOSYS, getattr(errno, "ENOTSUP", errno.EPERM),
+                  getattr(errno, "EOPNOTSUPP", errno.EPERM)}
+
+
+def _place_file(entry: Path, placed: Path, moved: list, expected: "str | None") -> None:
+    """Put a staged file at `placed` without writing over a name that is there: a hard link, or, where the file system
+    makes none (`_NO_HARD_LINKS`), an exclusive copy (`O_EXCL`), each raising FileExistsError in the step that would
+    make the name, so a file that lands after the ask is kept (W16's second and third delta checks). On Windows, a
+    rename, which refuses a name that is there itself. `placed` joins `moved` the moment it is the restore's, and a
+    copy is hashed against the manifest as the staged file was."""
+    if os.name == "nt":
+        os.rename(entry, placed)
+        moved.append(placed)
+        return
+    try:
+        os.link(entry, placed)
+    except FileExistsError:
+        # An NFS client retrying a link whose reply was lost is told the name exists: it is the restore's own when it
+        # is the same file (the third delta check's unconfirmed point).
+        if not (os.path.lexists(placed) and os.path.samefile(entry, placed)):
+            raise
+    except OSError as e:
+        if e.errno not in _NO_HARD_LINKS:
+            raise
+        fd = os.open(placed, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IMODE(entry.stat().st_mode))
+        moved.append(placed)
+        with os.fdopen(fd, "wb") as out, open(entry, "rb") as source:
+            shutil.copyfileobj(source, out)
+            out.flush()
+            os.fsync(out.fileno())
+        shutil.copystat(entry, placed)
+        if expected is not None and sha256(placed) != expected:
+            raise RestoreRefused(f"{placed.name} does not hash to the manifest's sha256 once copied into place")
+        os.unlink(entry)
+        return
+    moved.append(placed)
+    os.unlink(entry)
+
+
+def restore_into(backup: Path, manifest: dict, target: Path) -> Restored:
+    """W16 part 7c — the verified backup's files put at `target`, an empty or absent folder, as a data root NEXUS
+    can be started on: every file the manifest names and nothing else (the manifest is the backup's own). A
+    carried key is copied by the identity module, its owner's alone where the file system keeps that.
+
+    The copy is made into a folder inside `target` (made here when absent), each file hashed there against the
+    manifest, and each entry put in place once nothing but that folder is in `target` (asked again here: the
+    first ask was before the checks), a file by `_place_file` and a folder by a rename. Inside, not beside: a
+    mount point cannot be removed or renamed onto, and its parent may be one nobody can write (W16's delta check;
+    the verifier's S2 staged it beside). The emptied folder is removed last; when it cannot be, the restore
+    stands and `Restored.left` names it.
+
+    A copy that fails or differs raises (`RestoreRefused`, or the copy's own error): what was moved is taken
+    back, the folder is removed, and `target` is left as it was found. When a part cannot be removed, the error
+    is a `RestoreRefused` whose `left` is that part and whose reason names every one."""
+    staging = target / f".restoring-{os.getpid()}-{secrets.token_hex(4)}"
+    key, moved, made = None, [], []                       # made: the folders this restore made, deepest first
+    try:
+        # Top-down, one level at a time: a folder another process makes meanwhile is not this restore's to remove
+        # (W16's third delta check), and a folder that cannot be made is taken back with the rest.
+        for folder in reversed([p for p in (target, *target.parents) if not p.exists()]):
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                continue
+            made.insert(0, folder)
+        staging.mkdir()
+        for rel in sorted(manifest["files"]):
+            src, dst = backup / rel, staging / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if rel in NOT_RESTORED_INTO_SCRATCH:
+                from backend.memory import instance_key
+                key = instance_key.copy_for_backup(src, dst)
+            else:
+                shutil.copy2(src, dst)
+            if sha256(dst) != manifest["files"][rel]:
+                raise RestoreRefused(f"{rel} does not hash to the manifest's sha256 once copied: the backup changed "
+                                     f"after it was verified")
+        came = sorted(p.name for p in target.iterdir() if p != staging)
+        if came:
+            raise RestoreRefused(f"--restore-into {target.as_posix()} came to hold {', '.join(came)} while the backup "
+                                 f"was verified. A restore never writes over a data root")
+        for entry in sorted(staging.iterdir()):
+            placed = target / entry.name
+            late = (f"--restore-into {target.as_posix()} came to hold {entry.name} as the restore was put in place. "
+                    f"A restore never writes over a data root")
+            if os.path.lexists(placed):                      # a file in it now stops this, never written over
+                raise RestoreRefused(late)
+            try:
+                if entry.is_file() and not entry.is_symlink():   # a file: never over a name that came since
+                    _place_file(entry, placed, moved, manifest["files"].get(entry.name))
+                else:                                        # a folder: a rename replaces only an empty one
+                    os.rename(entry, placed)
+                    moved.append(placed)
+            except FileExistsError:
+                raise RestoreRefused(late) from None
+    except BaseException as e:
+        left = _take_back(staging, moved, made)
+        if left and isinstance(e, Exception):
+            said = str(e) if isinstance(e, RestoreRefused) else f"{type(e).__name__}: {e}"
+            them = ", ".join(p.as_posix() for p in left)
+            raise RestoreRefused(f"{said}; and {them} could not be removed: remove {'it' if len(left) == 1 else 'them'} "
+                                 f"by hand", left=left[0]) from e
+        raise
+    try:
+        staging.rmdir()
+    except OSError:                                          # every entry is in place: the restore stands (W16's second
+        return Restored(len(manifest["files"]), key, staging)   # delta check), and the emptied folder is named
+    return Restored(len(manifest["files"]), key)
+
+
+def key_line(manifest: dict) -> str:
+    """What the backup says of the instance's key (W16 part 7b)."""
+    state = manifest.get("instance_key")
+    if state is None:
+        return ("instance key: this backup's manifest was written before backups said (v1.1.0); such a backup holds "
+                "no key, and a restore from it makes a new one")
+    if state.get("in_backup"):
+        return (f"instance key: in this backup (key {str(state.get('key_id'))[:16]}), checked against the manifest "
+                f"where it lies and not copied into scratch. A restore that copies it keeps the instance's identity")
+    if state.get("in_data_root"):
+        return "instance key: left out of this backup. A restore from it makes a new key (docs/OPERATOR_RUNBOOK.md)"
+    return "instance key: none in the data root when this backup was taken"
 
 
 def r2_counts(restored: Path, manifest: dict) -> bool:
@@ -434,7 +675,7 @@ def drop_scratch(url: str, name: str) -> tuple["bool | None", str]:
     return False, said
 
 
-def verify_hosted(restored: Path, manifest: dict, url: str) -> list[bool]:
+def verify_hosted(restored: Path, manifest: dict, url: str, backup: "Path | None" = None) -> list[bool]:
     """The five checks of a hosted backup, on two scratch databases restored
     from its dump. Then both are dropped (`drop_scratch`), whatever the
     checks found. A scratch database left on the server is a failed result
@@ -470,7 +711,7 @@ def verify_hosted(restored: Path, manifest: dict, url: str) -> list[bool]:
     stem = f"nexus_restore_{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}_{os.getpid()}"
     names = (f"{stem}_a", f"{stem}_b")
     print(f"scratch databases: {', '.join(names)} on {redacted(url)} (dropped afterwards)", flush=True)
-    results = [r1_files(restored, manifest)]
+    results = [r1_files(restored, manifest, backup)]
     made = []
     try:
         for name in names:
@@ -512,6 +753,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="instead of a folder: the newest backup folder (by name, the UTC stamp) under this directory")
     ap.add_argument("--into", default=None, help="the scratch folder to restore into (default: a fresh temporary one)")
     ap.add_argument("--keep-scratch", action="store_true", help="leave the scratch folder in place afterwards")
+    ap.add_argument("--restore-into", default=None,
+                    help="when every check passes, copy the backup's files into this folder, which must be empty or "
+                         "absent: a data root NEXUS can be started on (the restore drill, and a real restore)")
     ap.add_argument("--database-url", default=None,
                     help="a hosted backup's server: a postgresql:// URL for a role with CREATEDB (the backup role); "
                          "the dump is restored into two scratch databases there and they are dropped afterwards")
@@ -542,6 +786,16 @@ def main(argv: list[str] | None = None) -> int:
         print("REFUSED: this is a hosted store's backup (its manifest names postgres); --database-url URL (or "
               "NEXUS_BACKUP_DATABASE_URL) names the server and a role with CREATEDB to restore it into")
         return EXIT_ARGS
+    if args.restore_into:
+        # W16 part 7c: decided before anything is copied, restored or checked.
+        refused = restore_refusal(Path(args.restore_into).resolve(), hosted)
+        if not refused:
+            refused = backup_refusal(Path(args.restore_into).resolve(), backup)
+        if not refused and args.into:
+            refused = scratch_refusal(Path(args.restore_into).resolve(), Path(args.into).resolve())
+        if refused:
+            print(f"REFUSED: {refused}. Nothing was verified or restored.")
+            return EXIT_ARGS
     if not hosted and args.database_url:
         print("REFUSED: --database-url restores a hosted store's backup; this one holds SQLite files")
         return EXIT_ARGS
@@ -557,14 +811,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"REFUSED: {str(e).rstrip('.')}. Nothing was restored.")
             return EXIT_ARGS
     scratch = Path(args.into).resolve() if args.into else Path(tempfile.mkdtemp(prefix="nexus_restore_"))
+    if args.restore_into and not args.into:
+        refused = scratch_refusal(Path(args.restore_into).resolve(), scratch)    # the system's temporary folder
+        if refused:
+            shutil.rmtree(scratch, ignore_errors=True)
+            print(f"REFUSED: {refused}. Nothing was verified or restored.")
+            return EXIT_ARGS
     scratch.mkdir(parents=True, exist_ok=True)
     print(f"scratch: {scratch.as_posix()}")
     restored = restore(backup, scratch)
     if hosted:
-        results = verify_hosted(restored, manifest, args.database_url)
+        results = verify_hosted(restored, manifest, args.database_url, backup)
     else:
         before = {name: sha256(restored / name) for name in ("kb.db", "archive.db") if (restored / name).is_file()}
-        results = [r1_files(restored, manifest), r2_counts(restored, manifest), r3_chain(restored, manifest),
+        results = [r1_files(restored, manifest, backup), r2_counts(restored, manifest), r3_chain(restored, manifest),
                    r4_verifiers(restored, scratch)]
         after = {name: sha256(restored / name) for name in before}
         results.append(say("R5 restored bytes unchanged by the checks", before == after,
@@ -577,10 +837,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"not in this backup: {' and '.join(manifest[NOT_IN_BACKUP])}, SQLite store files its data root held "
               f"when it was taken. A hosted backup does not copy them (the manifest's {NOT_IN_BACKUP}), and the "
               f"checks above are about the hosted store alone")
+    print(key_line(manifest))
     print(f"restore verification: {passed} of {len(results)} checks passed; taken {manifest.get('taken_at')} from {manifest.get('source')}")
+    code = EXIT_OK if passed == len(results) else EXIT_FAIL
+    if args.restore_into:
+        target = Path(args.restore_into).resolve()
+        if passed == len(results):
+            try:
+                restored = restore_into(backup, manifest, target)
+            except Exception as e:                           # taken back: nothing is at the target, unless named
+                left = getattr(e, "left", None)
+                print(f"NOT restored into {target.as_posix()}: {e}" + ("" if left else ". Nothing of the backup was left "
+                                                                         "there"))
+                code = EXIT_FAIL
+            else:
+                print(f"restored into {target.as_posix()}: {restored.files} files, each the manifest's (no manifest: it is the "
+                      f"backup's). Start NEXUS on it with --data-root")
+                if restored.key is not None:
+                    print(f"restored key: {access_said(restored.key.access, restored.key.detail)}")
+                if restored.left is not None:
+                    print(f"the emptied folder {restored.left.as_posix()} could not be removed: remove it by hand "
+                          f"(it holds nothing of the backup's)")
+        else:
+            print(f"NOT restored into {target.as_posix()}: the backup failed verification, and nothing was copied")
     if not args.keep_scratch and not args.into:
         shutil.rmtree(scratch, ignore_errors=True)
-    return EXIT_OK if passed == len(results) else EXIT_FAIL
+    return code
 
 
 if __name__ == "__main__":

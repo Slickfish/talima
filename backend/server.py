@@ -37,8 +37,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
 import json
 import sys
+import urllib.parse
 import weakref
 import os
 import secrets
@@ -48,9 +50,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictInt
 
 from backend.cortex.contradiction import (
     ContradictionDetector, load_pairs, pairs_source)
@@ -190,10 +192,97 @@ def _identity_config_of(request: Request):
     return getattr(request.app.state, "identity_config", None)
 
 
+# W16 part 4a — the console's session cookie: a secret each app mints (create_app), set by the console's two pages in
+# token mode and never the API token. HttpOnly, so the page's scripts cannot read it; SameSite=Strict, so no other
+# site's request carries it; and a request it authenticates that can change state is held to the cross-site rule
+# proxy mode applies (backend/identity.py, `is_cross_site`), because a cookie is scoped to the host, never the port
+# (tests/test_w16_session_cookie.py).
+SESSION_COOKIE = "nexus_session"
+NOT_THE_CONSOLES_ORIGIN = ("refused: a request that can change state, authenticated by the session cookie, must come "
+                           "from the console's own origin (Sec-Fetch-Site: same-origin); this one came from another "
+                           "site or port, or from a browser that does not say")
+
+
+def _set_console_session(response, app, secure: bool = False) -> None:
+    """The console's session cookie, on the response that serves one of its pages to a local client, or that answers
+    the token's exchange (W16-B31, `secure`: beyond loopback the console is served over HTTPS). Token mode only."""
+    response.set_cookie(SESSION_COOKIE, app.state.console_session, httponly=True, samesite="strict", path="/",
+                        secure=secure)
+
+
+def _holds_console_session(request) -> bool:
+    """Whether the request carries this process's console session (W16 part 4a): the one reader of the cookie, for
+    `require_token` and for the console's pages (W16-B31)."""
+    secret = getattr(request.app.state, "console_session", None)
+    cookie = request.cookies.get(SESSION_COOKIE)
+    return bool(secret and cookie and secrets.compare_digest(cookie.encode(), secret.encode()))
+
+
+# W16-B31 (b), the operator's ruling of 5 December — the console's pages give the session to a local client alone
+# (a loopback peer whose request carries none of the headers a proxy adds that the identity reads: `backend/identity.py`,
+# `is_local_console_client`). A client beyond loopback is shown the token's form and exchanges NEXUS_API_TOKEN for the
+# session once, at `EXCHANGE_PATH`, from the console's own origin; the session it is given is Secure, since beyond
+# loopback the console is served over HTTPS (Caddy). The token's strength is the operator's: nothing here counts or
+# slows attempts (THREAT_MODEL.md). The form names its own referrer policy, `same-origin`: its POST is a navigation,
+# and under the console's `Referrer-Policy: no-referrer` a browser sends `Origin: null` on it, which the Host rule
+# refuses (W16-B31's verifier, M1; tests/test_w16_session_cookie.py K10, in a real browser).
+CONSOLE_PAGES = ("/", "/memory")
+EXCHANGE_PATH = "/console/session"
+EXCHANGE_BODY_LIMIT = 4096
+NO_TOKEN_GIVEN = "Enter the console's token (NEXUS_API_TOKEN)."
+NOT_THE_TOKEN = "That is not this console's token: enter NEXUS_API_TOKEN as it is set where NEXUS runs."
+READ_TOKEN_FOR_THE_CONSOLE = ("refused: this is the read-only token (NEXUS_READ_TOKEN), which reads and changes nothing; "
+                              "the console's session holds every right, so it is given for NEXUS_API_TOKEN alone")
+EXCHANGE_NOT_FROM_THE_CONSOLE = ("refused: the console's token is taken only from the console's own origin "
+                                 "(Sec-Fetch-Site: same-origin); this request came from another site or port, or from "
+                                 "a browser that does not say")
+EXCHANGE_TOO_LARGE = f"refused: the token's form sends at most {EXCHANGE_BODY_LIMIT} bytes"
+NO_CONSOLE_SESSION_IN_PROXY_MODE = ("proxy mode has no console session: the identity proxy signs each person in, and "
+                                    "this process answers its owner alone")
+_TOKEN_FORM = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>NEXUS: the console's token</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0c0f;color:#e6e6e6;
+font-family:system-ui,sans-serif}}form{{display:grid;gap:12px;width:min(420px,90vw)}}input,button{{font:inherit;
+padding:10px;border-radius:6px;border:1px solid #2a2f3a;background:#111318;color:inherit}}button{{background:#00e5ff;
+color:#0a0c0f;border:0;cursor:pointer}}p{{margin:0;color:#9aa3ad}}.said{{color:#f59e0b}}</style>
+</head><body><form method="post" action="{action}">
+<label for="token">This console's token (NEXUS_API_TOKEN)</label>
+<input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+<input type="hidden" name="next" value="{next}">
+<button type="submit">Open the console</button>
+{said}<p>Asked once: this browser then holds the console's session until it closes or NEXUS restarts, and a link from
+another site shows this form again. Beyond this machine the session is sent over HTTPS alone.</p>
+</form></body></html>
+"""
+
+
+def token_form(next_path: str, said: str = "") -> str:
+    """The token's form (W16-B31): one password field and no script, posting the token and the page it came for."""
+    return _TOKEN_FORM.format(action=EXCHANGE_PATH, next=html.escape(next_path if next_path in CONSOLE_PAGES else "/"),
+                              said=f'<p class="said" role="alert">{html.escape(said)}</p>\n' if said else "")
+
+
+# W16 part 4c — the optional read-only token. A request bearing it may read every gated GET and is refused, 403 by
+# name, by every route that can change state (any method but GET, HEAD and OPTIONS, the rule the session cookie's
+# writes keep), before the route runs, so nothing is written. Token mode only: proxy mode takes no bearer.
+READ_TOKEN_SETTING = "NEXUS_READ_TOKEN"
+READ_ONLY_REFUSED = ("refused: this request bears the read-only token (NEXUS_READ_TOKEN), which reads the gated "
+                     "routes and changes nothing; a request that can change state needs NEXUS_API_TOKEN")
+
+
+def read_token() -> "str | None":
+    """The read-only token, read from the environment on every call like the API token's, or None when it is unset,
+    empty or only spaces. A value equal to the API token is the API token: `require_token` compares that first."""
+    return os.getenv(READ_TOKEN_SETTING, "").strip() or None
+
+
 def require_token(request: Request, authorization: str = Header(default="")) -> None:
-    """Bearer check for every state-changing endpoint and the gated evidence
-    reads (A-2). Constant-time compare; the other GET endpoints stay open
-    (localhost-bind posture — THREAT_MODEL.md).
+    """Bearer check for every state-changing endpoint, the gated evidence
+    reads (A-2) and the reads that return store content (W16 part 4b).
+    Constant-time compare; the other GET endpoints stay open (localhost-bind
+    posture — THREAT_MODEL.md).
 
     W4 part 1 (D3, D4) — the one dependency object on the gated routes in
     both modes, because two derived guards key on this object. Token mode is
@@ -203,7 +292,11 @@ def require_token(request: Request, authorization: str = Header(default="")) -> 
     refuses even with the gate missing; `active_token()` is never called
     there, so no token is minted or printed. backend.identity is imported
     here, not at the top, so MCP (which imports this module for
-    `create_services`) never imports it (I15)."""
+    `create_services`) never imports it (I15).
+
+    W16 — token mode also accepts the console's session cookie (part 4a) and
+    the optional read-only token (part 4c), which passes GET, HEAD and
+    OPTIONS and is refused 403 by name on every other method."""
     config = _identity_config_of(request)
     if config is not None and config.is_proxy:
         from backend.identity import NO_ESTABLISHED, identity_on_scope
@@ -211,8 +304,22 @@ def require_token(request: Request, authorization: str = Header(default="")) -> 
             raise HTTPException(status_code=401, detail=NO_ESTABLISHED)
         return
     expected = f"Bearer {active_token()}"
-    if not secrets.compare_digest(authorization.encode(), expected.encode()):
-        raise HTTPException(status_code=401, detail="unauthorized")
+    if secrets.compare_digest(authorization.encode(), expected.encode()):
+        return
+    # W16 part 4c — the read-only token reads, and is refused by name on anything that can change state.
+    reader = read_token()
+    if reader and secrets.compare_digest(authorization.encode(), f"Bearer {reader}".encode()):
+        from backend.identity import SAFE_METHODS
+        if request.method in SAFE_METHODS:
+            return
+        raise HTTPException(status_code=403, detail=READ_ONLY_REFUSED)
+    # W16 part 4a — the console's session cookie is the operator's; a write it carries keeps to the console's origin.
+    if _holds_console_session(request):
+        from backend.identity import DEFAULT_HEADER, is_cross_site, read_request_headers
+        if is_cross_site(request.method, read_request_headers(request.scope, DEFAULT_HEADER.lower().encode())):
+            raise HTTPException(status_code=403, detail=NOT_THE_CONSOLES_ORIGIN)
+        return
+    raise HTTPException(status_code=401, detail="unauthorized")
 
 
 def established_identity(request: Request):
@@ -573,6 +680,16 @@ class CommitRequest(BaseModel):
     never defaulted to true (the operator's decision 2)."""
     content: str
     confirmed: bool = False
+
+
+class RevokeKeyReq(BaseModel):
+    """W16 part 5b — `POST /governance/revocations/confirm`: the key whose word is withdrawn, the first block it is
+    withdrawn from, why, and Law 3's flag, explicit and never defaulted. `from_block` is an integer as written:
+    `true` and `"3"` are not block indices."""
+    key_id: str
+    from_block: StrictInt
+    reason: str
+    confirmed: bool
 
 
 class ChatRequest(BaseModel):
@@ -1023,7 +1140,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     # having opened nothing (uvicorn's factory call: the reason on stderr and
     # exit 2, as for the backend and the lock). Given stores the caller opened,
     # the refusal is raised instead: "nothing was opened" would not be true.
-    from backend.identity import EXIT_AUTH_CONFIG, AuthConfigError, IdentityGate, identity_config
+    from backend.identity import EXIT_AUTH_CONFIG, AuthConfigError, HostGate, IdentityGate, identity_config
     try:
         identity_cfg = identity_config()
     except AuthConfigError as e:
@@ -1088,11 +1205,23 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     pass
             await services.kairos.stop()
 
-    app = FastAPI(title="NEXUS", version="0.8.1", lifespan=lifespan)
+    # W16 part 3c — FastAPI's own /docs, /docs/oauth2-redirect and /redoc loaded Swagger UI and ReDoc from a
+    # third-party host; the three routes serve one plain page instead (the operator's ruling of 27 November;
+    # backend/api_docs.py), and /openapi.json is as it was.
+    # The title is a name here, never read back as `app.title`: a read of an attribute called `title` is what P4b
+    # (tests/test_w5_reference_gateway.py) names as a search result's field read outside the gateway.
+    app_name = "NEXUS"
+    app = FastAPI(title=app_name, version="0.8.1", lifespan=lifespan, docs_url=None, redoc_url=None)
+    from backend.api_docs import PATHS as DOC_PATHS, page as docs_page
+    for doc_path in DOC_PATHS:
+        app.add_api_route(doc_path, lambda: HTMLResponse(docs_page(app_name)), methods=["GET"],
+                          include_in_schema=False, response_class=HTMLResponse)
     app.state.services = services   # exposed for tests / introspection
+    # W16 part 4a — this app's console session secret: minted here, never the API token, gone with the process.
+    app.state.console_session = secrets.token_urlsafe(32)
     # W4 part 1 — the mode this app was built in, kept for `require_token`,
     # `established_identity`, /whoami and /healthz. Token mode installs no
-    # middleware at all (zero, as before W4); proxy mode installs the one gate
+    # identity gate (as before W4); proxy mode installs the one gate
     # (D2), in front of every route, the /vendor mount and the framework's own.
     app.state.identity_config = identity_cfg
     if identity_cfg.is_proxy:
@@ -1102,6 +1231,16 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             print("NEXUS: proxy mode with no owner (NEXUS_OWNER_IDENTITY is unset): every request will be "
                   "refused, 403 \"owner not set\" to a loopback peer carrying the identity header and 401 to "
                   "any other; /health and /healthz still answer.", file=sys.stderr, flush=True)
+    # W16 part 4d — the Host rule, in both modes: added after the proxy-mode
+    # gate, so outside it, the session and every route, and before the
+    # security headers, so inside them (backend/identity.py, HostGate;
+    # tests/test_w16_s10_rebinding.py).
+    app.add_middleware(HostGate, config=identity_cfg)
+    # W16 part 3c — the security headers on every response, in both modes:
+    # added last, so outermost, and the gate's refusals carry them too
+    # (backend/security_headers.py; tests/test_w16_s3_headers_everywhere.py).
+    from backend.security_headers import SecurityHeaders
+    app.add_middleware(SecurityHeaders)
     # B-40 — the governance router. Every /governance/* route is served by
     # this object, and the just-culture guard's AUTHORITY rule keys on it
     # (tests/test_just_culture_guard.py): a surface may aggregate by person
@@ -1336,22 +1475,67 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "frontend": _frontend_status(),
         })
 
+    def console_page(request: Request, text: str, page: str):
+        """One of the console's pages (W16 part 4a; W16-B31). The page carries no token. In proxy mode the proxy's
+        identity is the credential and no cookie is set (W4 part 1, D4). In token mode a local client is given the
+        session; a client beyond loopback that holds it gets the page with no new cookie, and any other the token's
+        form. W16 part 3c — this response's nonce on every inline script and style element, and the page's policy."""
+        from backend.identity import is_local_console_client
+        from backend.security_headers import new_nonce, nonced, page_policy
+        nonce = new_nonce()
+        policy = {"Content-Security-Policy": page_policy(nonce)}
+        if identity_cfg.is_proxy:
+            return HTMLResponse(nonced(text, nonce), headers=policy)
+        local = is_local_console_client(request.scope)
+        if not local and not _holds_console_session(request):
+            return HTMLResponse(nonced(token_form(page), nonce), headers={**policy, "Cache-Control": "no-store"})
+        response = HTMLResponse(nonced(text, nonce), headers=policy)
+        if local:
+            _set_console_session(response, app)
+        return response
+
     @app.get("/")
-    async def index():
+    async def index(request: Request):
         if FRONTEND.exists():
-            # Same-origin token handoff (Package A): the page's POST calls need
-            # the bearer token. Localhost-bind posture — see THREAT_MODEL.md.
-            # W4 part 1 (D4) — token mode only: in proxy mode the bearer is no
-            # credential, so the page is served as it is and no token is minted.
-            html = FRONTEND.read_text(encoding="utf-8")
-            if not identity_cfg.is_proxy:
-                html = html.replace(
-                    "<head>",
-                    f"<head><script>window.NEXUS_TOKEN={json.dumps(active_token())};</script>",
-                    1,
-                )
-            return HTMLResponse(html)
+            return console_page(request, FRONTEND.read_text(encoding="utf-8"), "/")
         return JSONResponse({"status": "NEXUS", "ui": "missing"})
+
+    @app.post(EXCHANGE_PATH, include_in_schema=False)
+    async def console_session(request: Request):
+        """W16-B31 (b) — the console's token, exchanged once for its session by a client beyond loopback: from the
+        console's own origin, the body form-encoded and bounded, the token compared in constant time. The right one is
+        303 to the page it came for with the session (Secure); the read-only token is refused by name; anything else is
+        the form again, 401, with no cookie. Proxy mode has no console session."""
+        if identity_cfg.is_proxy:
+            return JSONResponse(status_code=404, content={"detail": NO_CONSOLE_SESSION_IN_PROXY_MODE})
+        from backend.identity import DEFAULT_HEADER, is_cross_site, read_request_headers
+        if is_cross_site("POST", read_request_headers(request.scope, DEFAULT_HEADER.lower().encode())):
+            return JSONResponse(status_code=403, content={"detail": EXCHANGE_NOT_FROM_THE_CONSOLE})
+        body = b""
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > EXCHANGE_BODY_LIMIT:
+                return JSONResponse(status_code=413, content={"detail": EXCHANGE_TOO_LARGE})
+        # The bound is the body's bytes, above; within it any number of fields is read (a field count raised past
+        # eight and answered 500: W16-B31's verifier, S4).
+        fields = urllib.parse.parse_qs(body.decode("ascii", errors="replace"), keep_blank_values=True,
+                                       encoding="utf-8", errors="replace")
+        token = (fields.get("token") or [""])[0]
+        page = (fields.get("next") or ["/"])[0]
+        page = page if page in CONSOLE_PAGES else "/"
+        if token and secrets.compare_digest(token.encode(), active_token().encode()):
+            response = RedirectResponse(page, status_code=303)
+            _set_console_session(response, app, secure=True)
+            return response
+        from backend.security_headers import new_nonce, nonced, page_policy
+        nonce = new_nonce()
+        headers = {"Content-Security-Policy": page_policy(nonce), "Cache-Control": "no-store"}
+        reader = read_token()
+        if token and reader and secrets.compare_digest(token.encode(), reader.encode()):
+            return HTMLResponse(nonced(token_form(page, READ_TOKEN_FOR_THE_CONSOLE), nonce), status_code=403,
+                                headers=headers)
+        return HTMLResponse(nonced(token_form(page, NOT_THE_TOKEN if token else NO_TOKEN_GIVEN), nonce),
+                            status_code=401, headers=headers)
 
     @app.get("/whoami", dependencies=[Depends(require_token)])
     async def whoami(identity=Depends(established_identity)):
@@ -1392,7 +1576,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             },
         })
 
-    @app.get("/events/recent")
+    @app.get("/events/recent", dependencies=[Depends(require_token)])
     async def events_recent(since: float = 0.0):
         """Loop events recorded since `since` (unix timestamp).
 
@@ -1423,7 +1607,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                              "refusals": res.refusals,
                              "attribution": _admit_outside_turn(admitted, work_unit)})
 
-    @app.get("/kb/trails")
+    @app.get("/kb/trails", dependencies=[Depends(require_token)])
     async def kb_trails():
         """Packet AB — the trails in force: active pairs, the sensitivity
         bound, closure vetoes, coverage, and (T.1) the Law 3 write route
@@ -1561,7 +1745,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "min_similarity":     semantic_min_similarity(),
         }
 
-    @app.get("/kb/index/pending")
+    @app.get("/kb/index/pending", dependencies=[Depends(require_token)])
     async def kb_index_pending():
         """W.1 — how much of the store retrieval can reach semantically.
 
@@ -1662,7 +1846,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                      "(forward-only, the records_begin_at class)."),
         }
 
-    @app.get("/cortex/stats")
+    @app.get("/cortex/stats", dependencies=[Depends(require_token)])
     async def cortex_stats():
         g = services.hippocampus.graph
         n_edges = g.number_of_edges()
@@ -1756,6 +1940,10 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # W9 (D7) — anchoring: what leaves the machine, and how far behind
             # the stamps are. Off by default; an unknown setting reads off.
             "anchoring": _anchoring_stats(),
+            # W16 part 5a / I-6 — whether the key file is its owner's alone: what the access step found when
+            # this process first read the key (owner_only | restricted | unsupported | failed), `not_loaded`
+            # before it has. The step's word, kept in the process: this reads no file and makes no key.
+            "instance_key": instance_key.access_state(services.instance_key_path),
             # W10b — the governed actions, by evidence class and state, derived on every read: a
             # client's report is never counted as runtime. Read surface: GET /actions/{id} (gated).
             "actions": {**services.lineage.action_counts(), "signing": _signing_declaration()},
@@ -1806,7 +1994,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             } if services.trails is not None else {"enabled": False},
         })
 
-    @app.get("/kairos/status")
+    @app.get("/kairos/status", dependencies=[Depends(require_token)])
     async def kairos_status():
         last = services.kairos.last_cycle
         return JSONResponse({
@@ -1825,7 +2013,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         res = await services.kairos.run_one_cycle(force_snapshot=force_snapshot)
         return JSONResponse(res.__dict__)
 
-    @app.get("/chain/status")
+    @app.get("/chain/status", dependencies=[Depends(require_token)])
     async def chain_status(audit: bool = False):
         """`?audit=true` adds `snapshot_audit` — the file-level check that
         `verify_chain()` deliberately is not (see `audit_snapshots()`).
@@ -1844,7 +2032,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             body["snapshot_audit"] = chain.audit_snapshots()
         return JSONResponse(body)
 
-    @app.get("/memory/column")
+    @app.get("/memory/column", dependencies=[Depends(require_token)])
     async def memory_column():
         """
         Unified depth-ordered payload for the memory column visualisation.
@@ -1975,13 +2163,13 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         }
 
     @app.get("/memory", response_class=HTMLResponse)
-    async def memory_view():
-        """Serve the memory column visualisation."""
+    async def memory_view(request: Request):
+        """Serve the memory column visualisation: one of the console's pages, as `/` (W16 parts 3c and 4a; W16-B31)."""
         from pathlib import Path
         path = Path(__file__).parent.parent / "frontend" / "nexus_memory.html"
         if not path.exists():
             return HTMLResponse("<h1>nexus_memory.html not found</h1>", status_code=404)
-        return HTMLResponse(path.read_text(encoding="utf-8"))
+        return console_page(request, path.read_text(encoding="utf-8"), "/memory")
 
     @app.get("/workers/active")
     async def workers_active():
@@ -2014,7 +2202,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         )
         return JSONResponse(a.to_dict())
 
-    @app.get("/curiosity/recent")
+    @app.get("/curiosity/recent", dependencies=[Depends(require_token)])
     async def curiosity_recent(top_k: int = 5):
         nodes = services.curiosity.find_curious_nodes(
             services.hippocampus, top_k=top_k,
@@ -2446,7 +2634,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
 
     # ---------- Fix A: dedup pending + confirm ----------
 
-    @app.get("/kb/dedup/pending")
+    @app.get("/kb/dedup/pending", dependencies=[Depends(require_token)])
     async def dedup_pending():
         """Near-duplicate candidates flagged by KAIROS for user review."""
         return JSONResponse({
@@ -2739,6 +2927,89 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                              "ts": rec.ts, "record_hash": rec.record_hash,
                              "policy": envelope.to_dict()})
 
+    # W16 part 5b — the refusals of a revocation that are recorded (AT's line: a well-formed request for a
+    # governed act that the instance would not perform). The others were never valid, and are declared.
+    REVOCATION_RECORDED = ("current_key", "not_earlier")
+    REVOCATION_STATUS = {"unknown_key": 404, "outside_period": 422, "bad_reason": 422}
+
+    @governance.get("/revocations", dependencies=[Depends(require_token)])
+    async def governance_revocations():
+        """W16 part 5b — the read half of the Law 3 pair: every key this instance has used with its period,
+        which of them can be revoked, the revocations the chain holds, and the route that makes one (T.1: a
+        surface names the route that answers it). Under `/governance`, where every read needs the token and
+        the envelope's pair has this shape; `/identity`, the published document, states the same revocations.
+
+        The template names the earliest key that can be revoked, at the END of its period, which withdraws no
+        signature: `from_block` is lowered, deliberately, to the first block the key may have been copied by,
+        and the reason is written. Sent as it stands it is refused (`bad_reason`): nothing here revokes by
+        default."""
+        chain = services.archive_chain
+        if chain is None:
+            raise HTTPException(status_code=503, detail="no archive chain on this app")
+        try:
+            key = instance_key.load_or_create(services.instance_key_path, chain=chain)
+        except (instance_key.KeyMismatch, OSError) as e:      # the key alone: a store error is not the key's
+            return _key_refusal(e)
+        keys, suggested = [], None
+        for entry in instance_key.identity_document(key, chain)["keys"]:
+            in_force = entry["key_id"] == key.key_id
+            announced = entry.get("announced_in") is not None
+            cut = chain.revoked_from(entry["key_id"])
+            why_not = ("the key the instance signs with: replace it first" if in_force
+                       else "no block has announced it" if not announced else None)
+            keys.append({"key_id": entry["key_id"], "announced_in": entry.get("announced_in"),
+                         "until_block": entry.get("until_block"), "in_force": in_force, "revoked_from": cut,
+                         "revocable": why_not is None, "why_not": why_not})
+            if why_not is None and suggested is None and cut is None:
+                suggested = {"key_id": entry["key_id"], "from_block": entry["until_block"]}
+        return JSONResponse({
+            "current_key_id": key.key_id, "keys": keys, "revocations": chain.revocations(),
+            "confirm": _confirm_block(
+                "/governance/revocations/confirm",
+                {**(suggested or {"key_id": "", "from_block": 0}), "reason": "", "confirmed": True},
+                "from_block is the first block the key's word is withdrawn from: the end of its period, given "
+                "here, withdraws no signature; lower it to where the key may have been copied. Write the "
+                "reason, one line. A revocation is never undone, and another only moves the block earlier"),
+        })
+
+    @governance.post("/revocations/confirm", dependencies=[Depends(require_token)])
+    async def governance_revocations_confirm(req: RevokeKeyReq):
+        """W16 part 5b (docs/TALIMA_SPEC.md, section 8) — withdraw the word of a key this instance no longer
+        signs with, from a block on: for a key file that was copied, or may have been. One block is appended at
+        once, signed by the key in force, sealing the record; `/identity` states it from then on; a verifier
+        takes no signature by that key for a block at or after `from_block`, and this instance signs such a block
+        at issue with the key in force. It is never undone: another revocation only moves the block earlier.
+
+        Law 3: `confirmed` is explicit. Refused by name: the key in force (`current_key`, 409: replace the key
+        first, since the revocation is signed by the key that follows) and a revocation that withdraws nothing
+        more (`not_earlier`, 409) are recorded; a key no block announced (`unknown_key`, 404), a block outside
+        the key's period (`outside_period`, 422) and a reason that is not one line of 1 to 200 characters
+        (`bad_reason`, 422) were never valid and are declared only. A confirmed act: it stands under the freeze
+        switch."""
+        route = "/governance/revocations/confirm"
+        if not req.confirmed:
+            return _law3_refusal(route, request=req.model_dump(),
+                                 hint="a revocation withdraws a key's word from a block on and is never undone")
+        chain = services.archive_chain
+        if chain is None:
+            raise HTTPException(status_code=503, detail="no archive chain on this app")
+        try:
+            key = instance_key.load_or_create(services.instance_key_path, chain=chain)
+        except (instance_key.KeyMismatch, OSError) as e:      # the key alone: a store error is not the key's
+            return _key_refusal(e)
+        try:
+            made = instance_key.revoke(chain, key, key_id="".join(req.key_id.split()).lower(),
+                                       from_block=req.from_block, reason=req.reason)
+        except instance_key.RevocationRefused as e:
+            payload = {"refused": e.refused, "detail": e.detail}
+            if e.refused in REVOCATION_RECORDED and services.recalibration is not None:
+                rec = services.recalibration.record_refusal(route=route, rule=e.refused, detail=e.detail,
+                                                            request=req.model_dump())
+                if rec is not None:
+                    payload.update(event_id=rec["event_id"], recorded=True)
+            return JSONResponse(payload, status_code=REVOCATION_STATUS.get(e.refused, 409))
+        return JSONResponse({"revoked": True, **made})
+
     @app.post("/outcome/confirm", dependencies=[Depends(require_token)])
     async def outcome_confirm(req: OutcomeConfirmReq):
         """Record an outcome and apply the recalibrations it authorises.
@@ -3022,7 +3293,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "pending": list(services.search_consents.keys()),
         })
 
-    @app.get("/search/pending")
+    @app.get("/search/pending", dependencies=[Depends(require_token)])
     async def search_pending():
         """Inspect outstanding consents (UI debugging)."""
         return JSONResponse({
@@ -3124,7 +3395,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "persist_directory": str(services.vector.persist_directory),
         })
 
-    @app.get("/graph/snapshot")
+    @app.get("/graph/snapshot", dependencies=[Depends(require_token)])
     async def graph_snapshot():
         nodes = []
         for nid in services.hippocampus.nodes:

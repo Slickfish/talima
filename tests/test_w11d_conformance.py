@@ -88,7 +88,8 @@ def arguments(folder: Path) -> dict:
     return {"credential": ["credential.json", *pin], "full": ["credential_full.json", *pin],
             "reveal": ["--reveal", "commitment_receipt.json", "--content", "commitment_content.txt", "--salt", salt,
                        *pin],
-            "action": ["--action", "action_receipt.json", *pin], "chain": ["--chain", "chain.json", *pin]}
+            "action": ["--action", "action_receipt.json", *pin], "chain": ["--chain", "chain.json", *pin],
+            "at_issue": ["credential_at_issue.json", *pin]}       # version 1.1: a block a revocation withdrew
 
 
 def made(folder: Path, plant=None):
@@ -111,7 +112,15 @@ def test_a1_every_document_the_second_producer_makes_is_accepted(tmp_path):
     full = stranger(tmp_path / "out", arguments(tmp_path / "out")["full"])
     assert any(n.startswith("record_recomputed:") for n in full["notes"]), full["notes"]
     chain = stranger(tmp_path / "out", arguments(tmp_path / "out")["chain"])
-    assert chain["blocks"] == 3 and chain["first_index"] == 0, chain
+    assert chain["blocks"] == 5 and chain["first_index"] == 0, chain
+    # version 1.1: the fourth block's own signature is the first key's, revoked from that block; the producer
+    # signed it at issue with the key in force, in the chain and in the fourth record's credential, and says so
+    at_issue = stranger(tmp_path / "out", arguments(tmp_path / "out")["at_issue"])
+    for verdict in (chain, at_issue):
+        assert [n for n in verdict["notes"] if n.startswith("signed_at_issue: block 3")], verdict["notes"]
+    identity = json.loads((tmp_path / "out" / "identity.json").read_text(encoding="utf-8"))
+    assert [(k["announced_in"], k["until_block"], [r["from_block"] for r in k.get("revocations", [])])
+            for k in identity["keys"]] == [(0, 4, [3]), (4, None, [])], identity["keys"]
 
 
 # What the second producer imports, what it asks of each module and which built-in names it uses: allowlists. "Is in
@@ -461,6 +470,16 @@ DEVIATIONS = {
     "M-KEY-1": ("credential", _replaced("key_id", lambda m, o: (lambda public: m.H(b"not the key" + public).hex()))),
     "M-KEY-2": ("credential", _method("keys", lambda m, o: (
         lambda self: [{**k, "announced_in": 5} for k in o(self)]))),
+    # version 1.1: the producer goes on resting the fourth block on the revoked key's own signature
+    "M-KEY-3": ("at_issue", _method("signature", lambda m, o: (lambda self, block: block["signature"]))),
+    # ... hashes a revocation over three of its four members
+    "M-REV-1": ("chain", _replaced("revocation_hash", lambda m, o: (
+        lambda record: m.H(m.canonical({k: v for k, v in record.items() if k != "reason"}))))),
+    # ... seals something else than the revocation's record hash
+    "M-REV-2": ("chain", _replaced("revocation_leaf", lambda m, o: (lambda revocation: m.H(revocation["hash"])))),
+    # ... publishes an identity that leaves the revocation out
+    "M-REV-3": ("chain", _method("keys", lambda m, o: (
+        lambda self: [{k: v for k, v in key.items() if k != "revocations"} for key in o(self)]))),
     "M-SIG-1": ("credential", _replaced("statement", lambda m, o: (lambda index, block_hash: bytes.fromhex(block_hash)))),
     "M-SIG-2": ("credential", _document("credential", lambda m, d: d.__setitem__("signatures", []))),
     "M-SIG-3": ("credential", _document("credential", lambda m, d: d["signatures"][0].__setitem__(
@@ -916,7 +935,7 @@ def test_r5b_a_key_and_a_salt_typed_in_upper_case_on_the_command_line_are_taken(
     a credential that verified against a key typed in upper case still does (delta check 1's D11)."""
     made(tmp_path / "out")
     folder = tmp_path / "out"
-    public = json.loads((folder / "identity.json").read_text(encoding="utf-8"))["public_key"]
+    public = json.loads((folder / "identity.json").read_text(encoding="utf-8"))["keys"][0]["public_key"]
     salt = (folder / "commitment_salt.txt").read_text(encoding="utf-8").strip()
     assert stranger(folder, ["credential.json", "--key", public.upper()])["verified"]
     assert stranger(folder, ["--reveal", "commitment_receipt.json", "--content", "commitment_content.txt", "--salt",
@@ -936,7 +955,7 @@ def test_r5c_an_argument_that_is_not_one_and_a_file_that_is_not_there_are_no_ver
     nothing (delta check 2's G4, G9, G11)."""
     made(tmp_path / "out")
     folder = tmp_path / "out"
-    public = json.loads((folder / "identity.json").read_text(encoding="utf-8"))["public_key"]
+    public = json.loads((folder / "identity.json").read_text(encoding="utf-8"))["keys"][0]["public_key"]
     salt = (folder / "commitment_salt.txt").read_text(encoding="utf-8").strip()
     reveal = ["--reveal", "commitment_receipt.json", "--content", "commitment_content.txt", "--identity",
               "identity.json", "--salt"]
@@ -982,7 +1001,8 @@ def test_r4_a_clause_one_deviation_a_rule_leaves_out_is_refused_too(tmp_path, cl
 # ---------------------------------------------------------------- V1: the vectors
 
 GOLDEN = REPO / "tests" / "fixtures" / "tb_golden"
-VECTOR = re.compile(r"^\| `([^`]+)` \| `([0-9a-f]{64})` \| ([^|]+) \| ?(verified)? ?\|$", re.M)
+VECTOR = re.compile(r"^\| `([^`]+)` \| `([0-9a-f]{64})` \| ([^|]+) \| ?(verified|not verified: `[a-z_]+`)? ?\|$",
+                    re.M)
 
 
 def vector_digest(path: Path) -> str:
@@ -1008,9 +1028,16 @@ def vector_problems(text: str, folder: Path, golden: Path = GOLDEN) -> list:
     for name, _digest, how, verdict in rows:
         if verdict and (golden / name).is_file():
             got = stranger(folder, how.strip().strip("`").split())
-            if got["exit"] != 0 or not got.get("verified"):
-                problems.append(f"{name}: not verified as the document says: {got.get('failures')}")
-    return problems + ([] if len(rows) >= 8 else [f"only {len(rows)} vectors are listed"])
+            if verdict == "verified":
+                if got["exit"] != 0 or not got.get("verified"):
+                    problems.append(f"{name}: not verified as the document says: {got.get('failures')}")
+            else:                                    # version 1.1: a vector the verifier refuses, by this name
+                failure = verdict.split("`")[1]
+                names = [f.split(":")[0] for f in got.get("failures", [])]
+                if got["exit"] != 1 or got.get("verified") or failure not in names:
+                    problems.append(f"{name}: not refused as {failure}, as the document says: exit {got['exit']}, "
+                                    f"{names}")
+    return problems + ([] if len(rows) >= 13 else [f"only {len(rows)} vectors are listed"])
 
 
 def test_v1_each_vector_is_the_bytes_named_and_gets_the_verdict_shown(tmp_path):
@@ -1036,6 +1063,7 @@ def test_v1_the_vectors_hold_on_a_checkout_that_rewrote_their_line_ends(tmp_path
     golden = tmp_path / "fixtures" / "tb_golden"
     golden.mkdir(parents=True)
     (tmp_path / "fixtures" / "w11d").mkdir()
+    (tmp_path / "fixtures" / "v1_1").mkdir()
     for name, _digest, _how, _verdict in VECTOR.findall(text):
         data = (GOLDEN / name).read_bytes()
         assert name.endswith(".txt") or b"\r" not in data, f"{name} is committed with LF line ends"
@@ -1043,6 +1071,7 @@ def test_v1_the_vectors_hold_on_a_checkout_that_rewrote_their_line_ends(tmp_path
     assert vector_problems(text, tmp_path / "stranger", golden=golden) == []
     attributes = (REPO / ".gitattributes").read_text(encoding="utf-8")
     assert "tests/fixtures/tb_golden/** -text" in attributes and "tests/fixtures/w11d/** -text" in attributes
+    assert "tests/fixtures/v1_1/** -text" in attributes, "version 1.1's vectors are named by their bytes too"
     content = golden / "commitment_content.txt"
     assert b"\r\n" in content.read_bytes(), "the population: the held content has line ends of its own"
     content.write_bytes(content.read_bytes().replace(b"\r\n", b"\n"))

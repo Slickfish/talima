@@ -60,6 +60,11 @@ LAW3_READ_SURFACES = {
     # AB — trail backfill over historical lineage records. The read surface
     # is the trail status (active pairs, sensitivity bound, coverage).
     "/kb/trails":           "/kb/trails/backfill/confirm",
+    # W16 part 5b — key revocation. The read surface lists the keys the
+    # instance has used, which can be revoked and the revocations the chain
+    # holds; its template names a key at the END of its period, which
+    # withdraws nothing, and carries no reason, so it is refused as it stands.
+    "/governance/revocations": "/governance/revocations/confirm",
 }
 
 

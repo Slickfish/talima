@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
 import tempfile
 from pathlib import Path
@@ -67,10 +68,11 @@ def test_the_digest_matches_the_file_on_disk(client):
 
 
 def test_the_digest_is_not_of_the_served_response(client):
-    """`GET /` injects a token script into `<head>`, so the served response
-    differs from the file and its hash moves with the token. Hashing the
-    response would produce a number that never matches a checkout — a
-    plausible, useless digest.
+    """`GET /` puts each response's nonce on every script and style element
+    (W16 part 3c; until W16 part 4a it also injected a token script), so the
+    served response differs from the file and its hash moves with every
+    request. Hashing the response would produce a number that never matches
+    a checkout — a plausible, useless digest.
 
     THE INJECTION IS ASSERTED DIRECTLY, third instrument for this test. The
     first compared characters to bytes (em dashes made the string shorter
@@ -81,22 +83,18 @@ def test_the_digest_is_not_of_the_served_response(client):
     accident, not the injection. Substring presence measures the injection
     and nothing else, on any platform.
     """
-    served = client.get("/").text
+    response = client.get("/")
+    served = response.text
     file_text = FRONTEND.read_text(encoding="utf-8")
-    # The marker is the ASSIGNMENT WITH THE VALUE, deliberately not the bare
-    # identifier: the page's auth shim itself reads `window.NEXUS_TOKEN`, so
-    # the bare name is in the file too and would make this vacuous. The next
-    # assertion pins that distinction so a shim rewrite cannot silently turn
-    # this test into one that passes with no injection at all.
-    marker = f'window.NEXUS_TOKEN={json.dumps(TOKEN)};'
-    assert "window.NEXUS_TOKEN" in file_text, (
-        "the auth shim no longer reads window.NEXUS_TOKEN — the bare-name/"
-        "assignment distinction this test leans on has moved; re-derive the "
-        "marker")
-    assert marker in served, "the token script was not injected"
-    assert marker not in file_text, (
-        "the token value is IN THE FILE on disk — that is a leaked secret, "
-        "not a test failure to relax")
+    # The marker is the nonce ATTRIBUTE WITH THIS RESPONSE'S VALUE, read from
+    # the policy the response carries: the file holds no nonce at all, so the
+    # marker's presence is the injection and nothing else.
+    nonce = re.search(r"'nonce-([^']+)'", response.headers["content-security-policy"]).group(1)
+    marker = f'nonce="{nonce}"'
+    assert marker in served, "the nonce was not injected"
+    assert "nonce=" not in file_text, "the file on disk carries a nonce: it would be one nonce for every response"
+    # W16 part 4a: the token is in neither, served or on disk.
+    assert TOKEN not in served and TOKEN not in file_text, "the page carries the API token"
     fe = client.get("/healthz").json()["frontend"]
     assert fe["sha256"] != hashlib.sha256(served.encode("utf-8")).hexdigest()[:16]
 

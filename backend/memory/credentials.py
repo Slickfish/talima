@@ -15,7 +15,8 @@ never offered as something to recompute. A tombstoned record discloses only
 what it kept. A block sealed before W9 carries no instance signature, so the
 credential's signature for it is made when the credential is issued and says
 so (`signed: issue`); a block signed when appended says `seal`. So is a
-block appended unsigned (the key could not be read), by the current key.
+block appended unsigned (the key could not be read), by the current key, and
+so is a block whose own signature a revocation withdrew (W16 part 5b).
 """
 from __future__ import annotations
 
@@ -34,15 +35,32 @@ class CredentialRefused(ValueError):
     """`<reason>: <why>`; nothing was issued."""
 
 
-def _signature(block, key) -> dict:
+def _revoked_from(chain, key_id) -> "int | None":
+    return chain.revoked_from(key_id) if chain is not None and hasattr(chain, "revoked_from") else None
+
+
+def _withdrawn(chain, block) -> bool:
+    """W16 part 5b — whether a revocation withdrew the block's own signature: the key that made it is revoked from
+    this block or an earlier one, so no verifier takes it (docs/TALIMA_SPEC.md, M-KEY-3)."""
+    cut = _revoked_from(chain, block.instance_key_id) if block.instance_signature else None
+    return cut is not None and block.index >= cut
+
+
+def _signature(block, key, chain=None) -> dict:
     """The block's own signature, recorded beside it (`seal`), or, for a
     block that has none (appended before W9, or while the key could not be
-    read), one made now by the current key (`issue`), which says so. The
-    current key's range will always cover a block that exists now: the next
-    key's range starts where it is made (W9's delta check 3)."""
-    if block.instance_signature:
+    read) or whose own a revocation withdrew, one made now by the current
+    key (`issue`), which says so. The current key's range will always cover a
+    block that exists now: the next key's range starts where it is made
+    (W9's delta check 3). A current key that is itself revoked from this
+    block or an earlier one signs nothing for it: refused by name."""
+    if block.instance_signature and not _withdrawn(chain, block):
         return {"block_index": block.index, "block_hash": block.block_hash, "key_id": block.instance_key_id,
                 "value": block.instance_signature, "signed": "seal"}
+    cut = _revoked_from(chain, key.key_id)
+    if cut is not None and block.index >= cut:
+        raise CredentialRefused(f"key_revoked: the instance's key is revoked from block {cut} and signs nothing "
+                                f"for block {block.index}; replace the key (docs/OPERATOR_RUNBOOK.md)")
     return {"block_index": block.index, "block_hash": block.block_hash, "key_id": key.key_id,
             "value": key.sign(_ik.block_statement(block.index, block.block_hash)).hex(), "signed": "issue"}
 
@@ -70,7 +88,7 @@ def commitment_receipt(lineage, chain, commitment_id: str, *, key_path) -> dict:
     path = merkle.audit_path([bytes.fromhex(c) for c in leaves], index)
     key = _ik.load_or_create(key_path, chain=chain)
     keys = _ik.identity_document(key, chain)["keys"]
-    signature = _signature(block, key)
+    signature = _signature(block, key, chain)
     return {"receipt": RECEIPT, "version": VERSION, "commitment_id": commitment_id,
             "commitment": row["commitment"], "held_at": row["ts"], "leaf_index": index, "tree_size": len(leaves),
             "path": [p.hex() for p in path],
@@ -125,7 +143,7 @@ def action_receipt(lineage, chain, action_id: str, *, key_path, disclose_identit
     path = merkle.audit_path([bytes.fromhex(h) for h in leaves], index)
     key = _ik.load_or_create(key_path, chain=chain)
     keys = _ik.identity_document(key, chain)["keys"]
-    signature = _signature(block, key)
+    signature = _signature(block, key, chain)
     out = {"receipt": ACTION_RECEIPT, "version": VERSION, "action_id": action_id, "fields": fields,
            "record_hash": row["record_hash"], "leaf_index": index, "tree_size": len(leaves),
            "path": [p.hex() for p in path],
@@ -151,9 +169,10 @@ def chain_document(chain, *, key_path=None) -> dict:
     A block appended since W8 hashes its header (layout 2) and is carried; a store whose first blocks are older
     (layout 1: the hash covers the whole fingerprint, which is the store's and not a document's) is carried from
     its first layout-2 block, and the verifier says where the document begins. A block signed as it was appended
-    carries that signature (`seal`). One appended unsigned is signed now, by the current key, and says so
-    (`issue`), which needs `key_path`; without it the document is refused by name, and when no block needs it
-    the document lists no keys: a verifier pins them from the identity document, never from here."""
+    carries that signature (`seal`). One appended unsigned, or whose own signature a revocation withdrew (W16
+    part 5b), is signed now, by the current key, and says so (`issue`), which needs `key_path`; without it the
+    document is refused by name, and when no block needs it the document lists no keys: a verifier pins them
+    from the identity document, never from here."""
     from backend.memory.chain import SEAL_ROOTS, seal_leaves
     blocks = [b for b in chain.all_blocks() if b.layout != 1]
     if not blocks:
@@ -164,7 +183,10 @@ def chain_document(chain, *, key_path=None) -> dict:
         if not block.instance_signature and key is None:
             raise CredentialRefused(f"unsigned: block {block.index} was appended unsigned, and no key was given to "
                                     "sign it at issue")
-        signatures.append(_signature(block, key))
+        if key is None and _withdrawn(chain, block):
+            raise CredentialRefused(f"withdrawn: block {block.index}'s own signature was withdrawn by its key's "
+                                    "revocation, and no key was given to sign it at issue")
+        signatures.append(_signature(block, key, chain))
     listed = [{"layout": block.layout, "index": block.index, "block_hash": block.block_hash, "header": block.header(),
                "leaves": {name: [leaf.hex() for leaf in seal_leaves(block.fingerprint[seal])]
                           for seal, name in SEAL_ROOTS if isinstance((block.fingerprint or {}).get(seal), dict)}}
@@ -216,7 +238,7 @@ def build_credential(lineage, chain, lineage_id: str, *, key_path, disclose=()) 
     key = _ik.load_or_create(key_path, chain=chain)
     blocks = [proof["block"]] + ([proof["binding"]["block"]] if "binding" in proof else [])
     keys = _ik.identity_document(key, chain)["keys"]
-    signatures = [_signature(chain.get_block(int(ref["index"])), key) for ref in blocks]
+    signatures = [_signature(chain.get_block(int(ref["index"])), key, chain) for ref in blocks]
     scope = row["record_scope"] if "record_scope" in row.keys() else None
     if "lineage_id" not in disclosed:
         # The record hash rides the proof's leaf (W8), and it is over every field, the lineage id among them: a

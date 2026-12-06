@@ -72,6 +72,7 @@ STANDALONE = {
     "backend.memory.credentials": "decision credentials and receipts",
     "backend.memory.http_signatures": "RFC 9421 signatures over an action's request",
     "backend.memory.instance_key": "the instance's signing key",
+    "backend.memory.key_access": "the key file made its owner's alone: its access list, no content; standard library only",
     "backend.memory.lineage": "the record: the lineage store and its verifier",
     "backend.memory.merkle": "Merkle roots and inclusion proofs",
     "backend.memory.proofs": "a record's proof of inclusion in its block",

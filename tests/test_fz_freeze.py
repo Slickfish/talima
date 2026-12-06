@@ -25,6 +25,8 @@ T8   trails defer and do not lose
 T9   what the freeze stops in `rebalance` is a tier move and nothing else
 T10  one frozen turn: the reinforcement counter does not move, the record's
      cited flag is written
+T12  the security headers' middleware hosts nothing (W16 part 3c): a route's write under it reads as the
+     route's, a chain of the middleware alone names no host, and a frame of any other middleware is named.
 T11  the trace names a frame by its module, not its file path: a synthetic
      frame whose filename is a Windows path normalises to
      (triples, cycle, tiered_store.rebalance) — the seven chain-dependent
@@ -112,6 +114,7 @@ PERMITTED_UNDER_FROZEN: dict[tuple[str, str, str], tuple[str, str]] = {
     ("outcome_events", "route:outcome_confirm", "recalibration.record_outcome"): ("confirmed act", "a recorded outcome"),
     ("recalibration_events", "route:outcome_confirm", "recalibration._insert_recalibration"): ("confirmed act", "the governed adjustment it authorised"),
     ("envelope_versions", "route:governance_envelope_confirm", "recalibration.record_envelope"): ("confirmed act", "a policy version"),
+    ("archive_blocks", "route:governance_revocations_confirm", "chain.append"): ("record", "W16 part 5b: a confirmed key revocation, its one block appended at once"),
     ("triple_embeddings", "route:kb_index_confirm", "semantic_index.upsert"): ("confirmed act", "the Law 3 index backfill; an index of claims, not learning"),
     ("trail_cursor", "route:trails_backfill", "trails.backfill"): ("confirmed act", "the Law 3 trail backfill over history"),
     ("relation_trails", "route:trails_backfill", "trails._lay_range"): ("confirmed act", "the rows that backfill lays; confirmed, not automatic"),
@@ -855,3 +858,21 @@ def test_frame_named_by_module_not_path(monkeypatch, tmp_path):
     fx = _frame("tests.fixtures.fz_plant_writer", r"C:\Users\op\Nexus\tests\fixtures\fz_plant_writer.py", "plant_writer")
     assert _fz_trace.frame_tag(fx) is None
     assert _fz_trace.frame_tag(fx, ("tests.fixtures.",)) == ("backend", "fz_plant_writer", "plant_writer")
+
+
+# ---------------------------------------------------------------------------
+# T12 — the security headers' middleware hosts nothing (W16 part 3c)
+# ---------------------------------------------------------------------------
+
+def test_t12_a_write_under_the_headers_middleware_is_the_routes():
+    headers = [("backend", "security_headers", "__call__"), ("backend", "security_headers", "sending")]
+    route = [("backend", "server", "kb_assert_confirm"), ("backend", "tiered_store", "add")]
+    assert _fz_trace.host_of(tuple(headers[:1] + route)) == "route:kb_assert_confirm"
+    assert _fz_trace.host_of(tuple(headers + route)) == "route:kb_assert_confirm"
+    host_gate = [("backend", "identity", "__call__")]          # W16 part 4d: the Host rule's gate, inside the headers
+    assert _fz_trace.host_of(tuple(headers[:1] + host_gate + route)) == "route:kb_assert_confirm"
+    assert _fz_trace.host_of(tuple(headers[:1] + host_gate + host_gate + route)) == "route:kb_assert_confirm"
+    assert _fz_trace.method_of(tuple(headers[:1] + route)) == "tiered_store.add"
+    assert _fz_trace.host_of(tuple(headers)) == "other:?"
+    planted = (("backend", "planted_gate", "__call__"),) + tuple(route)
+    assert _fz_trace.host_of(planted) == "other:planted_gate.__call__", "only the declared pass-through is skipped"

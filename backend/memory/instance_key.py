@@ -3,9 +3,13 @@
 The key says WHO sealed, never WHEN: a priority claim needs a time a stranger
 trusts, which is anchoring's (D7). One key per instance, made at its first use
 into the data root beside kb.db as `instance_key.json`: the 32-byte seed, the
-public key and when it was made. On POSIX the file is owner-only (0600); on
-Windows it takes its folder's access list. It is never written to `.env`, a
-log, a record or a prompt, and nothing but this module reads the seed.
+public key and when it was made. The file is its owner's alone (W16 part 5a,
+`backend/memory/key_access.py`): mode 0600 on POSIX; on Windows an access list
+of one entry, the account the process runs as. That is so at creation, before
+the seed is written, and a key that exists is made so at its first read in a
+process: only its access list changes, never its bytes (`access_state` says
+what was found). It is never written to `.env`, a log, a record or a prompt,
+and nothing but this module reads the seed.
 
 Signing uses `cryptography` (pinned in requirements.txt, D2). Verifying never
 needs it: `scripts/nexus_verify.py` carries its own RFC 8032 check.
@@ -26,9 +30,12 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from backend.memory import key_access
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +75,29 @@ class InstanceKey:
 
 _cache: dict[str, InstanceKey] = {}
 _lock = threading.Lock()
+# W16 part 5a — what the access step last said of each key this process read, by resolved path.
+_access: "dict[str, dict]" = {}
+NOT_LOADED = "not_loaded"
+
+
+def access_state(path) -> dict:
+    """`{"access", "detail"}` for the key at `path`: what the step that makes a key file its owner's alone found
+    when this process read the key (`key_access.STATES`), or `not_loaded` when it has not. It reads no file and
+    makes no key."""
+    return dict(_access.get(str(Path(path).resolve()), {"access": NOT_LOADED, "detail": None}))
+
+
+def _restrict(path: Path) -> None:
+    """The key at `path`, just read, made its owner's alone (its access list only), and the outcome kept and
+    said: once in a process for each key, since a key is read once. Nothing here stops the key being used."""
+    state, detail = key_access.owner_only(path)
+    _access[str(path.resolve())] = {"access": state, "detail": detail}
+    if state == "restricted":
+        logger.info("the key file's access list was restricted to its owner (%s); nothing else of the file "
+                    "changed", detail or "it had its folder's")
+    elif state != "owner_only":
+        logger.warning("the key file's access list is not its owner's alone and was not made so (%s: %s); the key "
+                       "is used as it is, and whoever can read its folder can read it", state, detail)
 
 
 def _public(private: Ed25519PrivateKey) -> bytes:
@@ -110,6 +140,9 @@ def _create(path: Path, now: float, made_at_block: "int | None" = None) -> None:
     scratch = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
     fd = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
+        # W16 part 5a — the file is made its owner's alone while it is empty: no byte of the seed is on disk
+        # under its folder's access list (Windows; on POSIX the mode above has done it). A hard link shares it.
+        key_access.owner_only(scratch)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(body)
             f.flush()
@@ -128,6 +161,7 @@ def _create(path: Path, now: float, made_at_block: "int | None" = None) -> None:
             except FileExistsError:
                 pass
             else:
+                key_access.owner_only(path)             # in place, and empty still
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(body)
                     f.flush()
@@ -138,6 +172,53 @@ def _create(path: Path, now: float, made_at_block: "int | None" = None) -> None:
         except OSError as e:                        # held by another process (an antivirus, on Windows): the key
             logger.warning("the key's scratch file %s could not be removed now (%s): it holds a copy of the private "
                            "key; remove it by hand once nothing holds it", scratch.name, type(e).__name__)
+
+
+def key_id_at(path) -> str:
+    """The id of the key in the file at `path`, read and checked as a key is, and nothing else: the file's access
+    list is not touched and the key is not kept (W16 part 7b: `scripts/backup.py` reads its source, never more).
+    A file that is not a key raises `KeyMismatch`."""
+    return _read(Path(path)).key_id
+
+
+class KeyCopy(NamedTuple):
+    """What `copy_for_backup` made: the key's id, and what the step that makes a file its owner's alone found on
+    the copy (`access`, one of `key_access.STATES`; `detail` what it saw). A file system that keeps no access list
+    reads `unsupported`: the copy is made all the same, as a key is (part 5a), and the caller says so."""
+    key_id: str
+    access: str
+    detail: "str | None"
+
+
+def copy_for_backup(src, dst) -> KeyCopy:
+    """W16 part 7b — a copy of the key file for a backup that was asked to hold it (`scripts/backup.py
+    --with-key`), made here so that this module stays the only one that writes a key file (S6). Returns the key's
+    id and the copy's access state (W16's verifier, S3: the state used to be dropped, so a copy made on a file
+    system that keeps no access list was said to be its owner's alone).
+
+    The source is read and nothing of it changes: not its bytes, and not its access list, because a backup is
+    read-only on its source. The copy is created exclusively (an existing file is never written over:
+    `FileExistsError`) and made its owner's alone while it is empty, as a new key is; then it takes the source's
+    bytes. A source that is not a key is not copied (`KeyMismatch`), and a copy that could not be finished is
+    removed: half a key file is still part of a seed."""
+    src, dst = Path(src), Path(dst)
+    key_id = key_id_at(src)
+    body = src.read_bytes()
+    fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        access, detail = key_access.owner_only(dst)     # while it is empty, as `_create` does
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        try:
+            dst.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("the key's copy %s could not be finished or removed: it may hold part of the private "
+                           "key; remove it by hand", dst.name)
+        raise
+    return KeyCopy(key_id, access, detail)
 
 
 def _next_block(chain) -> "int | None":
@@ -160,6 +241,7 @@ def load_or_create(path, *, now: float | None = None, chain=None) -> InstanceKey
         if not path.exists():
             _create(path, time.time() if now is None else now, _next_block(chain))
         key = _read(path)
+        _restrict(path)                                 # W16 part 5a: a key that exists, at its first read here
         _cache[str(path.resolve())] = key
         return key
 
@@ -188,6 +270,10 @@ def signer_for(path, chain):
     appends a block never makes a key."""
     def sign(index: int, block_hash: str) -> tuple[str, str]:
         key = load_or_create(path, chain=chain)
+        cut = _revoked_from(chain, key.key_id)
+        if cut is not None and index >= cut:        # W16 part 5b: the block is appended unsigned, and counted
+            raise KeyRevoked(f"the instance's key is revoked from block {cut} and signs no block from there on; "
+                             "replace it (docs/OPERATOR_RUNBOOK.md)")
         return key.key_id, key.sign(block_statement(index, block_hash)).hex()
     return sign
 
@@ -231,6 +317,9 @@ def identity_document(key: InstanceKey, chain=None) -> dict:
     `announced_in: null` and `from_block` the next block: the next block
     appended announces it."""
     history = chain.announced_keys() if chain is not None else []
+    revoked: dict = {}                              # W16 part 5b: each key's revocations, as the chain holds them
+    for r in (chain.revocations() if chain is not None and hasattr(chain, "revocations") else []):
+        revoked.setdefault(r.get("key_id"), []).append({name: r.get(name) for name in REVOCATION_STATED})
     latest = chain.latest() if chain is not None else None
     next_block = latest.index + 1 if latest is not None else 0
     pending = not history or history[-1]["key_id"] != key.key_id
@@ -254,4 +343,82 @@ def identity_document(key: InstanceKey, chain=None) -> dict:
                      "previous_key_id": keys[-1]["key_id"] if keys else None,
                      "announced_in": None, "until_block": None, "active_from": None, "active_to": None,
                      "pending": True, "from_block": next_block})
+    for entry in keys:                              # said only of a key that has one: a default is said by absence
+        if entry["key_id"] in revoked:
+            entry["revocations"] = [dict(r) for r in revoked[entry["key_id"]]]
     return {**key.identity(), "keys": keys}
+
+
+# ---------- W16 part 5b: a key's word withdrawn from a block on (docs/TALIMA_SPEC.md, section 8) ----------
+
+REVOCATION_FIELDS = ("key_id", "from_block", "reason", "revoked_at")           # the record: these, and no other
+REVOCATION_STATED = ("from_block", "in_block", "record_hash", "reason", "revoked_at")   # in a key's identity entry
+REASON_MAX = 200
+
+
+class RevocationRefused(ValueError):
+    """`<name>: <why>`; nothing was appended."""
+
+    def __init__(self, refused: str, detail: str):
+        super().__init__(f"{refused}: {detail}")
+        self.refused, self.detail = refused, detail
+
+
+class KeyRevoked(RuntimeError):
+    """The key is revoked from this block or an earlier one: it signs nothing there."""
+
+
+def revocation_hash(record: dict) -> str:
+    """A revocation's hash: the SHA-256 of the canonical JSON of its four members (M-REV-1), whatever else the
+    record is carried with. `scripts/nexus_verify.py` makes the same bytes from an identity's entry."""
+    body = {name: record[name] for name in REVOCATION_FIELDS}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode("ascii")).hexdigest()
+
+
+def _revoked_from(chain, key_id) -> "int | None":
+    return chain.revoked_from(key_id) if chain is not None and hasattr(chain, "revoked_from") else None
+
+
+def revoke(chain, key: InstanceKey, *, key_id, from_block, reason, now: "float | None" = None) -> dict:
+    """Withdraw the word of the key `key_id` from block `from_block` on, in the chain: one `governance` block,
+    appended now and signed by `key` (the key in force, which it announces if no block has), whose fingerprint
+    carries the record and whose header seals its hash under the `revocation` root. From then on the identity
+    document states it, a verifier takes no signature by that key for a block at or after `from_block`, and a
+    document that rested on one is signed at issue by the key in force (`credentials._signature`).
+
+    The caller confirms (Law 3: the route). Refused by name, nothing appended (`RevocationRefused`): a reason that
+    is not one line of 1 to 200 characters (`bad_reason`); the key in force (`current_key`: the block that records
+    a revocation is signed by the key that follows, so the key is replaced first); a key no block of this chain
+    announced (`unknown_key`); a `from_block` that is not a block index from 0 to where the key's period ended
+    (`outside_period`: the period's end itself withdraws no signature, and says the key is not to be trusted);
+    and a revocation that would withdraw nothing more (`not_earlier`). A revocation is never withdrawn: another
+    one only moves the block earlier."""
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > REASON_MAX \
+            or any(ord(c) < 32 or ord(c) == 127 for c in reason):
+        raise RevocationRefused("bad_reason", f"a reason is one line of 1 to {REASON_MAX} characters")
+    if key_id == key.key_id:
+        raise RevocationRefused("current_key", "this is the key the instance signs with. Replace it first "
+                                "(docs/OPERATOR_RUNBOOK.md): the block that records a revocation is signed by the "
+                                "key that follows")
+    periods = [k for k in identity_document(key, chain)["keys"]
+               if k["key_id"] == key_id and k.get("announced_in") is not None]
+    if not periods:
+        raise RevocationRefused("unknown_key", "no block of this chain announced a key of this id")
+    latest = chain.latest()
+    next_block = latest.index + 1 if latest is not None else 0
+    end = max(k["until_block"] if k.get("until_block") is not None else next_block for k in periods)
+    if isinstance(from_block, bool) or not isinstance(from_block, int) or not 0 <= from_block <= end:
+        raise RevocationRefused("outside_period", f"from_block is a block index from 0 to {end}, where the key's "
+                                "period ended")
+    cut = _revoked_from(chain, key_id)
+    if cut is not None and from_block >= cut:
+        raise RevocationRefused("not_earlier", f"the key is revoked from block {cut} already. A revocation is "
+                                "never withdrawn, and another one only moves that block earlier")
+    record = {"key_id": key_id, "from_block": from_block, "reason": reason,
+              "revoked_at": time.time() if now is None else now}
+    digest = revocation_hash(record)
+    block = chain.append({"kind": "governance",
+                          "revocation_seal": {"count": 1, "revocations": [record], "leaves": [digest]}},
+                         "", kind="governance")
+    return {**record, "record_hash": digest, "in_block": block.index, "signing_key_id": block.instance_key_id}

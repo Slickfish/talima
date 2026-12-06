@@ -192,7 +192,17 @@ def chain_of(frames, extra_modules: tuple = ()) -> tuple:
     return tuple(t for t in (frame_tag(f, extra_modules) for f in frames) if t is not None)
 
 
+# W16 part 3c — the security headers' middleware is outermost on every request, in both modes. It passes the
+# request on and touches only the response's start message, so it hosts nothing: its two frames are skipped when the
+# host is named, and a route's writes still read as the route's. Any other frame names the host as before.
+# W16 part 4d — the Host rule's gate (backend/identity.py, HostGate) stands inside it on every request, in both
+# modes, and decides and passes on, so it hosts nothing either. Its frame is (identity, __call__), the name proxy
+# mode's identity gate shares, and that gate too decides and passes on.
+PASS_THROUGH = frozenset({("security_headers", "__call__"), ("security_headers", "sending"), ("identity", "__call__")})
+
+
 def host_of(chain: tuple) -> str:
+    chain = tuple(t for t in chain if (t[1], t[2]) not in PASS_THROUGH)
     names = [name for _k, _stem, name in chain]
     if "_run_cycle_body" in names:
         return "cycle"
@@ -290,7 +300,33 @@ def fixture_payloads(fx) -> dict[tuple[str, str], dict]:
         ("POST", "/model/override"):             {"json": {"model": "code", "lock": False}},
         ("DELETE", "/model/override"):           {},
         ("POST", "/search/confirm"):             {"json": {"query": "q", "confirmed": True}},
+        # W16-B31 — the token's exchange takes a form, not JSON, and the token in it (the rig's, read when the
+        # table is made); every driver sends `data` as it sends `json`.
+        ("POST", "/console/session"):            {"data": {"token": __import__("os").environ.get("NEXUS_API_TOKEN", ""),
+                                                           "next": "/"}},
+        # W16 part 5b — as a table gives it, a key no block announced: refused by name, nothing written (S4
+        # and S6 call the route with this). The freeze's own driver makes the confirmed act: PREPARED, below.
+        ("POST", "/governance/revocations/confirm"): {"json": {"key_id": "0" * 64, "from_block": 0,
+                                                               "reason": "FZ-2 fixture", "confirmed": True}},
     }
+
+
+def _a_confirmed_revocation(client, fx, headers: dict) -> dict:
+    """W16 part 5b — a confirmed revocation needs a key the instance no longer signs with, which no fixture
+    holds: the key the cycles' seals announced is taken away, as an operator replaces one, so the next use makes
+    another, and the first is revoked from the end of its period (which withdraws no signature). Made when the
+    route is driven, after the turns and the cycles."""
+    from backend.memory import instance_key as ik
+    first = client.get("/identity").json()["key_id"]
+    path = client.app.state.services.instance_key_path      # the app's own: every rig that drives the routes has one
+    path.unlink()
+    ik._cache.pop(str(path.resolve()), None)
+    until = next(k["until_block"] for k in client.get("/identity").json()["keys"] if k["key_id"] == first)
+    return {"json": {"key_id": first, "from_block": until, "reason": "FZ-2 fixture", "confirmed": True}}
+
+
+# A payload only the rig's state at that moment can give, made by the driver as it reaches the route.
+PREPARED = {("POST", "/governance/revocations/confirm"): _a_confirmed_revocation}
 
 
 def drive_routes(client, fx, headers: dict) -> dict:
@@ -307,8 +343,10 @@ def drive_routes(client, fx, headers: dict) -> dict:
         if spec is None:
             undriven.append(key)
             continue
+        if key in PREPARED:
+            spec = PREPARED[key](client, fx, headers)
         url = path + (("?" + spec["query"]) if spec.get("query") else "")
-        r = client.request(method, url, json=spec.get("json"), headers=headers)
+        r = client.request(method, url, json=spec.get("json"), data=spec.get("data"), headers=headers)
         driven.append((key, r.status_code))
     return {"driven": driven, "exempt": exempt, "undriven": undriven}
 

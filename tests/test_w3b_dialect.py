@@ -631,6 +631,40 @@ def marked_sqlite_only_modules() -> dict[str, int]:
     return out
 
 
+def sqlite_only_indirections(sources: dict) -> list:
+    """Every sqlite_only mark that is not a decorator of the test it marks: a module-level name bound to it (an alias,
+    `S = pytest.mark.sqlite_only(...)`, then `@S`), `pytestmark`, or a mark handed to `pytest.param`. The count above
+    reads decorators alone, so each must be one (W16's delta checks: the drill's alias kept eleven tests out of it)."""
+    out = []
+    for path, source in sorted(sources.items()):
+        tree = ast.parse(source)
+        decorators = {id(d.func if isinstance(d, ast.Call) else d)
+                      for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                      for d in node.decorator_list}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "sqlite_only" and id(node) not in decorators:
+                out.append(f"{path}:{node.lineno}: a sqlite_only mark that is not its test's decorator")
+    return out
+
+
+def test_s_every_sqlite_only_mark_is_its_tests_own_decorator():
+    sources = {Path(p).resolve().relative_to(REPO).as_posix(): Path(p).read_text(encoding="utf-8")
+               for p in tracked("tests/test_*.py")}
+    assert len(sources) > 100 and sum(marked_sqlite_only_modules().values()) > 50, "non-vacuity"
+    assert sqlite_only_indirections(sources) == []
+
+
+@pytest.mark.parametrize("planted", [
+    "import pytest\nS = pytest.mark.sqlite_only('x')\n@S\ndef test_t(): pass\n",
+    "import pytest\npytestmark = [pytest.mark.sqlite_only('y')]\ndef test_u(): pass\n",
+    "import pytest\n@pytest.mark.parametrize('v', [pytest.param(1, marks=pytest.mark.sqlite_only('z'))])\n"
+    "def test_v(v): pass\n",
+    # W16's third delta check: a class's mark is not counted above, so it is named here.
+    "import pytest\n@pytest.mark.sqlite_only('w')\nclass TestW:\n    def test_w(self): pass\n"])
+def test_s_witness_a_mark_that_is_not_a_decorator_is_named(planted):
+    assert len(sqlite_only_indirections({"a module": planted})) == 1
+
+
 def test_s_every_listed_or_marked_module_touches_sqlite_by_name():
     """Direction A: a module skipped or acknowledged under the fixture, whole
     or by a marked test, touches SQLite by name."""
@@ -688,7 +722,18 @@ def test_s_the_pinned_counts_are_deliberate_numbers():
     # W11d: (31, 83) -> (32, 84), tests/test_w11d_reference.py E5 (a copy of the same committed store's archive).
     # W11d's delta check 2: (32, 84) -> (32, 85), the same module's E6 (the pre-run fixture: an older store's bound
     # credential, the only place a layout-1 block and its binding exist; its Postgres twin is the migration round trip).
-    assert (len(marked), sum(marked.values())) == (32, 85), marked
+    # W16 sentinel S7: (32, 85) -> (33, 87), tests/test_w16_s7_old_records_verify.py's golden stores and the witness
+    # that alters a copy of their archive (copies of the committed SQLite stores, as G2b).
+    # W16 part 5c: (33, 87) -> (34, 88), tests/test_w16_strict.py T3's second witness (the pre-run fixture: an older
+    # store's bound credential, the only place a layout-1 block and its binding exist, refused under --strict by
+    # both names). Under Postgres the two refusals are still held by name, on documents the second producer makes:
+    # T3's first witness (a chain that lists a bare hash) and T4 (each form alone).
+    # W16's close, D1: (34, 88) -> (35, 106), tests/test_w16_restore_drill.py: its eighteen tests marked directly,
+    # where an alias (`SQLITE_STORE = pytest.mark.sqlite_only(...)`) had kept its eleven out of this count (W16's
+    # delta check), and the seven D5 tests of where a restore can be made.
+    # D2: (35, 106) -> (35, 110), the drill's four D6 tests (the second delta check's restore findings).
+    # D3: (35, 110) -> (35, 116), the drill's six D7 tests (the third delta check's).
+    assert (len(marked), sum(marked.values())) == (35, 116), marked
 
 
 def test_s_companion_a_a_module_touching_no_sqlite_name_is_named(tmp_path):

@@ -17,9 +17,32 @@
 # tag is not a dry run, and the release is created only for that tag
 # (--verify-tag). The builds' artifacts are uploaded on a dry run too.
 #
-# Nothing here uses a third-party action beyond checkout, setup-python and
-# the artifact actions: the registry login and push are the docker CLI's own
-# commands, the release is `gh release create` with the workflow's token.
+# Nothing here uses a third-party action: checkout, setup-python, the two
+# artifact actions and GitHub's own attest action (named by its commit); the
+# registry login and push are the docker CLI's own commands, cosign is its
+# release's binary held to its checksum, and the release is `gh release
+# create` with the workflow's token.
+#
+# W16 part 6 (run/specs/W16.md, part 6 in detail; docs/DEPLOY.md says how
+# each of these is verified):
+#   - A real release is dispatched ON ITS OWN TAG (Use workflow from: Tags)
+#     from a public repository, or the first job refuses it by name: what is
+#     signed then names the commit that was built, and GitHub offers artifact
+#     attestations to public repositories only. A dry run needs neither.
+#   - The workflow grants nothing of its own; each job states what it may do.
+#     The jobs that build the bundles and the two binaries run code from the
+#     package index and may only read; the image job builds too (next point).
+#   - The image job lists what the built image ships, pushes the tag, signs
+#     that digest with cosign (keyless), verifies the signature against this
+#     workflow at this tag, attests the image's provenance to the registry,
+#     verifies it, and only then pushes `latest`.
+#   - `audit` (no write, no id token) audits that list and writes the SBOM;
+#     scripts/release_audit.py decides, and a refusal stops the release.
+#   - `attest` (the id token, and no build step) attests every file the
+#     release will carry; the release job verifies every one of them before it
+#     creates the release (scripts/release_assets.py), or creates none, and
+#     gives each file's sha256 under the release's notes (the ruling of 26
+#     November: the published sha256 is one leg of the verification route).
 
 name: release
 
@@ -33,9 +56,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  packages: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -65,6 +86,7 @@ jobs:
         id: tag
         env:
           TAG_INPUT: ${{ inputs.tag }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
           ws=$' \t\n\r\v\f'
           tag="$TAG_INPUT"
@@ -88,6 +110,16 @@ jobs:
             exit 1
           fi
           if [[ "$tag" == *-dryrun ]]; then dryrun=true; else dryrun=false; fi
+          if [[ "$dryrun" == false ]]; then
+            if [[ "$REPO_PRIVATE" != false ]]; then
+              echo "::error::refused: $GITHUB_REPOSITORY is not a public repository, and every file of a release is attested, which GitHub offers a public repository only. Release from the public repository; a tag that ends in -dryrun builds everything here and publishes nothing"
+              exit 1
+            fi
+            if [[ "$GITHUB_REF" != "refs/tags/$tag" ]]; then
+              echo "::error::refused: dispatched on $(LC_ALL=C printf '%q' "$GITHUB_REF"), not on the tag. A release is dispatched on its own tag (Use workflow from: Tags: $tag, or gh workflow run release.yml --ref $tag -f tag=$tag), so that what is signed names the commit that was built"
+              exit 1
+            fi
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "dryrun=$dryrun" >> "$GITHUB_OUTPUT"
           echo "the tag: $tag (dry run: $dryrun)"
@@ -97,6 +129,13 @@ jobs:
     needs: tag
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
       DRYRUN: ${{ needs.tag.outputs.dryrun }}
@@ -126,26 +165,100 @@ jobs:
             -t "${{ steps.name.outputs.image }}:latest" . 2>&1 | tail -n 20
           docker image inspect "${{ steps.name.outputs.image }}:$RELEASE_TAG" --format 'built {{.Id}} ({{.Size}} bytes)'
 
+      # W16 part 6a: what the base's tag names now, said in the summary. It does not stop a release: a tag would
+      # be unreleasable whenever its base moved between the tag and the dispatch (docs/DEPLOY.md).
+      - name: The base image, against its tag
+        run: python3 scripts/check_base_image.py --report-only | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # W16 part 6c: the audit and the SBOM are of the image that was built, so the list is taken inside it, with
+      # no network. The audit job reads it; it is a file of the release.
+      - name: List what the image ships
+        run: |
+          docker run --rm --network none "${{ steps.name.outputs.image }}:$RELEASE_TAG" python -m pip freeze --all > "nexus-$RELEASE_TAG-image.freeze.txt"
+          echo "the image ships $(wc -l < "nexus-$RELEASE_TAG-image.freeze.txt") distributions"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-image-list
+          path: nexus-${{ env.RELEASE_TAG }}-image.freeze.txt
+          retention-days: 7
+
       - name: Log in to GHCR
         if: env.DRYRUN == 'false'
         run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Push
+      # The tag is pushed first and `latest` last: `latest` never names an image that is not signed and attested.
+      - name: Push the tag
         if: env.DRYRUN == 'false'
         run: |
           docker push "${{ steps.name.outputs.image }}:$RELEASE_TAG"
+
+      # The digest is the registry's own word for the tag just pushed, never the local image's list of digests,
+      # which names repositories the image was not pushed to.
+      - name: The digest the registry gives the pushed tag
+        id: digest
+        if: env.DRYRUN == 'false'
+        run: |
+          digest=$(docker buildx imagetools inspect "${{ steps.name.outputs.image }}:$RELEASE_TAG" --format '{{.Manifest.Digest}}')
+          if [[ ! "$digest" =~ ^sha256:[0123456789abcdef]{64}$ ]]; then
+            echo "::error::the registry gave no sha256 digest for the pushed tag"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image: ${{ steps.name.outputs.image }}:$RELEASE_TAG@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch cosign, held to its checksum
+        if: env.DRYRUN == 'false'
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cosign" https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
+          echo "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6  $RUNNER_TEMP/cosign" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/cosign"
+
+      - name: Sign the image (cosign, keyless)
+        if: env.DRYRUN == 'false'
+        run: |
+          "$RUNNER_TEMP/cosign" sign --yes "${{ steps.name.outputs.image }}@${{ steps.digest.outputs.digest }}"
+
+      - name: Verify the signature against this workflow at this tag
+        if: env.DRYRUN == 'false'
+        run: |
+          "$RUNNER_TEMP/cosign" verify "${{ steps.name.outputs.image }}@${{ steps.digest.outputs.digest }}" \
+            --certificate-identity "https://github.com/${{ github.workflow_ref }}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+
+      - name: Attest the image's provenance, to the registry too
+        if: env.DRYRUN == 'false'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Verify the image's provenance
+        if: env.DRYRUN == 'false'
+        run: |
+          GH_TOKEN="${{ github.token }}" gh attestation verify "oci://${{ steps.name.outputs.image }}@${{ steps.digest.outputs.digest }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$RELEASE_TAG" > /dev/null
+
+      - name: Push latest
+        if: env.DRYRUN == 'false'
+        run: |
           docker push "${{ steps.name.outputs.image }}:latest"
 
       - name: Dry run
         if: env.DRYRUN == 'true'
         run: |
-          echo "dry run ($RELEASE_TAG): the image was built and NOT pushed; no login happened" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "dry run ($RELEASE_TAG): the image was built and listed, and NOT pushed, signed or attested; no login happened" | tee -a "$GITHUB_STEP_SUMMARY"
 
   bundles:
     name: bundle (${{ matrix.os }})
     needs: tag
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
     strategy:
@@ -189,6 +302,8 @@ jobs:
     needs: tag
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    permissions:
+      contents: read
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
     strategy:
@@ -244,6 +359,8 @@ jobs:
     needs: tag
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
     strategy:
@@ -284,14 +401,97 @@ jobs:
           path: dist/${{ matrix.asset }}*
           retention-days: 7
 
-  release:
-    name: GitHub release
-    needs: [tag, image, bundles, verifier, interceptor]
+  # W16 part 6c (run/specs/W16.md E28) — the audit and the SBOM of the image that was built. This job may only
+  # read, and holds no id token: the two tools are installed from the package index, every one of their
+  # dependencies pinned and hashed (deploy/release-tools.txt), and nothing they could do reaches a signature.
+  # scripts/release_audit.py decides (an advisory nothing answers for, or one with a fix published, refuses), and
+  # a refusal here stops the release: the release job waits for this one. It runs on a dry run too.
+  audit:
+    name: the image's audit and SBOM
+    needs: [tag, image]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.tag.outputs.tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-image-list
+          path: audit
+      - name: Install the audit's two tools, every dependency pinned and hashed
+        run: |
+          python -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python" -m pip install --require-hashes -r deploy/release-tools.txt
+      - name: Write the SBOM (CycloneDX) from the list
+        run: |
+          "$RUNNER_TEMP/tools/bin/cyclonedx-py" requirements "audit/nexus-$RELEASE_TAG-image.freeze.txt" \
+            --of JSON --sv 1.6 --output-reproducible -o "audit/nexus-$RELEASE_TAG-image.cdx.json"
+      - name: Audit the list, hold the SBOM to it, and decide
+        run: |
+          python scripts/release_audit.py --frozen "audit/nexus-$RELEASE_TAG-image.freeze.txt" \
+            --pip-audit "$RUNNER_TEMP/tools/bin/pip-audit" \
+            --audit-out "audit/nexus-$RELEASE_TAG-image.pip-audit.json" \
+            --sbom "audit/nexus-$RELEASE_TAG-image.cdx.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-image-audit
+          path: |
+            audit/nexus-${{ env.RELEASE_TAG }}-image.cdx.json
+            audit/nexus-${{ env.RELEASE_TAG }}-image.pip-audit.json
+          retention-days: 7
+
+  # W16 part 6d — every file the release will carry, attested (SLSA provenance) by GitHub's own action, in a job
+  # that holds the id token and runs no build step and no code from the package index: it downloads what the
+  # other jobs built and attests it. The jobs that build the bundles and the two binaries cannot sign; the image job
+  # signs and attests its own image. Nothing is attested on a dry run.
+  attest:
+    name: attest every file of the release
+    needs: [tag, image, bundles, verifier, interceptor, audit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
       DRYRUN: ${{ needs.tag.outputs.dryrun }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+      - name: Attest every file (SLSA provenance)
+        if: env.DRYRUN == 'false'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: assets/**
+
+  release:
+    name: GitHub release
+    needs: [tag, image, bundles, verifier, interceptor, audit, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      RELEASE_TAG: ${{ needs.tag.outputs.tag }}
+      DRYRUN: ${{ needs.tag.outputs.dryrun }}
+      IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
       GH_TOKEN: ${{ github.token }}
     defaults:
       run:
@@ -305,18 +505,37 @@ jobs:
           path: assets
       - name: The assets
         run: find assets -type f | sort | tee "$RUNNER_TEMP/assets.txt"
+      # W16 part 6d: the release is created only if every file about to be published verifies as attested by this
+      # repository's release workflow at this tag. One that does not is named, and nothing is released.
+      - name: Every file is attested by this workflow at this tag, or nothing is released
+        if: env.DRYRUN == 'false'
+        run: |
+          python3 scripts/release_assets.py verify --dir assets --repository "$GITHUB_REPOSITORY" \
+            --workflow .github/workflows/release.yml --tag "$RELEASE_TAG" \
+            --sums "$RUNNER_TEMP/sha256sums.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Create the release with the bundles as assets
         if: env.DRYRUN == 'false'
         run: |
           image=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          notes="NEXUS $RELEASE_TAG. Image: $image:$RELEASE_TAG. Bundles: the Windows and macOS desktop bundles (.mcpb) with their sha256 and file lists; see docs/UAT_GUIDE.md. nexus-verify and talima-verify: the standalone credential verifier for Linux, Windows and macOS, under the engine's name and under the standard's (the same verifier). talima-intercept: the interceptor, a standalone recorder for agent harnesses, for the same three systems; see docs/INTERCEPTOR.md. Deploy: docs/DEPLOY.md."
+          notes="NEXUS $RELEASE_TAG. Image: $image:$RELEASE_TAG ($IMAGE_DIGEST), signed with cosign (keyless) and attested. Bundles: the Windows and macOS desktop bundles (.mcpb) with their sha256 and file lists; see docs/UAT_GUIDE.md. nexus-verify and talima-verify: the standalone credential verifier for Linux, Windows and macOS, under the engine's name and under the standard's (the same verifier). talima-intercept: the interceptor, a standalone recorder for agent harnesses, for the same three systems; see docs/INTERCEPTOR.md. Deploy: docs/DEPLOY.md. Verify: every file here carries a GitHub artifact attestation (SLSA provenance) made by this repository's release workflow at this tag, and the image's list of distributions, the audit of that list and its SBOM (CycloneDX) are among the files; docs/DEPLOY.md gives the commands. The binaries are not signed by a publisher (no Authenticode, no Apple notarisation): where policy allows only publisher-signed executables, allow-list them by hash."
+          {
+            printf '%s\n\n' "$notes"
+            python3 scripts/security_notes.py
+            echo
+            echo "sha256 of each file, as it was verified before this release was created:"
+            echo
+            sed 's/^/    /' "$RUNNER_TEMP/sha256sums.txt"
+          } > "$RUNNER_TEMP/notes.md"
           mapfile -t files < <(find assets -type f | sort)
-          gh release create "$RELEASE_TAG" --verify-tag --title "NEXUS $RELEASE_TAG" --notes "$notes" "${files[@]}"
+          gh release create "$RELEASE_TAG" --verify-tag --title "NEXUS $RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
       - name: Dry run
         if: env.DRYRUN == 'true'
         run: |
           {
-            echo "dry run ($RELEASE_TAG): the bundles were built and smoked, the image built; NO release was created and nothing was pushed."
+            echo "dry run ($RELEASE_TAG): the bundles were built and smoked, the image built, listed and audited; NO release was created, and nothing was pushed, signed or attested."
             echo "assets that a release would carry:"
             cat "$RUNNER_TEMP/assets.txt"
+            echo
+            echo "the section a release's notes would carry (docs/SECURITY_MAPPING.md):"
+            python3 scripts/security_notes.py
           } | tee -a "$GITHUB_STEP_SUMMARY"

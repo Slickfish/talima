@@ -161,8 +161,42 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("tests/test_w4_identity.py", "text/event-stream"): CONTENT_TYPE,                      # W4 part 1 — /chat's stream through the gate
     ("tests/test_w11d_conformance.py", "tests/fixtures/tb_golden/** -text"): TEXT,         # W11d — a line of .gitattributes (git's own pattern, posix on every platform), searched in the file's text
     ("tests/test_w11d_conformance.py", "tests/fixtures/w11d/** -text"): TEXT,              # W11d — the same, for the chain vector's folder
+    ("tests/test_w11d_conformance.py", "tests/fixtures/v1_1/** -text"): TEXT,              # W16 part 5b — the same, for version 1.1's vectors
     ("tests/test_readme_front.py", "tests/fixtures/tb_golden/proof.json"): POSIX_BY_CONTRACT,  # Amendment 11 — a tracked path, in a set of `.as_posix()` keys
     ("tests/test_brand_marks.py", "docs/brand/*.svg -text"): TEXT,                         # Amendment 11 — a line of .gitattributes (git's own pattern, posix on every platform), searched in the file's lines
+    ("tests/test_w16_s1_console_renders.py", "text/html"): CONTENT_TYPE,                 # W16 S1 — a response's content type, the page routes found among the app's GETs
+    ("tests/test_w16_s1_console_renders.py", "failed request: http://127.0.0.1:1/planted.png"): TEXT,  # W16 S1 — a finding's text, searched among the findings
+    ("tests/test_w16_s2_no_external_script.py", "/"): URL,                                 # W16 S2 — a module specifier's form (absolute, relative): URLs by the HTML spec, never filesystem paths
+    ("tests/test_w16_s2_no_external_script.py", "./"): URL,
+    ("tests/test_w16_s2_no_external_script.py", "../"): URL,
+    ("tests/test_w16_s3_headers_everywhere.py", "GET /planted/b:"): TEXT,                # W16 S3 — a finding's text ("METHOD path: ..."), matched at its start among the findings
+    ("tests/test_w16_s4_no_right_lost.py", "/confirm"): ROUTE,                             # W16 S4 — a route path's ending, read from app.routes
+    ("tests/test_w16_s6_key_never_rewritten.py", "tests/"): POSIX_BY_CONTRACT,            # W16 S6 — matched against relative_to(REPO).as_posix(), posix on every platform
+    ("tests/test_w16_api_docs.py", "/chat"): ROUTE,                                        # W16 part 3c — a route path, a key of the OpenAPI document's paths
+    ("tests/test_w16_api_docs.py", "/openapi.json"): URL,                                 # W16 part 3c — a link's href and the page's text, never a file
+    ("tests/test_w16_api_docs.py", "text/html"): CONTENT_TYPE,                            # W16 part 3c — a response's content type
+    ("tests/test_w16_api_docs.py", "/docs: script https://cdn.jsdelivr.net"): TEXT,       # W16 part 3c — a finding's text, searched among the findings
+    ("tests/test_w16_api_docs.py", "/redoc: script https://cdn.jsdelivr.net"): TEXT,
+    ("tests/test_w16_bind_rule.py", "tests/"): POSIX_BY_CONTRACT,                        # W16 part 3b — matched against relative_to(REPO).as_posix() and planted posix keys
+    ("tests/test_w16_store_content_reads.py", "/planted/claims is open and answers with store content: "): TEXT,  # W16 part 4b — a finding's text, matched at its start among the findings
+    ("tests/test_w16_store_content_reads.py", "/planted/ring is open and answers with store content: "): TEXT,
+    ("tests/test_w16_store_content_reads.py", "/planted/ring is open and not in DELIBERATELY_OPEN"): TEXT,
+    ("tests/test_w16_store_content_reads.py", "/planted/gated"): ROUTE,                   # W16 part 4b — a planted route's path among the gated paths and the findings
+    ("tests/test_w16_read_token.py", "/confirm"): ROUTE,                                   # W16 part 4c — a route path's ending, read from app.routes
+    ("tests/test_w16_read_token.py", "PUT /planted/write"): ROUTE,                         # W16 part 4c — a planted route's "METHOD path" key among the calls
+    ("tests/test_w16_read_token.py", "POST /planted/open-write answered 200 to the read-only token"): TEXT,  # W16 part 4c — a finding's text, matched at its start
+    ("tests/test_digest_read_budget.py", "backend/providers/ollama.py"): POSIX_BY_CONTRACT,  # the digest read's budget — a key made by relative_to(REPO).as_posix(), posix on every platform
+    ("tests/test_w16_security_mapping.py", "docs/SECURITY_MAPPING.md"): POSIX_BY_CONTRACT,  # W16 part 7g — a member of `reached()`, whose paths are git's.
+    ("tests/test_w16_security_mapping.py", "`docs/SECURITY_MAPPING.md`"): TEXT,  # W16 part 7g — the page's name as a page writes it, searched for in text.
+    ("tests/test_w16_restore_drill.py", "chroma/chroma.sqlite3"): POSIX_BY_CONTRACT,  # W16's close — a manifest key, written by backup.py as CHROMA_DB.as_posix().
+    ("tests/test_w16_base_image.py", "syntax=docker/dockerfile"): TEXT,  # W16's close — a frontend's name in a page, searched as text.
+    ("tests/test_w16_host_rule.py", "run/"): POSIX_BY_CONTRACT,  # W16's close — a prefix of a key made by relative_to(REPO).as_posix().
+    ("tests/test_w16_security_policy.py", "P5: docs/FIRST_RUN.md"): TEXT,  # W16 part 7b — the opening of a finding's message, compared as text.
+    ("tests/test_w16_backup_key.py", "scripts/backup.sh"): POSIX_BY_CONTRACT,               # W16 part 7b — a key made by relative_to(REPO).as_posix(), posix on every platform
+    ("tests/test_w16_office_macros.py", "backend/kb/planted_opener.py"): TEXT,               # W16 part 7a — a planted source's key, searched in the guard's own message; never a file
+    ("tests/test_w16_release_assets.py", "assets/"): TEXT,                                # W16 part 6d — an argument the release job's own `find assets` handed `gh`, read from the stand-in's log; bash's spelling, in tests that run on POSIX only
+    ("tests/test_w16_release_assets.py", "assets/extra-tool"): TEXT,
+    ("tests/test_w16_release_assets.py", "release assets: all 6 attested by Slickfish/talima/.github/workflows/release.yml at refs/tags/v1.2.3"): TEXT,  # W16 part 6d — the script's last line, searched in its output: it repeats the workflow's path as the command line gave it
 }
 FILESYSTEM_SHAPED = {SOURCE_LITERAL, POSIX_BY_CONTRACT}
 

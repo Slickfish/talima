@@ -47,6 +47,11 @@ SEAL_INTERVAL_SECONDS = 5.0
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te",
               "trailer", "transfer-encoding", "upgrade"}
 NOT_FORWARDED = HOP_BY_HOP | {"host", "content-length"}
+# W16 part 4d — the Host rule's refusal in the interceptor's own error shape: answered 403, forwarded nowhere,
+# recorded nowhere, naming no presented value.
+HOST_REFUSAL = ("talima_host_refused", "the request is addressed to a name that is not this instance's (its Host, or "
+                "an Origin it carries, names neither localhost, 127.0.0.1 nor [::1] on the port it arrived at, nor a "
+                "name NEXUS_ALLOWED_HOSTS declares); it was forwarded nowhere and recorded nowhere")
 
 
 def link(config):
@@ -142,14 +147,6 @@ def relayable(headers: list, *, streamed: bool) -> list:
     return [(n, v) for n, v in headers if n.decode("latin-1").lower() not in drop]
 
 
-def _host_of(headers: list) -> str:
-    """The name in the request's `Host` header, without its port; empty when there is none."""
-    host = next((v.decode("latin-1") for n, v in headers if n.lower() == b"host"), "").strip().lower()
-    if host.startswith("["):
-        return host[1:host.index("]")] if "]" in host else host
-    return host.rsplit(":", 1)[0] if ":" in host else host
-
-
 class Interceptor:
     def __init__(self, config: InterceptConfig, recorder: Recorder, forwarder: Forwarder):
         self.config = config
@@ -215,6 +212,12 @@ class Interceptor:
             raise RuntimeError(f"the interceptor serves HTTP only, not {scope['type']!r}")
         path, method = scope.get("path", ""), scope.get("method", "")
         protocol = protocols.protocol_of(path)
+        # W16 part 4d — the Host rule, before anything else, on every path and in both modes (behind the identity
+        # proxy W4's gate has already decided who; this decides what the request is addressed to).
+        if identity.host_refused(self.config.identity, scope):
+            await self._send(send, _whole(403, protocols.error_body(
+                protocol or protocols.ANTHROPIC, *HOST_REFUSAL)))
+            return
         if method == "GET" and path in identity.OPEN_PATHS:
             await self._send(send, _whole(200, protocols.canonical(
                 {"status": "ok", "recorder": "talima-intercept", **self.stats, "unsealed": self.recorder.pending()})))
@@ -252,17 +255,15 @@ class Interceptor:
             await send(message)
 
     def _refusal(self, scope) -> "tuple[str, str] | None":
-        """A request a browser sent from another site, or one addressed to a name that is not this machine's:
-        refused, forwarded nowhere. Behind the identity proxy W4's gate has already decided."""
+        """A request a browser sent from another site: refused, forwarded nowhere. Behind the identity proxy W4's
+        gate has already decided. The name a request is addressed to is the Host rule's (W16 part 4d), at the top
+        of `__call__`."""
         if self.config.proxy_mode:
             return None
         headers = identity.read_request_headers(scope, self.config.identity.header_key)
         if identity.is_cross_site(scope.get("method"), headers):
             return ("talima_cross_site_refused", "a browser sent this from another site; the interceptor takes "
                                                  "requests from a harness on this machine")
-        name = _host_of(scope.get("headers") or [])
-        if name and name != "localhost" and not identity.is_loopback_address(name):
-            return ("talima_host_refused", "the request is addressed to a name that is not this machine's")
         return None
 
     def _who(self, scope) -> "tuple[str | None, str | None]":

@@ -87,7 +87,23 @@ def fingerprint_hash(fingerprint: dict) -> str:
 SEAL_ROOTS = (("lineage_seal", "lineage"), ("recalibration_seal", "governance"),
               ("binding_seal", "binding"),   # W8 (D6): records sealed before W8, bound
               ("commit_seal", "commit"),     # W9 (D8): held commitments, each a leaf
-              ("action_seal", "action"))     # W10b (D6): governed actions, each record hash a leaf
+              ("action_seal", "action"),     # W10b (D6): governed actions, each record hash a leaf
+              ("revocation_seal", "revocation"))   # W16 part 5b: key revocations, each record hash a leaf
+
+REVOCATION_SEAL = "revocation_seal"
+
+
+def _revocations_of(index: int, fingerprint: dict) -> list:
+    """The revocations one block's fingerprint holds, each with its hash and the block: the seal's records beside
+    its leaves, in the seal's order. [] for a block that holds none, or whose seal does not read as one."""
+    seal = (fingerprint or {}).get(REVOCATION_SEAL)
+    if not isinstance(seal, dict):
+        return []
+    records, leaves = seal.get("revocations"), seal.get("leaves")
+    if not isinstance(records, list) or not isinstance(leaves, list) or len(records) != len(leaves):
+        return []
+    return [{**record, "record_hash": leaf, "in_block": index} for record, leaf in zip(records, leaves)
+            if isinstance(record, dict)]
 
 
 def seal_leaves(seal: dict) -> list[bytes]:
@@ -255,6 +271,7 @@ class NexusArchiveChain:
         self.unsigned_appends = 0          # signing attempted and failed, since this object was made
         self.last_signing_error: str | None = None
         self._announced: list | None = None    # announced_keys(), read once, then kept by append
+        self._revoked: list | None = None      # revocations(), the same (W16 part 5b)
         self.target = StoreTarget.of(db_path)
         self.db_path = self.target.path
         self._conn: Database | None = None
@@ -392,6 +409,8 @@ class NexusArchiveChain:
         if self._announced is not None and isinstance(block.fingerprint.get("identity_seal"), dict):
             self._announced.append({**block.fingerprint["identity_seal"], "announced_in": block.index,
                                     "active_from": float(block.timestamp)})
+        if self._revoked is not None:
+            self._revoked.extend(_revocations_of(block.index, block.fingerprint))
         return block
 
     def _announce(self, fingerprint: dict) -> dict | None:
@@ -469,6 +488,28 @@ class NexusArchiveChain:
                     found.append({**seal, "announced_in": int(r["idx"]), "active_from": float(r["timestamp"])})
             self._announced = found
         return [dict(a) for a in self._announced]
+
+    def revocations(self) -> list[dict]:
+        """W16 part 5b — every key revocation the chain holds, in block order: `{key_id, from_block, reason,
+        revoked_at, record_hash, in_block}`. Read from the store once, as `announced_keys` is, then kept as
+        this object appends. The chain is where a revocation is: nothing else stores one."""
+        if self._revoked is None:
+            rows = self.conn.execute(
+                "SELECT idx, fingerprint_json FROM archive_blocks "
+                "WHERE LOWER(fingerprint_json) LIKE ? ORDER BY idx", ('%"revocation_seal"%',)).fetchall()
+            found = []
+            for r in rows:
+                found.extend(_revocations_of(int(r["idx"]), json.loads(r["fingerprint_json"]) or {}))
+            self._revoked = found
+        return [dict(r) for r in self._revoked]
+
+    def revoked_from(self, key_id) -> "int | None":
+        """The first block the key's signature is no longer taken for: the least `from_block` of its revocations,
+        since a revocation is never withdrawn and a later one only moves the block back. None for a key with
+        none."""
+        blocks = [r["from_block"] for r in self.revocations() if r.get("key_id") == key_id
+                  and isinstance(r.get("from_block"), int) and not isinstance(r.get("from_block"), bool)]
+        return min(blocks) if blocks else None
 
     # ---------- read ----------
 

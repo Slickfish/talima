@@ -16,7 +16,8 @@ from typing import AsyncGenerator
 
 import httpx
 
-from backend.providers.base import LLMProvider, health_timeout, list_models_timeout, reply_separation_enabled
+from backend.providers.base import (LLMProvider, after_answer_timeout, health_timeout, list_models_timeout,
+                                    reply_separation_enabled)
 
 NUM_CTX = 8192   # Law V — hard ceiling
 
@@ -121,11 +122,13 @@ class OllamaProvider(LLMProvider):
         process is not seen until then). The row is found by Ollama's own
         name equality (`ollama_name_key`): defaults filled, case folded, every
         field equal. A tag the daemon does not list is absent with that reason,
-        never matched loosely."""
+        never matched loosely. Read on `after_answer_timeout()`: the daemon has
+        just answered, and the probes' connect budget does not reach a name's
+        second address (that function says why)."""
         if model in self._digests:
             return self._digests[model]
         try:
-            async with httpx.AsyncClient(timeout=list_models_timeout()) as client:
+            async with httpx.AsyncClient(timeout=after_answer_timeout()) as client:
                 r = await client.get(f"{self.BASE_URL}/api/tags")
             if r.status_code != 200:
                 return None, f"/api/tags answered {r.status_code}"
@@ -144,10 +147,11 @@ class OllamaProvider(LLMProvider):
         return None, "tag not listed by /api/tags"
 
     async def inference_environment(self) -> dict:
-        """W0b — the daemon's version from `/api/version`, once per process."""
+        """W0b — the daemon's version from `/api/version`, once per process,
+        read after the answer as the digest is (`after_answer_timeout()`)."""
         if self._environment is None:
             try:
-                async with httpx.AsyncClient(timeout=list_models_timeout()) as client:
+                async with httpx.AsyncClient(timeout=after_answer_timeout()) as client:
                     r = await client.get(f"{self.BASE_URL}/api/version")
                 version = r.json().get("version") if r.status_code == 200 else None
             except (httpx.HTTPError, OSError, ValueError) as e:

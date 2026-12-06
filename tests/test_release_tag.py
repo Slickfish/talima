@@ -15,7 +15,8 @@ WHAT IS HELD HERE
         and checks out that tag by its full name (`refs/tags/...`, so a branch of the same name cannot stand in
         for it). The input, and the ref's name, are read in that one place; the workflow has no environment of
         its own. The release is created with `gh release create --verify-tag`, which refuses to make the tag if it
-        is gone by then.
+        is gone by then. Since W16 part 6d the check reads one more thing through its environment, whether the
+        repository is private (REPO_PRIVATE, the dispatch's own event), and the runner's GITHUB_REF.
     T2  The check step's own text, read from the file and run by bash as a runner starts it (`--noprofile --norc
         -eo pipefail`), under the C locale and under C.UTF-8 (a runner's) where this machine has it, against a
         repository of its own whose origin also holds tags that only the pattern refuses (V2.0.0, v1.0, nightly
@@ -34,6 +35,13 @@ WHAT IS HELD HERE
             one it holds only under a name that begins with it (`v6.6.6-x/refs/tags/v6.6.6`), a branch of that
             name with no tag, and a tag that only begins like the one asked for;
           refused when the repository's tags cannot be read, named as that and not as a missing tag.
+          W16 part 6d (run/specs/W16.md E25, E26), for a tag that is not a dry run, after the checks above:
+          refused as not from a public repository (GitHub attests a public repository's files only): a private
+            one, one whose visibility is not given, or is given in any spelling but `false`;
+          refused as not dispatched on the tag: on a branch, on another tag, on a branch of the tag's own name,
+            and with no ref (what is signed names the ref the workflow ran on, so the provenance would name the
+            branch's head where the tag was built);
+          accepted from anywhere: a dry-run tag, which signs and publishes nothing.
     T3  Companions to T1, each planting what its checks do not name: a build job that does not wait for `tag`; a
         dry-run flag read from the raw input; a checkout of the raw input, and of the bare tag name; a build step
         in the tag job; an output that is not the check step's; an environment for the whole workflow; the tag
@@ -63,6 +71,8 @@ from tests._tracked import REPO
 
 WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 TAG_INPUT = "${{ inputs.tag }}"
+REPO_PRIVATE = "${{ github.event.repository.private }}"       # W16 part 6d: read by the check, and nowhere else
+ABSENT = object()
 OUTPUTS = {"tag": "${{ steps.tag.outputs.tag }}", "dryrun": "${{ steps.tag.outputs.dryrun }}"}
 FROM_THE_TAG_JOB = {"RELEASE_TAG": "${{ needs.tag.outputs.tag }}", "DRYRUN": "${{ needs.tag.outputs.dryrun }}"}
 BASH = {"run": {"shell": "bash"}}
@@ -116,8 +126,9 @@ def shape_problems(wf: dict) -> list:
     if steps != [{"uses": "actions/checkout@v4"}, step] or sorted(step) != ["env", "id", "name", "run"]:
         problems.append(f"the tag job's steps are not a checkout and the check, and nothing else: "
                         f"{[s.get('name') or s.get('uses') for s in steps]}")
-    if step.get("env") != {"TAG_INPUT": TAG_INPUT}:
-        problems.append(f"the check reads {step.get('env')}, not the dispatch's input alone through TAG_INPUT")
+    if step.get("env") != {"TAG_INPUT": TAG_INPUT, "REPO_PRIVATE": REPO_PRIVATE}:
+        problems.append(f"the check reads {step.get('env')}, not the dispatch's input through TAG_INPUT and the "
+                        "repository's visibility through REPO_PRIVATE, and nothing else")
     if TAG_INPUT in str(step.get("run")):
         problems.append("the check writes the input into its script")
     for name, job in jobs.items():
@@ -136,7 +147,8 @@ def shape_problems(wf: dict) -> list:
                 problems.append(f"{name}: checks out {(s.get('with') or {}).get('ref')!r}, not the checked tag")
     readers = [path for path, text in strings({k: v for k, v in wf.items() if k not in ("on", True)})
                if any(word in text for word in READS_THE_INPUT)]
-    if readers != [("jobs", "tag", "steps", "1", "env", "TAG_INPUT")]:
+    if readers != [("jobs", "tag", "steps", "1", "env", "TAG_INPUT"),
+                   ("jobs", "tag", "steps", "1", "env", "REPO_PRIVATE")]:
         problems.append(f"the input or the ref's name is read at {readers}, not by the check alone")
     if wf.get("env"):
         problems.append(f"the workflow has an environment of its own: {sorted(wf['env'])}")
@@ -220,17 +232,24 @@ def make_origin(base, tags: list) -> tuple:
     return base / "checkout", env
 
 
-def run_the_check(text: str, given: str, checkout, env, folder, locale: str = "C") -> tuple:
+def run_the_check(text: str, given: str, checkout, env, folder, locale: str = "C", ref=None, private="false") -> tuple:
     """(exit status, the lines handed on as outputs, what the step printed) for the check's text and one input.
     The child's environment is the caller's, less what would reach the shell or git from outside (BASH_ENV, ENV,
     BASHOPTS, SHELLOPTS, the locale, and any GIT_, LC_ or GITHUB_ name), with the fixture's and the step's own
-    added."""
+    added. `ref` is the ref the dispatch ran on (GITHUB_REF; by default the tag itself, the input less the six
+    white-space characters the check trims) and `private` the repository's visibility as the event gives it
+    (REPO_PRIVATE; by default a public repository's); ABSENT leaves the name out of the environment."""
     out = folder / "github_output"
     out.write_text("", encoding="utf-8")
     child = {k: v for k, v in os.environ.items()
-             if k not in ("BASH_ENV", "ENV", "BASHOPTS", "SHELLOPTS", "LANG", "LANGUAGE", "TAG_INPUT")
+             if k not in ("BASH_ENV", "ENV", "BASHOPTS", "SHELLOPTS", "LANG", "LANGUAGE", "TAG_INPUT", "REPO_PRIVATE")
              and not k.startswith(("GIT_", "LC_", "GITHUB_"))}
     child.update(env, LC_ALL=locale, TAG_INPUT=given, GITHUB_OUTPUT=str(out), GITHUB_REPOSITORY="Slickfish/talima")
+    if ref is None:
+        ref = "refs/tags/" + given.strip(" \t\n\r\v\f")
+    for name, value in (("GITHUB_REF", ref), ("REPO_PRIVATE", private)):
+        if value is not ABSENT:
+            child[name] = value
     done = _proc.run([*AS_A_RUNNER_STARTS_BASH, text], cwd=checkout, capture_output=True, text=True,
                      encoding="utf-8", errors="replace", timeout=60, env=child)
     return done.returncode, out.read_text(encoding="utf-8").splitlines(), done.stdout + done.stderr
@@ -395,6 +414,59 @@ def test_t2_tags_that_cannot_be_read_are_said_to_be_that(remote, tmp_path):
     assert "could not be read" in said and "has no tag" not in said, said
 
 
+# --- W16 part 6d: a real release, from a public repository, dispatched on its own tag ---------------------------------
+
+NOT_A_PLACE_TO_RELEASE_FROM = [
+    ("a private repository", {"private": "true"}, "is not a public repository"),
+    ("a repository whose visibility is given as nothing", {"private": ""}, "is not a public repository"),
+    ("a repository whose visibility is not given", {"private": ABSENT}, "is not a public repository"),
+    ("visibility in another spelling", {"private": "False"}, "is not a public repository"),
+    ("visibility as a number", {"private": "0"}, "is not a public repository"),
+    ("dispatched on a branch", {"ref": "refs/heads/main"}, "not on the tag"),
+    ("dispatched on another tag", {"ref": "refs/tags/v1.0.0-rc10"}, "not on the tag"),
+    ("dispatched on a branch of the tag's own name", {"ref": "refs/heads/v1.0.0"}, "not on the tag"),
+    ("dispatched on the tag's short name", {"ref": "v1.0.0"}, "not on the tag"),
+    ("a ref given as nothing", {"ref": ""}, "not on the tag"),
+    ("no ref given", {"ref": ABSENT}, "not on the tag"),
+]
+
+
+@NO_SHELL
+@LOCALES
+@pytest.mark.parametrize("what, where, named", NOT_A_PLACE_TO_RELEASE_FROM,
+                         ids=[a[0].replace(" ", "-") for a in NOT_A_PLACE_TO_RELEASE_FROM])
+def test_t2_a_real_release_is_refused_from_a_private_repository_and_off_its_own_tag(remote, tmp_path, what, where,
+                                                                                    named, locale):
+    checkout, env = remote
+    for given in ("v1.0.0", "v1.0.0 ", "v1.0.0-rc10") if "ref" not in where else ("v1.0.0", "v1.0.0 "):
+        status, outputs, said = run_the_check(check_step(load())["run"], given, checkout, env, tmp_path, locale, **where)
+        assert status != 0 and outputs == [], (what, given, status, outputs)
+        assert "refused" in said and named in said and "is not a release tag" not in said and "has no tag" not in said, \
+            (what, given, said)
+
+
+@NO_SHELL
+@pytest.mark.parametrize("what, where", [
+    ("a private repository", {"private": "true"}), ("a branch", {"ref": "refs/heads/main"}),
+    ("neither given", {"ref": ABSENT, "private": ABSENT}),
+], ids=["a-private-repository", "a-branch", "neither-given"])
+def test_t2_a_dry_run_is_accepted_from_anywhere(remote, tmp_path, what, where):
+    checkout, env = remote
+    status, outputs, said = run_the_check(check_step(load())["run"], "v1.0.0-dryrun ", checkout, env, tmp_path, **where)
+    assert status == 0 and outputs == ["tag=v1.0.0-dryrun", "dryrun=true"], (what, status, outputs, said)
+
+
+@NO_SHELL
+def test_t2_companion_the_two_refusals_come_after_the_tag_is_known_to_be_held(remote, tmp_path):
+    """A tag the repository does not hold is refused as that, wherever it was dispatched from: the order is the
+    pattern, the tag, and only then where the release runs."""
+    checkout, env = remote
+    status, outputs, said = run_the_check(check_step(load())["run"], "v8.8.8", checkout, env, tmp_path,
+                                          private="true", ref="refs/heads/main")
+    assert status != 0 and outputs == [] and "has no tag v8.8.8" in said, said
+    assert "public repository" not in said and "not on the tag" not in said, said
+
+
 # --- T3: the companions ---------------------------------------------------------------------------------------------
 
 def altered(change) -> dict:
@@ -464,6 +536,14 @@ def _reader_in_a_name(wf):
     wf["jobs"]["image"]["steps"][2]["name"] = "Build ${{ github.ref_name }}"
 
 
+def _visibility_from_elsewhere(wf):
+    wf["jobs"]["tag"]["steps"][1]["env"]["REPO_PRIVATE"] = "false"
+
+
+def _visibility_read_by_another_job(wf):
+    wf["jobs"]["attest"]["if"] = "${{ !github.event.repository.private }}"
+
+
 COMPANIONS = [
     ("a build that does not wait for the tag job", _no_wait, "bundles: does not wait for the tag job"),
     ("a dry-run flag read from the raw input", _raw_dryrun, "image: DRYRUN is"),
@@ -479,6 +559,8 @@ COMPANIONS = [
     ("the input written into the check's script", _input_in_script, "the check writes the input into its script"),
     ("a job's RELEASE_TAG read from the input", _raw_release_tag, "bundles: RELEASE_TAG is"),
     ("the ref's name read in a step's name", _reader_in_a_name, "the input or the ref's name is read at"),
+    ("a visibility written into the workflow", _visibility_from_elsewhere, "the check reads"),
+    ("the event read by another job", _visibility_read_by_another_job, "the input or the ref's name is read at"),
     ("a release that may make the tag it is given", _no_verify_tag, "the release is not created for the checked tag"),
 ]
 

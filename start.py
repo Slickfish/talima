@@ -637,10 +637,31 @@ class BindError(ValueError):
     """A port that cannot be served on, named."""
 
 
+#: W16 part 3b. The NEXUS image's own declaration (deploy/Dockerfile's ENV)
+#: that the process is the container's: its interfaces are the container's
+#: network namespace, which the container runtime publishes as the compose
+#: file or the operator says, and in the shipped profiles TLS is the front's
+#: (Caddy). The bind rule's one exception; nothing but the image sets it.
+BIND_SCOPE_SETTING = "NEXUS_BIND_SCOPE"
+CONTAINER_SCOPE = "container"
+BIND_RULE = ("NEXUS serves plain HTTP, so in token mode it binds only a loopback address (127.0.0.1, ::1, "
+             "localhost) and the bearer never crosses a network in the clear. To serve beyond this machine, put an "
+             "identity proxy that terminates TLS in front of NEXUS and set NEXUS_AUTH_MODE=proxy (docs/DEPLOY.md; "
+             "THREAT_MODEL.md, No TLS of its own)")
+
+
 def resolve_bind(port_arg=None) -> tuple[str, int]:
-    """Server bind address. Default is localhost-only; LAN exposure is an
-    explicit opt-in via NEXUS_HOST (see THREAT_MODEL.md before doing so).
-    The port is --port, else NEXUS_PORT, else 8000."""
+    """Server bind address. Default is localhost-only. The port is --port,
+    else NEXUS_PORT, else 8000.
+
+    THE BIND RULE (W16 part 3b; THREAT_MODEL.md, No TLS of its own): in
+    token mode a NEXUS_HOST that is not a loopback address is refused,
+    BindError stating the rule, unless the NEXUS image's own environment
+    says the process is the container's (NEXUS_BIND_SCOPE=container); proxy
+    mode binds any address, its proxy being the TLS and the login. A
+    NEXUS_AUTH_MODE that names no mode is not judged here: step_auth and the
+    server's factory refuse it by name. A NEXUS_BIND_SCOPE that names no
+    scope is refused by name."""
     # An empty NEXUS_HOST is unset (W1's verifier, N5: uvicorn reads an empty
     # host as every interface).
     host = (os.environ.get("NEXUS_HOST") or "").strip() or "127.0.0.1"
@@ -654,6 +675,16 @@ def resolve_bind(port_arg=None) -> tuple[str, int]:
             raise BindError(f"NEXUS_PORT={raw!r} is not a port number") from None
     if not 1 <= port <= 65535:
         raise BindError(f"{source}={port} is outside 1-65535")
+    scope = (os.environ.get(BIND_SCOPE_SETTING) or "").strip().lower()
+    if scope not in ("", CONTAINER_SCOPE):
+        raise BindError(f"{BIND_SCOPE_SETTING}={os.environ.get(BIND_SCOPE_SETTING)!r} is not a bind scope NEXUS "
+                        f"knows: it is unset on a host, and {CONTAINER_SCOPE!r} only in the NEXUS image's own "
+                        f"environment")
+    if not is_loopback(host) and scope != CONTAINER_SCOPE:
+        _repo_importable()
+        from backend.identity import TOKEN, auth_mode_name
+        if auth_mode_name() == TOKEN:
+            raise BindError(f"NEXUS_HOST={host} is not a loopback address. {BIND_RULE}.")
     return host, port
 
 
@@ -698,7 +729,8 @@ def auth_check(environ=None) -> tuple["str | None", object]:
     """(problem, config): the identity settings as the server's factory will
     read them (`backend/identity.py`, standard library only). `problem` is
     the factory's own refusal text (a NEXUS_AUTH_MODE that names no mode,
-    or a proxy-mode header no request could carry), with `config` None;
+    a proxy-mode header no request could carry, or, since W16 part 7d, an
+    owner declared in token mode), with `config` None;
     else None and the `IdentityConfig`."""
     environ = os.environ if environ is None else environ
     _repo_importable()
@@ -1071,8 +1103,8 @@ def step_auth():
     if problem is None:
         return config
     err(problem)
-    info("The server refuses this value by name at startup; fix NEXUS_AUTH_MODE (token or proxy) or "
-         "NEXUS_IDENTITY_HEADER in .env or the environment, then run start.py again.")
+    info("The server refuses this value by name at startup; change the setting the line above names, in .env "
+         "or the environment, then run start.py again.")
     sys.exit(EXIT_USAGE)
 
 
@@ -1230,8 +1262,8 @@ def run_check(args) -> int:
     auth_problem, identity = auth_check()
     if auth_problem is not None:
         print(f"  auth        {auth_problem}")
-        print("              the server refuses this value by name at startup (exit 2); fix NEXUS_AUTH_MODE "
-              "or NEXUS_IDENTITY_HEADER")
+        print("              the server refuses this value by name at startup (exit 2); change the setting the "
+              "line above names")
         fail(EXIT_USAGE)
     elif identity.is_proxy:
         print(f"  auth        {auth_line(identity)}")

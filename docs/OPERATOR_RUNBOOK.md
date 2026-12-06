@@ -73,9 +73,10 @@ or says so.
    W1's close the two flow prompts defaulted to Yes on a loopback bind; the
    launch's first act writes the store, so that was withdrawn.) Model
    pulls are printed for you to run (`ollama pull …`); `start.py` runs no
-   `ollama` command. With `NEXUS_HOST` set to anything but loopback the
-   server would be reachable beyond this machine, and `start.py` warns
-   before the launch prompt.
+   `ollama` command. With `NEXUS_HOST` set to anything but loopback,
+   `start.py` refuses in token mode (exit 2, the rule named: NEXUS serves
+   plain HTTP, W16), and in proxy mode warns before the launch prompt that
+   the server will be reachable beyond this machine.
    When nothing sets `NEXUS_LEARNING` (no line in `.env`, nothing in the
    environment, as after Enter at the offer to create `.env`), `start.py`
    hands the server `NEXUS_LEARNING=frozen` (law 12: a new
@@ -110,7 +111,8 @@ or says so.
    starts regardless (never 3: a compose profile starts the model server
    beside NEXUS, and `/healthz` reports whether it answers), sets
    `NEXUS_LEARNING=frozen` when nothing sets it (law 12), binds `NEXUS_HOST`
-   (the image sets `0.0.0.0`, behind the container network), and becomes
+   (the image sets `0.0.0.0`, behind the container network, and
+   `NEXUS_BIND_SCOPE=container`, the bind rule's one exception), and becomes
    the server (exec), so in a container uvicorn is PID 1 and a `docker stop`
    releases the store's lock (measured: under `--init`, or any wrapper that
    does not exec, SIGTERM leaves the lock for the next start to take over).
@@ -156,14 +158,15 @@ or says so.
 
 ## Verifying the record (A-2, W0b, AS-1)
 
-Four routes say whether what NEXUS sealed still matches its hashes. The
-first three need the token (`-H "Authorization: Bearer $NEXUS_API_TOKEN"`);
-`/chain/status` is open. Run here, under the stub:
+Four routes say whether what NEXUS sealed still matches its hashes. All
+four need the token (`-H "Authorization: Bearer $NEXUS_API_TOKEN"`),
+`/chain/status` since W16 because a block's fingerprint names the graph's
+concepts. Run here, under the stub:
 
     curl localhost:8000/lineage/verify -H "Authorization: Bearer $NEXUS_API_TOKEN"
     curl localhost:8000/lineage/<lineage_id>/verify -H "Authorization: Bearer $NEXUS_API_TOKEN"
     curl localhost:8000/governance/verify -H "Authorization: Bearer $NEXUS_API_TOKEN"
-    curl localhost:8000/chain/status
+    curl localhost:8000/chain/status -H "Authorization: Bearer $NEXUS_API_TOKEN"
 
 - `/lineage/verify`: every record, in layers. `row`: each record
   recomputes to its `record_hash`. `seal`: each sealed record's hash is in
@@ -219,9 +222,43 @@ it is retention by policy, which is not built yet (`docs/CONTRACTS.md`, "Not bui
 ## The instance's key, its credentials and held commitments (W9)
 
 **The key.** The instance signs every archive block it appends with one Ed25519 key, `instance_key.json` beside
-`kb.db` in the data root, made at first use: the first block signed, `/identity` or a credential (owner-only on POSIX; on Windows the data folder's permissions
-are its only protection). `GET /identity` (open) serves its public half and every key the instance has used. **A
-backup never copies it**: a backup restored into service makes a new key at its first use, and `/identity` closes
+`kb.db` in the data root, made at first use: the first block signed, `/identity` or a credential.
+`GET /identity` (open) serves its public half and every key the instance has used.
+
+**Who may read the key file (W16 part 5a).** The file is its owner's alone: mode 0600 on POSIX, and on Windows an
+access list of one entry, full control to the account NEXUS runs as, with nothing inherited from the folder. It is
+made so before the key is written. A key from an earlier version is made so at its first use after the upgrade,
+and only its access list changes: `/identity` shows the same `key_id`. `GET /cortex/stats` says what was found,
+under `instance_key`: `owner_only`, `restricted` (changed now), `unsupported` (the file system keeps no access
+list, so the folder's permissions are its only protection) or `failed`, with the reason; the server's log says
+the last two once. To run the instance as another account on Windows, give that account the file first
+(`icacls data\instance_key.json /grant "ACCOUNT:F"`), or the instance answers `key_unreadable`. An administrator
+can always take the file: the list keeps other ordinary accounts out, not the machine's administrators.
+
+**If the key file was copied, or may have been (W16 part 5b).** Whoever holds a copy signs as the instance.
+Replace the key, then revoke the old one:
+
+1. Stop NEXUS and move `instance_key.json` out of the data folder (keep it offline, or destroy it). Start NEXUS:
+   it makes a new key at its first use, and `/identity` lists it `pending` until the next block.
+2. `GET /governance/revocations` (with the token) lists every key the instance has used, which of them can be
+   revoked, and a template for the request.
+3. `POST /governance/revocations/confirm` with `{"key_id": ..., "from_block": ..., "reason": "...", "confirmed":
+   true}`. `from_block` is the first block the old key's word is withdrawn from. The template gives the end of
+   its period, which withdraws nothing; lower it to the first block appended after the key could have been
+   copied; `0` withdraws everything it signed. The reason is one line, and it is published in `/identity`.
+4. Give whoever verifies your records the new `/identity`, and this release's `talima-verify` if theirs is older:
+   a verifier from before v1.1.0 passes over a revocation and still takes the old key's signatures. Credentials
+   and receipts issued from now on for a block at or after `from_block` are signed by the new key at issue, and
+   say so. One issued earlier that rests on the old key's signature for such a block no longer verifies against
+   the new identity: issue it again.
+
+A revocation is never undone, and another one only moves the block earlier. It does not reach back: for a block
+before `from_block` a copy of the old key still signs, and only the chain document or an anchor shows more. The
+key the instance signs with cannot be revoked (`current_key`): step 1 comes first. This is the console's route;
+the MCP process and the interceptor have none yet, and honour a revocation their own chain holds.
+
+**A backup leaves the key out** unless it is made with `--with-key` ("The instance's key and a backup", below):
+a backup without the key, restored into service, makes a new key at its first use, and `/identity` closes
 the old key's range where the new key was made, at once (the new key is listed `pending` until the next block
 announces it), so
 credentials for the blocks the backup holds still verify against `/identity`'s list (not one signed at issue by a
@@ -409,21 +446,82 @@ compose, `docker compose --profile backup run --rm --entrypoint python
 backup scripts/restore_verify.py --latest-under /var/backups/nexus`)
 copies the backup into a scratch folder, never opening the backup in place,
 and runs five checks, each PASS or FAIL: R1 every file the manifest names
-is present and hashes to its sha256, and nothing else is present; R2 every
+is present and hashes to its sha256, nothing else is present, and the
+backup's own integrity verdicts (`integrity_check`, which `backup.py`
+recorded) are each `ok`, so a backup `backup.py` said is NOT one to
+restore from fails here; R2 every
 table's row count equals the manifest's; R3 the chain's head equals the
 manifest's and the chain verifies read-only; R4 the product's own verifiers
 pass on a SECOND copy of the databases (they open read-write and migrate
 older schemas): `verify_chain`, `verify_sealed_lineage`,
 `verify_recall_index`, `verify_request_bodies` (`none kept` is a true
 state) and `verify_governance_records`; R5 the restored databases' bytes
-are unchanged by the checks. Exit 0 when all five pass, 1 otherwise, 2 for a
-folder with no manifest. Snapshot files are verified by their hashes, not
+are unchanged by the checks. Exit 0 when all five pass (and, with
+`--restore-into`, the restore was made), 1 otherwise, 2 for a folder with no
+manifest or a `--restore-into` folder refused before anything is verified. Snapshot files are verified by their hashes, not
 by `audit_snapshots()`: snapshot paths are sealed as given, so on a restored
 copy the audit would read the live instance's files. To restore for real,
 stop NEXUS, move the live data root aside, copy the verified folder's
 files (everything but `MANIFEST.json`) to the data root, and start NEXUS;
 the first start takes over the copied lock file, if any, and says so in
-`kb.db.lock.log`.
+`kb.db.lock.log`. `--restore-into DIR` makes that copy for you, and only
+after the five checks pass: every file the manifest names, into a folder
+that is empty or absent (a folder that holds anything is refused, so a
+restore never writes over a data root, and so is the scratch folder or the
+backup, a folder inside either or one around either). The files are copied
+into a folder inside `DIR`, each hashed against the manifest there, and each
+put in place once nothing else has come into `DIR` (a file by a hard link,
+or an exclusive copy where the file system makes none, neither of which
+writes over a name that came since; a folder by a rename, which can replace
+only an empty folder of its name), so `DIR` may be a mount point (a compose
+data root is one). A restore that fails takes back what it
+moved and leaves `DIR` as it found it, with any folder it made removed; a
+part it cannot remove is named on the `NOT restored` line. A restore made
+whose emptied folder cannot be removed stands, and a line names the folder.
+
+**The instance's key and a backup.** A backup leaves `instance_key.json`
+out: whoever holds that file can sign as the instance, and a backup is
+copied off the host. The backup says so on one line and in its manifest
+(`instance_key`: whether the data root held a key, whether the backup
+does). A restore from such a backup makes a new key at its first need;
+`/identity` then lists the old key with its period closed and the new one
+in force, and the blocks the old instance sealed after the backup are
+disowned ("The instance's key" above says how a recipient reads that).
+`--with-key` copies the key into the backup and makes the copy its owner's
+alone; the manifest names its id and what the file system kept (`access`:
+`owner_only` or `restricted`, or `unsupported` where the file system keeps
+no access list and the folder's own permissions are the copy's only
+protection), and the line says so and what the folder then is: keep such a
+backup as you keep the key itself. Restored with it, the instance keeps its one
+key. The compose backup service never passes the option.
+
+**The restore drill.** A backup nobody has restored is a hope. Run the
+drill after every upgrade and on a schedule of your own: it restores the
+newest backup into a folder of its own and starts NEXUS there, beside the
+live instance and never on it. `DATA` is the live data root, `BACKUPS` the
+folder its backups go to, `DRILL` a folder that does not exist yet:
+
+    python scripts/backup.py --data-root DATA --out BACKUPS
+    python scripts/restore_verify.py --latest-under BACKUPS --restore-into DRILL
+    python start.py --serve --data-root DRILL --port 8011
+
+The first command is the backup you already take (add `--with-key` if your
+backups carry the key). The second runs the five checks on the newest
+backup and, only when all five pass, copies it into `DRILL`. The third
+starts NEXUS on the copy, on a port of its own, with your `.env` as it is.
+While it runs, read three things with your token:
+
+- `/lineage/verify`: `records_checked` is the manifest's lineage count, and
+  no layer reports a failure;
+- `/chain/status`: the chain verifies at the manifest's head;
+- `/identity`: one key, the instance's own, if the backup carried it;
+  without it, a new key in force and the old one with its period closed.
+
+Ask one question in the console at `http://127.0.0.1:8011`. It is answered
+and recorded in the copy, never in the live store. Stop it (Ctrl+C) and
+remove `DRILL`. If any step fails, the backups are not ones to rely on:
+that is what the drill is for. `tests/test_w16_restore_drill.py` reads the
+three commands from this page and runs them.
 
 **The deploy verification** (`python scripts/verify_deploy.py --profile
 stub --insecure`, run on the host beside the compose project) is the one
@@ -567,8 +665,9 @@ the data root's files as above and dumps the store with `pg_dump -Fc` into
 - The dump comes from a snapshot exported inside one read-only
   transaction, and the manifest's counts, chain head and lineage digest are
   read in that transaction, so the manifest describes exactly the dump.
-- `pg_dump` must be at least the server's major (the image carries
-  postgresql-client-16); an older one is refused by name.
+- `pg_dump` must be the server's major (the image carries
+  postgresql-client-16); an older one is refused by name, and so is a newer
+  one, whose archive may not restore into the server (W11-B3).
 - The manifest says `format: 2` and names the store (the URL redacted, the
   database, the schema, both versions).
 - `pg_restore --list` checks the dump where a SQLite backup runs
@@ -828,6 +927,29 @@ With each answer it also records:
 Each record carries a reason for every one of these that is missing. Records
 written before W0b have none of them, and say so on `/lineage/{id}`
 (`replay_capture.captured: false`).
+
+**When no record carries a digest.** `GET /lineage/{id}` →
+`replay_capture.absent.model_digest` gives the reason, and under Ollama it is
+one of three. `tag not listed by /api/tags`: the daemon does not list the tag
+that answered, by Ollama's own name equality. `/api/tags answered <status>`:
+the daemon answered, and not with its list. `/api/tags unavailable: <error>`:
+the request failed, and the error's name says how.
+
+Until v1.1.0 that last reason read `ConnectTimeout` on every turn wherever the
+model server's URL names a host with two addresses and the first does not
+answer at once. That is `localhost` on Windows: it is `::1` first, Ollama
+listens on `127.0.0.1` alone, and Windows does not refuse a closed port at
+once. The digest was read on the probes' connect budget
+(`NEXUS_PROBE_CONNECT_TIMEOUT`, 0.25 s), which ends as the HTTP client turns
+to the second address. From v1.1.0 the digest and the version are read on a
+budget of their own, after the answer. A digest cannot be added to a record
+afterwards.
+
+The probes still use the short budget. On such a host `/healthz` →
+`model_probe` reads `failed` and the provider reads unhealthy while the model
+answers. Either line in `.env` ends that: `OLLAMA_URL=http://127.0.0.1:11434`
+(the address, which also spares every new connection a quarter of a second
+there), or `NEXUS_PROBE_CONNECT_TIMEOUT=0.5`.
 
 **Where to look.** `GET /lineage/{id}` → `replay_capture` (the options and the
 environment resolved, and whether the request is kept, with its size).

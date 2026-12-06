@@ -1,0 +1,146 @@
+{
+  "anchors": [],
+  "blocks": [
+    {
+      "block_hash": "613ecaac0bc42c7e55b96aa56d0e628b69b355526cc666c4b89936f13e6be85c",
+      "header": {
+        "fingerprint_hash": "c8adba9cd6f4d6b4d9920d6ccdef14c93db228e85c32f65407bf8c4ef9911b47",
+        "index": 0,
+        "kind": "governance",
+        "layout": 2,
+        "previous_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "roots": {
+          "lineage": {
+            "root": "6d86a9efc1028e2d015c6ad910345580029bcc74296107b6a5150583631ad835",
+            "size": 3
+          }
+        },
+        "snapshot_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "snapshot_missing": true,
+        "snapshot_path": "",
+        "timestamp": 1700000000.000096
+      },
+      "index": 0,
+      "layout": 2,
+      "leaves": {
+        "lineage": [
+          "3cb89268b8bcd1d2c6b774b8b3a87db30b783c06ba927346d8430d15b53acaadca13abd62ee49904ffd26b735b66cdbebcf39c33e866dcf26a821ffd9353b271",
+          "497b3a1ef6fa6697f1f5e4e9721d29ef4e3e73359debcf6a540b94c633728a018350cdcbab2684a41d103de62ad19da181b013257e94b53c3934bccfc3ea4620",
+          "f825d0cb836554423a8955e24f5bcce0ef67e0a0d87d83c1d7907b274f264a1af281893d6fdcdb66c6720c8416100e40d59cf74a27572cc0f82cc02a7bed74bb"
+        ]
+      }
+    },
+    {
+      "block_hash": "08a241630691dd89508cad9d8922d0ef85c28318cd70028a7f0edb4783ad5d86",
+      "header": {
+        "fingerprint_hash": "fff0a42fca6979c007062ac2fff2643cfa9046342fa864932afb2d46182b8d08",
+        "index": 1,
+        "kind": "governance",
+        "layout": 2,
+        "previous_hash": "613ecaac0bc42c7e55b96aa56d0e628b69b355526cc666c4b89936f13e6be85c",
+        "roots": {
+          "lineage": {
+            "root": "d768d5e768b65b841d08a0f993418554dd088a3378b1b89a4bd75263eb3a7cd1",
+            "size": 1
+          }
+        },
+        "snapshot_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "snapshot_missing": true,
+        "snapshot_path": "",
+        "timestamp": 1700000000.000153
+      },
+      "index": 1,
+      "layout": 2,
+      "leaves": {
+        "lineage": [
+          "38e72e8922a10d31129a4f0158c93a6b81d4edcec36fb9c793eb733e9c4113860f2fb48ae7b6b1d1ee89f400f283d110a9b88e2dbe27016efe574cc5e379bb22"
+        ]
+      }
+    },
+    {
+      "block_hash": "fd864cbfcc1aeec5e9877b9e475674b92b7a65a53965a039144d1f265f42230b",
+      "header": {
+        "fingerprint_hash": "328f8bc74f4ede515172142ce9691d5d3ccd4de3c8c096218dd4ed49c4c959a9",
+        "index": 2,
+        "kind": "governance",
+        "layout": 2,
+        "previous_hash": "08a241630691dd89508cad9d8922d0ef85c28318cd70028a7f0edb4783ad5d86",
+        "roots": {
+          "revocation": {
+            "root": "5a91aef9d55305b29ac74ea530d0e8147aafb5af880b7904869d1cb8087218a7",
+            "size": 1
+          }
+        },
+        "snapshot_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "snapshot_missing": true,
+        "snapshot_path": "",
+        "timestamp": 1796310933.4309318
+      },
+      "index": 2,
+      "layout": 2,
+      "leaves": {
+        "revocation": [
+          "3e7b76348dbd9b1f8070318d14d3af78762bbd31bcf70c3a8450cc202238b6e7"
+        ]
+      }
+    }
+  ],
+  "chain": "nexus.chain",
+  "keys": [
+    {
+      "active_from": 1700000000.000096,
+      "active_to": 1796310933.4309318,
+      "algorithm": "ed25519",
+      "announced_in": 0,
+      "key_id": "8541dfa9b67e10e70db91a791ff5aa9dbf2f5f510314d57cd50fa8e35e519b14",
+      "previous_key_id": null,
+      "public_key": "fd11bbc9cacebc8c6801590347a553b61bb8ed7c54f630e0d291150053188cca",
+      "reason": "first",
+      "revocations": [
+        {
+          "from_block": 1,
+          "in_block": 2,
+          "reason": "the key file was copied from a backup of the data folder",
+          "record_hash": "3e7b76348dbd9b1f8070318d14d3af78762bbd31bcf70c3a8450cc202238b6e7",
+          "revoked_at": 1796310933.430799
+        }
+      ],
+      "until_block": 2
+    },
+    {
+      "active_from": 1796310933.4309318,
+      "active_to": null,
+      "algorithm": "ed25519",
+      "announced_in": 2,
+      "key_id": "d9494171b714100cb041b29bc1bf5de384567610cca0eddd4b5eb4bb68393533",
+      "previous_key_id": "8541dfa9b67e10e70db91a791ff5aa9dbf2f5f510314d57cd50fa8e35e519b14",
+      "public_key": "e3364890b59a014837c764f8f734136113e58841a9d22ccc21ccf8116bb9182a",
+      "reason": "rotation",
+      "until_block": null
+    }
+  ],
+  "signatures": [
+    {
+      "block_hash": "613ecaac0bc42c7e55b96aa56d0e628b69b355526cc666c4b89936f13e6be85c",
+      "block_index": 0,
+      "key_id": "8541dfa9b67e10e70db91a791ff5aa9dbf2f5f510314d57cd50fa8e35e519b14",
+      "signed": "seal",
+      "value": "6370cb508525a1c9e84b47458cab3041ba841ecedfa74698597383715243996a7b285b51f6efe066a7f7d8a462417c511d0472922ccbe9089a86ea259e6abf09"
+    },
+    {
+      "block_hash": "08a241630691dd89508cad9d8922d0ef85c28318cd70028a7f0edb4783ad5d86",
+      "block_index": 1,
+      "key_id": "d9494171b714100cb041b29bc1bf5de384567610cca0eddd4b5eb4bb68393533",
+      "signed": "issue",
+      "value": "b32eff7e61fd595f59c964de5426905b153c1414c544b57250048cdfd0f530cc91381628507267867afc4f2a826f86e36813eafda082d9acb9ac4950bba0b50b"
+    },
+    {
+      "block_hash": "fd864cbfcc1aeec5e9877b9e475674b92b7a65a53965a039144d1f265f42230b",
+      "block_index": 2,
+      "key_id": "d9494171b714100cb041b29bc1bf5de384567610cca0eddd4b5eb4bb68393533",
+      "signed": "seal",
+      "value": "7c15f19be83250bf614c905a4498829be18b536e7964ff5d8f0be4280b4e6b1df8b42f591148cc6d76fc4fe95f67a8c30baaf7a7abda8c9206e5dbd7d4d00604"
+    }
+  ],
+  "version": 1
+}

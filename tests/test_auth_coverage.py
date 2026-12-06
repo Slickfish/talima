@@ -73,6 +73,12 @@ EXPECTED_WRITERS = frozenset({
     # one an auditor is shown.
     ("POST",   "/outcome/confirm"),
     ("POST",   "/governance/envelope/confirm"),
+    # W16 part 5b — key revocation. Acknowledged deliberately and token-gated:
+    # it withdraws a key's word from a block on, for good, and every document
+    # issued after it is signed differently. Whoever could reach it without
+    # the token could downgrade the instance's whole evidence from `seal` to
+    # `issue`.
+    ("POST",   "/governance/revocations/confirm"),
     # AB — trail backfill. Acknowledged deliberately: it writes no belief and
     # moves no weight — it lays association rows in trails' own tables from
     # history that already exists. Token-gated because it consumes months of
@@ -89,6 +95,14 @@ EXPECTED_WRITERS = frozenset({
     ("POST",   "/search/confirm"),
     ("POST",   "/search/execute"),
 })
+
+# W16-B31 — writers gated by a credential of their own, not the bearer: acknowledged here, apart from
+# EXPECTED_WRITERS, whose three cases send the bearer. The token's exchange reads NEXUS_API_TOKEN from its form
+# body: it is how a browser beyond loopback comes to hold the console's session. Driven below three ways, with
+# the token where it takes it: none and a wrong one are refused with the writers' one code, the right one passes.
+OWN_CREDENTIAL_WRITERS: dict[tuple[str, str], str] = {
+    ("POST", "/console/session"): "the token's form: NEXUS_API_TOKEN in the body (tests/test_w16_session_cookie.py)",
+}
 
 # Minimal bodies that reach the auth check. Deliberately chosen NOT to fire a
 # side effect: the Law 3 gates are left unconfirmed, so the correct-token case
@@ -121,6 +135,11 @@ PAYLOADS: dict[tuple[str, str], dict | None] = {
     ("POST", "/governance/envelope/confirm"): {"version": "auth-probe",
                                                "reason": "auth sentinel",
                                                "confirmed": False},
+    # W16 part 5b — unconfirmed, for the same reason: the correct-token case
+    # stops at the Law 3 gate and revokes nothing.
+    ("POST", "/governance/revocations/confirm"): {"key_id": "0" * 64, "from_block": 0,
+                                                  "reason": "auth sentinel",
+                                                  "confirmed": False},
     ("POST", "/kb/dedup/confirm"):   {"subject_a": "a", "relation_a": "is_a",
                                       "object_a": "b", "subject_b": "c",
                                       "relation_b": "is_a", "object_b": "d",
@@ -203,8 +222,8 @@ def test_writer_set_matches_the_acknowledged_list(app_and_token):
     app, _ = app_and_token
     derived = set(derive_writers(app))
 
-    unacknowledged = derived - EXPECTED_WRITERS
-    disappeared = EXPECTED_WRITERS - derived
+    unacknowledged = derived - EXPECTED_WRITERS - set(OWN_CREDENTIAL_WRITERS)
+    disappeared = (EXPECTED_WRITERS | set(OWN_CREDENTIAL_WRITERS)) - derived
     assert not unacknowledged, (
         f"new state-changing endpoint(s) with no auth decision on record: "
         f"{sorted(unacknowledged)}")
@@ -218,7 +237,25 @@ def test_writer_set_matches_the_acknowledged_list(app_and_token):
     # W.1 — 13 -> 14 with /kb/index/confirm.
     # AB  — 14 -> 15 with /kb/trails/backfill/confirm.
     # W9  — 15 -> 16 with /commit (D8).
-    assert len(derived) == len(EXPECTED_WRITERS) == 16
+    # W16 — 16 -> 17 with /governance/revocations/confirm (part 5b).
+    # W16-B31 — 17 -> 18 with /console/session, gated by its own credential (OWN_CREDENTIAL_WRITERS).
+    assert len(EXPECTED_WRITERS) == 17 and len(derived) == len(EXPECTED_WRITERS) + len(OWN_CREDENTIAL_WRITERS) == 18
+
+
+@pytest.mark.parametrize("method,path", sorted(OWN_CREDENTIAL_WRITERS))
+def test_own_credential_writer_refuses_none_and_a_wrong_one_and_takes_the_right_one(app_and_token, method, path):
+    """The three cases, with the credential where the writer takes it (its form body): none and a wrong one are
+    refused with the writers' one code, the bearer is no credential to it, and the right one passes."""
+    app, token = app_and_token
+    with TestClient(app) as client:
+        client.headers.pop("Authorization", None)
+        none = client.request(method, path, data={"next": "/"})
+        wrong = client.request(method, path, data={"token": WRONG_TOKEN})
+        bearer = client.request(method, path, headers={"Authorization": f"Bearer {token}"})
+        right = client.request(method, path, data={"token": token}, follow_redirects=False)
+    assert (none.status_code, wrong.status_code, bearer.status_code) == (UNAUTHORISED,) * 3, (
+        none.status_code, wrong.status_code, bearer.status_code)
+    assert right.status_code != UNAUTHORISED and right.status_code < 500, right.status_code
 
 
 # ---------------------------------------------------------------------------
@@ -301,18 +338,20 @@ def test_rejection_code_is_consistent_across_every_writer(app_and_token):
 def test_read_endpoints_stay_open(app_and_token):
     """The posture is deliberate, so pin it rather than leaving it implied.
 
-    THREAT_MODEL.md / `require_token`'s docstring: most GET endpoints are
-    open on a localhost-bound single-user app; the writers, the evidence
-    reads (A-2: every GET under /lineage, /belief, /governance and /kb/as-of)
-    W4's /whoami, W6's /work-units, W8's record proof and W9's credential, fifteen routes derived below, are gated. If a future
-    change closes the
+    THREAT_MODEL.md / `require_token`'s docstring: the GET endpoints that
+    return no store content are open on a localhost-bound single-user app;
+    the writers, the evidence reads (A-2: every GET under /lineage, /belief,
+    /governance and /kb/as-of, with W4's /whoami, W6's /work-units, W8's
+    record proof, W9's credential and commitment receipt and W10b's action
+    receipt) and the reads that return store content (W16 part 4b), the
+    twenty-nine routes derived below, are gated. If a future change closes the
     open reads, that is a decision someone should make on purpose — and this
     failing is how they find out they made it.
     """
     app, _ = app_and_token
     with TestClient(app) as client:
         client.headers.pop("Authorization", None)
-        for path in ("/healthz", "/kb/stats", "/cortex/stats", "/state/summary"):
+        for path in ("/healthz", "/kb/stats", "/state/summary"):
             assert client.get(path).status_code == 200, path
         # ...with deliberate exceptions, which are also pinned. Evidence
         # records are more sensitive than the open-GET posture, so every
@@ -325,7 +364,9 @@ def test_read_endpoints_stay_open(app_and_token):
                       "/governance/verify", "/governance/budget",
                       "/governance/refusals",         # AT — names actors
                       "/whoami",                      # W4 — the identity a request carries
-                      "/work-units/events"):          # W6 — a unit's closes and reopens; names actors
+                      "/work-units/events",           # W6 — a unit's closes and reopens; names actors
+                      "/cortex/stats", "/events/recent",   # W16 part 4b — they return store content
+                      "/graph/snapshot", "/kairos/status", "/chain/status"):
             assert client.get(gated).status_code == UNAUTHORISED, gated
 
 
@@ -345,6 +386,13 @@ def test_read_endpoints_stay_open(app_and_token):
 # W10b (D7): `/actions/{id}`, a governed action's receipt, is an evidence read like W9's commitment receipt.
 GATED_READ_PREFIXES = ("/lineage", "/belief", "/governance", "/kb/as-of", "/whoami", "/work-units", "/commitments",
                        "/actions")
+# W16 part 4b: the reads outside the prefixes that return store content (claims, questions, answers, candidates,
+# relation names, the concepts a KAIROS cycle's result and a chain block's fingerprint name), gated since then;
+# tests/test_w16_store_content_reads.py plants marker content in every channel they read and holds that no open GET
+# answers with it. Together with the prefixes, exactly the gated GETs.
+STORE_CONTENT_READS = ("/events/recent", "/graph/snapshot", "/memory/column", "/curiosity/recent",
+                       "/kb/index/pending", "/kb/dedup/pending", "/search/pending", "/kb/trails", "/cortex/stats",
+                       "/kairos/status", "/chain/status")
 # The documents that state the posture. Each must carry the claim in one
 # sentence that names every prefix, and none may state it without them.
 SECURITY_DOCUMENTS = ("SECURITY.md", "THREAT_MODEL.md", ".env.example")
@@ -371,14 +419,17 @@ def _under_gated_prefix(path: str) -> bool:
 
 
 def gated_read_violations(gets: dict) -> list[str]:
-    """Both directions: a gated GET under none of the prefixes, and an open
-    GET under one of them."""
+    """Both directions: a gated GET under none of the prefixes and not a
+    store-content read, and an open GET under one of them or among them."""
     found = []
     for path, gated in sorted(gets.items()):
-        if gated and not _under_gated_prefix(path):
-            found.append(f"GET {path} is gated and lies under none of {GATED_READ_PREFIXES}")
+        listed = _under_gated_prefix(path) or path in STORE_CONTENT_READS
+        if gated and not listed:
+            found.append(f"GET {path} is gated, lies under none of {GATED_READ_PREFIXES} and is no store-content read")
         if not gated and _under_gated_prefix(path):
             found.append(f"GET {path} is open and lies under one of {GATED_READ_PREFIXES}")
+        if not gated and path in STORE_CONTENT_READS:
+            found.append(f"GET {path} is open and returns store content")
     return found
 
 
@@ -401,28 +452,31 @@ def posture_sentences(text: str) -> list[str]:
 
 
 def posture_violations(text: str) -> list[str]:
-    """Each GET-posture sentence must name every gated prefix, so 'GET
-    endpoints are unauthenticated' and 'every GET is open' fail however they
-    are worded; a document with no such sentence fails too (the posture must
-    be stated, not left implied)."""
+    """Each GET-posture sentence must name every gated prefix and every
+    store-content read (W16 part 4b), so 'GET endpoints are unauthenticated'
+    and 'every GET is open' fail however they are worded; a document with no
+    such sentence fails too (the posture must be stated, not left implied).
+    Naming, not classification: a sentence that names a gated read as open
+    passes here, and the router rule above is what holds the classification."""
     sentences = posture_sentences(text)
     if not sentences:
         return ["no sentence states the GET posture (GET beside unauthenticated, open, gated or token)"]
     found = []
     for s in sentences:
-        missing = [p for p in GATED_READ_PREFIXES if p not in s]
+        missing = [p for p in GATED_READ_PREFIXES + STORE_CONTENT_READS if p not in s]
         if missing:
             found.append(f"{s!r} does not name {missing}")
     return found
 
 
-def test_gated_reads_are_exactly_the_evidence_reads_under_four_prefixes(app_and_token):
+def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(app_and_token):
     """Derived from the router by the dependency, never by a path list: the
-    gated GETs are exactly the routes under the prefixes, in both
-    directions, and there are seventeen of them (A-2's eleven, W4's
-    /whoami, W6's /work-units/events, W8's /lineage/{lineage_id}/proof,
-    W9's /lineage/{lineage_id}/credential and /commitments/{id}/receipt, and
-    W10b's /actions/{action_id})."""
+    gated GETs are exactly the routes under the prefixes and the
+    store-content reads, in both directions, and there are twenty-nine of
+    them (A-2's eleven, W4's /whoami, W6's /work-units/events, W8's
+    /lineage/{lineage_id}/proof, W9's /lineage/{lineage_id}/credential and
+    /commitments/{id}/receipt, W10b's /actions/{action_id}, W16 part 4b's
+    eleven, and part 5b's /governance/revocations)."""
     app, _ = app_and_token
     gets = derive_gets(app)
     gated = sorted(p for p, g in gets.items() if g)
@@ -432,19 +486,23 @@ def test_gated_reads_are_exactly_the_evidence_reads_under_four_prefixes(app_and_
     for prefix in GATED_READ_PREFIXES:                 # non-vacuity, per prefix
         assert any(p == prefix or p.startswith(prefix + "/") for p in gated), (
             f"no gated GET under {prefix}: the prefix is a claim about nothing")
+    absent = [p for p in STORE_CONTENT_READS if p not in gets]   # non-vacuity, per read
+    assert not absent, f"store-content reads that are no GET route: {absent}"
     # The count beside the set rule: THREAT_MODEL.md, SECURITY.md and
-    # .env.example say "sixteen routes" (eleven until W4's /whoami, twelve
+    # .env.example say "twenty-nine routes" (eleven until W4's /whoami, twelve
     # until W6's /work-units/events, thirteen until W8's proof, fourteen until
     # W9's credential, fifteen until its commitment receipt, sixteen until
-    # W10b's action receipt), so an eighteenth moves this line and those
-    # sentences in the same commit.
-    assert len(gated) == 17, gated
+    # W10b's action receipt, seventeen until W16 part 4b's eleven, twenty-eight
+    # until part 5b's /governance/revocations), so a thirtieth moves this line
+    # and those sentences in the same commit.
+    assert len(gated) == 29, gated
 
 
 @pytest.mark.parametrize("name", SECURITY_DOCUMENTS)
-def test_security_document_states_the_get_posture_with_every_gated_prefix(name):
+def test_security_document_states_the_get_posture_with_every_gated_read(name):
     """Sentence-level: every sentence of the document that mentions GET and
-    the posture names every gated prefix; a document that says nothing
+    the posture names every gated prefix and every store-content read
+    (W16 part 4b); a document that says nothing
     about the posture fails too. SECURITY.md at a918e25 failed this with
     'Remember GET endpoints are unauthenticated by design under the localhost
     posture' (C4)."""
@@ -479,6 +537,21 @@ def test_companion_an_open_get_under_a_gated_prefix_and_a_gated_get_outside_are_
     assert {f.split()[1] for f in found} == {"/lineage/planted", "/planted/report"}, found
 
 
+def test_companion_a_store_content_read_left_open_is_named():
+    """COMPANION (W16 part 4b): a planted router serving one store-content
+    read open and another gated; the open one is named, by the consequence
+    the rule states, and the gated one is not."""
+    from fastapi import Depends, FastAPI
+    from backend.server import require_token
+    planted = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    left_open, kept = STORE_CONTENT_READS[-1], STORE_CONTENT_READS[0]
+    planted.add_api_route(left_open, lambda: {}, methods=["GET"])
+    planted.add_api_route(kept, lambda: {}, methods=["GET"], dependencies=[Depends(require_token)])
+    gets = derive_gets(planted)
+    assert gets == {left_open: False, kept: True}, gets
+    assert gated_read_violations(gets) == [f"GET {left_open} is open and returns store content"]
+
+
 def test_companion_a_sentence_claiming_every_get_is_open_is_named():
     """COMPANION: the sentence SECURITY.md carried until part 5g, planted
     into an otherwise compliant document, is named; so is a sentence naming
@@ -490,7 +563,11 @@ def test_companion_a_sentence_claiming_every_get_is_open_is_named():
     compliant = ("NEXUS_HOST=127.0.0.1\n"
                  "# A document that states the posture as the router has it. The\n"
                  "# evidence reads, the GET routes under /lineage, /belief, /governance,\n"
-                 "# /kb/as-of, /work-units, /commitments and /actions, and /whoami, need the token; every other\n"
+                 "# /kb/as-of, /work-units, /commitments and /actions, and /whoami, and the\n"
+                 "# reads that return store content (/events/recent, /graph/snapshot,\n"
+                 "# /memory/column, /curiosity/recent, /kb/index/pending, /kb/dedup/pending,\n"
+                 "# /search/pending, /kb/trails, /cortex/stats, /kairos/status and\n"
+                 "# /chain/status) need the token; every other\n"
                  "# GET is open under the localhost posture.\n")
     assert posture_sentences(compliant), "the base states no posture: the plants below would prove nothing"
     assert not posture_violations(compliant), posture_violations(compliant)
@@ -499,10 +576,18 @@ def test_companion_a_sentence_claiming_every_get_is_open_is_named():
     found = posture_violations(compliant + "\n\n" + old_claim + "\n")
     assert len(found) == 1 and "unauthenticated by design" in found[0], found
     three = ("The evidence reads under /lineage, /belief, /governance, /work-units, /commitments and /actions, "
-             "and /whoami, need the token; every other GET is open.")
-    missing = [p for p in GATED_READ_PREFIXES if p not in three]
+             "and /whoami, need the token; so do /events/recent, /graph/snapshot, /memory/column, "
+             "/curiosity/recent, /kb/index/pending, /kb/dedup/pending, /search/pending, /kb/trails, "
+             "/cortex/stats, /kairos/status and /chain/status; every other GET is open.")
+    missing = [p for p in GATED_READ_PREFIXES + STORE_CONTENT_READS if p not in three]
     assert missing == ["/kb/as-of"]
     assert posture_violations(compliant + "\n\n" + three + "\n") == [f"{three!r} does not name {missing}"]
+    # W16 part 4b: every prefix named and the store-content reads not, the sentence each document carried until
+    # then, is named for the reads it leaves out.
+    prefixes_only = ("The evidence reads under /lineage, /belief, /governance, /kb/as-of, /work-units, /commitments "
+                     "and /actions, and /whoami, need the token; every other GET is open.")
+    assert posture_violations(compliant + "\n\n" + prefixes_only + "\n") == [
+        f"{prefixes_only!r} does not name {list(STORE_CONTENT_READS)}"]
     silent = "# Nothing here says anything about reads.\nNEXUS_HOST=127.0.0.1\n"
     assert posture_violations(silent) == [
         "no sentence states the GET posture (GET beside unauthenticated, open, gated or token)"]

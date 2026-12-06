@@ -40,7 +40,7 @@ NEXUS_EMBED_MODEL=                # the embedding model at NEXUS_EMBED_URL
 NEXUS_EMBED_API_KEY=              # that endpoint's own key when it wants one; sent as Authorization: Bearer
 SEARXNG_URL=http://localhost:8888  # optional, Phase 10a/b
 NEXUS_STARTUP_PROBE=background     # sync | background | off  (Packet R.2)
-NEXUS_PROBE_CONNECT_TIMEOUT=0.25   # seconds (Packet R.2); since W3 also every provider's health() connect, which /healthz awaits
+NEXUS_PROBE_CONNECT_TIMEOUT=0.25   # seconds (Packet R.2); since W3 also every provider's health() connect, which /healthz awaits; at 0.25 or under it reaches only the first address of a name that has two (localhost where it is ::1 first: name 127.0.0.1, or give 0.5)
 NEXUS_RECALIBRATION=on             # on | off — kill switch (Packet S.2)
 NEXUS_GOVERNANCE_SEAL=prompt       # prompt | snapshot | off  (Packet S.2b)
 NEXUS_GOVERNANCE_SEAL_INTERVAL_MINUTES=0   # floor, 0 = every cycle (S.2b)
@@ -85,7 +85,8 @@ NEXUS_SIGN_REQUESTS=off                    # off | on (W10b) — on signs each r
 NEXUS_ANSWER_RELEASE=after_record          # after_record | live (W6): after_record holds an answer's frames until its record is written, so no frame of an answer leaves the process without one (the answer itself still goes to the model server for extraction before the record); live is the rollback for the hold only: the answer's token frames go out as the model writes them; a record write that fails is declared (the record_failed frame, no done) in both; any value but live (in any case, spaces around it trimmed) is after_record, and /cortex/stats.recorder says so
 NEXUS_AUTH_MODE=token                      # token | proxy (W4): token is the bearer gate exactly as before; proxy takes the login from NEXUS_IDENTITY_HEADER on a request from a loopback peer and answers only for NEXUS_OWNER_IDENTITY (the proxy authenticates the person, NEXUS does not; nothing is open but /health and /healthz; start.py adds --no-proxy-headers); any other value is refused by name at startup, having opened nothing (exit 2)
 NEXUS_IDENTITY_HEADER=Tailscale-User-Login # proxy mode: the one header the login arrives in, exactly once and non-empty (Cf-Access-Authenticated-User-Email behind Cloudflare Access); a name no request could carry is refused at startup
-NEXUS_OWNER_IDENTITY=                      # proxy mode: the login this process answers for, compared exactly; unset = every request is refused, 403 "owner not set", never adoption
+NEXUS_OWNER_IDENTITY=                      # proxy mode: the login this process answers for, compared exactly; unset = every request is refused, 403 "owner not set", never adoption; set while the mode is token = refused at start, exit 2 (W16 part 7d: an owner's login is checked only in proxy mode)
+NEXUS_ALLOWED_HOSTS=                       # W16 part 4d, both modes, the console and the interceptor: the names a request may be addressed to besides this machine's own (localhost, 127.0.0.1, [::1] on the port it arrived at): host[:port] separated by commas, a name with no port on any port; a request whose Host, or an Origin it carries, names neither is refused 403 host_not_allowed before anything runs; an empty entry, a wildcard (* or a leading .), a scheme, a path, a user or a port outside 1 to 65535 is refused by name at startup (exit 2); behind Caddy or an identity proxy, declare the name its clients use (the compose profiles set it)
 NEXUS_INTERCEPT_UPSTREAM=                  # the interceptor (W10c, docs/INTERCEPTOR.md): the provider its exchanges are forwarded to, scheme, host, optional port and path prefix; required to serve (the commands that read a stopped store need none); plain http only to this machine
 NEXUS_INTERCEPT_DATA_ROOT=                 # the interceptor's own folder (kb.db, archive.db, its key, its marker); required there; never the console's or MCP's root, and a folder holding a store it did not make is refused
 NEXUS_INTERCEPT_OWNER=                     # the accountable identity on every intercepted record, asserted never authenticated; unset = unattributed; behind the identity proxy the proxy's login is recorded instead
@@ -363,9 +364,50 @@ seal that claims no root and no binding yet. A backup copies the stores as W6's 
 layer reads as the store's did. Credentials and a signed chain are W9's (next paragraph).
 
 **A decision credential a stranger verifies offline (W9, tier 1).** Each instance has one Ed25519 key, made at
-first use as `instance_key.json` beside `kb.db` (owner-only, created exclusively, with a fallback where the
-filesystem refuses hard links), refused by name and never replaced when it does not read. A backup never copies
-it: a restore makes a new key and records the rotation, and `GET /identity` (open) lists every key the instance
+first use as `instance_key.json` beside `kb.db` (created exclusively, with a fallback where the filesystem
+refuses hard links), refused by name and never replaced when it does not read. The file is its owner's alone
+(W16 part 5a, `backend/memory/key_access.py`): mode 0600 on POSIX; on Windows a protected access list of one entry,
+full control to the account the process runs as (the token's user, not the file's owner, which is the
+Administrators group for a file made elevated). It is made so on the empty scratch file, before the seed is
+written, and in the one loader after a key is read, so a key that exists is restricted at its first read in a
+process and only its access list changes (S6 holds its bytes, its time and its file number). The step never raises
+and stops nothing; `/cortex/stats.instance_key` (gated) gives `{access, detail}`: `owner_only`, `restricted`,
+`unsupported` (no list is kept there, or Wine) or `failed`, and `not_loaded` before the process has read a key.
+
+**A key's revocation (W16 part 5b; the Talima specification's 1.1, tier 1).** A key the instance no longer signs
+with has its word withdrawn from a block on. The record is `{key_id, from_block, reason, revoked_at}`, exactly, and
+its hash the SHA-256 of their canonical JSON; it names no person. `POST /governance/revocations/confirm`
+`{confirmed, key_id, from_block, reason}` (Law 3; gated) appends one `governance` block at once, signed by the key
+in force (announcing it if no block has), whose fingerprint carries the record (`revocation_seal`) and whose
+header seals its hash under a sixth root, `revocation`; a root appears only where its seal does, so every earlier
+block and chain hashes as it did. The chain is where a revocation is: `chain.revocations()` reads it in every
+process, and nothing else stores one. Refused by name, nothing appended: the key in force (`current_key`, 409)
+and a revocation that withdraws nothing more (`not_earlier`, 409), both recorded in `refused_requests`; a key no
+block announced (`unknown_key`, 404), a `from_block` not a block index from 0 to the end of the key's period
+(`outside_period`, 422) and a reason that is not one line of 1 to 200 characters (`bad_reason`, 422), declared
+only. A revocation is never withdrawn, and another only moves the block earlier. `GET /governance/revocations`
+(gated) is its read half: the keys, which can be revoked, the revocations held, and a template naming the
+earliest such key at its period's end with no reason, refused as it stands. `GET /identity` states a key's
+revocations in that key's entries (`revocations`: `{from_block, in_block, record_hash, reason, revoked_at}`),
+and says nothing of a key that has none, so every identity served before is byte for byte what it was. A document
+issued afterwards takes a block's own signature unless a revocation withdrew it; then the key in force signs at
+issue (`signed: issue`), a chain document asked for with no key is refused (`withdrawn`), and a key in force that
+is itself revoked signs no block (appended unsigned, counted, `KeyRevoked`) and no document (`key_revoked`).
+`talima-verify` holds it through the pinned key list: `signature_by_revoked_key`, `revocation_mismatch`, and for
+a chain document `revocation_not_sealed` and `revocation_unstated` (an identity older than the chain it is
+checked against verifies nothing). It is a confirmed act and stands under the freeze switch. Not built: an entry
+point in the MCP process or the interceptor.
+
+**`talima-verify --strict` (W16 part 5c; BACKLOG W11d-B3).** The verifier accepts two older forms that stores from
+before version 1 hold and no conforming producer writes (Appendix A of the specification). Under `--strict` it
+refuses both, by the failure of the rule each breaks: a layout-1 block is `block_malformed`, and a record sealed
+as its bare hash is `leaf_mismatch` under a proof, with its binding or without, and `leaf_malformed` where a chain
+document lists it (the default says `bare_hash_leaves` in a note). The specification's section 1 says conformance
+is acceptance in that mode; every vector and every document the second producer makes gets its verdict in both.
+The functions take `older_forms=True`; the default changes no verdict.
+
+**A backup leaves the key out unless it is asked for it (W9; `--with-key` since W16).** A backup made without
+`--with-key` holds no key: a restore of it makes a new key and records the rotation, and `GET /identity` (open) lists every key the instance
 has used with its period as a block range (`announced_in`, `until_block`; each key announced in the chain by an
 `identity_seal` block), so a credential signed under an earlier key verifies in that key's period; a period other than the current key's
 ends where the next key was made (the archive's next index then, kept in its key file and its announcement), so

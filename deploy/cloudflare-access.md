@@ -19,8 +19,10 @@ These are NEXUS's own rules, and the repository tests them.
 - One NEXUS process per tester. Each one answers for one login, its owner
   (`NEXUS_T1_OWNER` for tester 1, and so on), compared exactly, case
   included. Only the spaces and tabs around a login are trimmed. A request
-  with any other login gets 403. With no owner set, every request gets 403
-  "owner not set". NEXUS never adopts a login.
+  with any other login gets 403. With no owner set, every request but the
+  health checks gets 403 "owner not set" once `NEXUS_T1_HOSTS` declares the
+  proxy's name (below); until then the name itself is refused (403
+  `host_not_allowed`). NEXUS never adopts a login.
 - The login arrives in one header, `NEXUS_IDENTITY_HEADER`. Behind
   Cloudflare Access set it to `Cf-Access-Authenticated-User-Email`. It must
   arrive exactly once, and not empty. Without it, a request gets 401.
@@ -76,6 +78,12 @@ Then, in `.env`:
 
     NEXUS_IDENTITY_HEADER=Cf-Access-Authenticated-User-Email
     NEXUS_T1_OWNER=<tester 1's email, as Cloudflare sends it>
+    NEXUS_T1_HOSTS=tester1.example.org
+
+`NEXUS_T1_HOSTS` and on (W16 part 4d) are the names each tester's NEXUS is
+addressed by: the public hostname, as the tunnel passes it on *(from memory,
+not checked here: if the tunnel sends another Host, declare that; a request
+refused for its name answers 403 `host_not_allowed`)*.
 
 ## What Cloudflare does, as remembered
 
@@ -131,3 +139,5 @@ so Cloudflare must pass them through as they came.
 6. That Access and the tunnel pass a browser's `Sec-Fetch-Site` and
    `Origin` headers through unchanged (NEXUS's cross-site rule reads them),
    and the SameSite setting of the cookie Access sets.
+7. That the Access policy, or the identity provider behind it, requires a
+   second factor at sign-in: NEXUS has none of its own.

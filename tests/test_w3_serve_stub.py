@@ -87,8 +87,12 @@ def _env(tmp_path: Path, **extra: str) -> dict:
     return env
 
 
-def _get(port: int, path: str, timeout: float = 5.0) -> dict:
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=timeout) as r:
+def _get(port: int, path: str, timeout: float = 5.0, *, token: bool = False) -> dict:
+    """`token`: send the bearer the child inherited (conftest's), for a gated read (W16 part 4b gated
+    /cortex/stats)."""
+    headers = {"Authorization": f"Bearer {os.environ['NEXUS_API_TOKEN']}"} if token else {}
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as r:
         return json.loads(r.read())
 
 
@@ -166,7 +170,7 @@ def test_v1_serve_answers_no_prompt_and_serves_frozen_as_the_server_itself(tmp_p
         assert state == "serving", (f"--serve did not serve: {state}; the last health probe saw {child.last_probe}\n"
                                     f"{child.output()[-2500:]}")
         health = _get(port, "/healthz")
-        learning = _get(port, "/cortex/stats")["learning"]
+        learning = _get(port, "/cortex/stats", token=True)["learning"]
         if sys.platform.startswith("linux"):
             cmdline = Path(f"/proc/{child.proc.pid}/cmdline").read_text(encoding="utf-8", errors="replace")
             assert "uvicorn" in cmdline, f"the pid is not the server's (exec): {cmdline!r}"

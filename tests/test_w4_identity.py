@@ -232,15 +232,22 @@ def _services(root: Path):
                            snapshots_dir=root / "snapshots", provider=_Offline())
 
 
+# W16 part 4d — the public name a proxy deployment's console is reached by (V1's CONSOLE_ORIGIN, below), declared
+# beside TestClient's own name as a deployment declares its proxy's (NEXUS_ALLOWED_HOSTS).
+PROXY_NAME = "nexus.example.test"
+
+
 def _app(root: Path, monkeypatch, *, mode=None, owner=None, header=None):
     """An app built with the three settings as given (unset otherwise): the
     factory reads them once, so the app keeps them after the test's
-    environment moves on."""
+    environment moves on. Since W16 part 4d it also declares PROXY_NAME
+    beside TestClient's name, as a proxy deployment declares its own."""
     for key in AUTH_KEYS:
         monkeypatch.delenv(key, raising=False)
     for key, value in zip(AUTH_KEYS, (mode, header, owner)):
         if value is not None:
             monkeypatch.setenv(key, value)
+    monkeypatch.setenv("NEXUS_ALLOWED_HOSTS", f"testserver,{PROXY_NAME}")
     return create_app(_services(root))
 
 
@@ -442,21 +449,27 @@ def test_i1_the_interactive_flow_refuses_an_unknown_mode_before_the_launch(tmp_p
 # I2 — token mode is what it was (the route pin is STEP 0, above)
 # ---------------------------------------------------------------------------
 
-def test_i2_token_mode_has_zero_middleware_and_proxy_mode_the_gate_alone(tmp_path, monkeypatch):
+def test_i2_token_mode_has_the_headers_alone_and_proxy_mode_the_gate_inside_them(tmp_path, monkeypatch):
+    """Token mode had zero middleware (S1.A1) until W16 part 3c, whose security headers both modes carry, and part
+    4d, whose Host rule both modes apply inside them: token mode holds those two and nothing else, and proxy mode
+    the identity gate inside the Host rule (outermost first), so every refusal carries the headers."""
     token = _app(tmp_path / "t", monkeypatch)
-    assert token.user_middleware == [], "token mode keeps zero middleware (S1.A1)"
+    assert [m.cls.__name__ for m in token.user_middleware] == ["SecurityHeaders", "HostGate"], token.user_middleware
     proxy = _proxy_app(tmp_path / "p", monkeypatch)
     names = [m.cls.__name__ for m in proxy.user_middleware]
-    print(f"\nI2 middleware: token {token.user_middleware}, proxy {names}")
-    assert names == ["IdentityGate"]
+    print(f"\nI2 middleware: token {[m.cls.__name__ for m in token.user_middleware]}, proxy {names}")
+    assert names == ["SecurityHeaders", "HostGate", "IdentityGate"]
 
 
-def test_i2_get_root_injects_the_token_in_token_mode(tmp_path, monkeypatch):
-    """A pin of today's behaviour (passes on the base); I6 holds proxy mode's."""
+def test_i2_get_root_sets_the_console_session_and_holds_no_token_in_token_mode(tmp_path, monkeypatch):
+    """A pin of the token-mode page; I6 holds proxy mode's. Until W16 part 4a `GET /` injected
+    `window.NEXUS_TOKEN`; since then the page holds no token and sets the console's session cookie
+    (tests/test_w16_session_cookie.py holds the cookie)."""
     token = _app(tmp_path, monkeypatch)
     page = _client(token).get("/")
     assert page.status_code == 200
-    assert f"<head><script>window.NEXUS_TOKEN={json.dumps(os.environ['NEXUS_API_TOKEN'])};</script>" in page.text
+    assert os.environ["NEXUS_API_TOKEN"] not in page.text and "window.NEXUS_TOKEN" not in page.text
+    assert "nexus_session=" in (page.headers.get("set-cookie") or "")
 
 
 # ---------------------------------------------------------------------------
@@ -745,11 +758,16 @@ HEADER_READERS = {
     # behind the proxy the identity is the gate's (`identity_on_scope`), and its cross-site step reads through the
     # identity's own reader.
     ("backend/intercept/app.py", "Interceptor._exchange"): "the interceptor's: the harness's headers, to forward",
-    ("backend/intercept/app.py", "Interceptor._refusal"): "the interceptor's: the Host name a request is addressed to",
+    # W16 part 4d — `Interceptor._refusal` read the Host name itself (W10c); the Host rule reads it through the
+    # identity's one reader, `read_request_headers`, for both servers, so the interceptor has one reader fewer.
     ("backend/intercept/forward.py", "Upstream.__init__"): "the upstream's RESPONSE headers, to relay (no request's)",
     ("backend/intercept/forward.py", "Forwarder.__init__"): "the forwarding client's own defaults, cleared",
     ("backend/intercept/stub_upstream.py", "StubUpstream.__call__"): "the stub upstream's: what it was sent, kept "
                                                                      "for the tests that compare bytes",
+    # W16 part 3c — the security headers' middleware reads the RESPONSE's own headers at http.response.start, to
+    # add the three it owns; it reads no request's.
+    ("backend/security_headers.py", "SecurityHeaders.__call__.sending"): "the response's own headers, to add the "
+                                                                         "security headers (no request's)",
 }
 
 
@@ -860,7 +878,8 @@ def test_i8_without_the_middleware_every_gated_route_is_401(tmp_path, monkeypatc
     from backend.server import require_token
     from tests.test_auth_coverage import PAYLOADS
     app = _proxy_app(tmp_path, monkeypatch)
-    app.user_middleware = []          # the gate removed before the stack is built; the proxy config stays
+    # The gate removed before the stack is built (the security headers stay, W16 part 3c); the proxy config stays.
+    app.user_middleware = [m for m in app.user_middleware if m.cls.__name__ != "IdentityGate"]
     gated = sorted((method, route.path) for route in app.routes
                    for method in (getattr(route, "methods", None) or ())
                    if any(getattr(d, "call", None) is require_token
@@ -1148,10 +1167,11 @@ def test_i9_whoami_reports_the_mechanism_the_turns_record_carries_in_each_mode(t
     the stored column is NULL for `asserted`; both words are members of
     `backend/memory/lineage.py`'s IDENTITY_MECHANISMS. base (bbc4bb8):
     fails on its consequence in proxy mode (`/whoami` says `proxy`, the
-    record `asserted`)."""
+    record `asserted`). Since W16 part 7d the token-mode app declares no
+    owner: an owner in token mode is refused at start (`tests/test_w16_mfa.py`)."""
     seen = {}
     for mode, headers in (("token", {}), ("proxy", OWNER_HEADERS)):
-        app = _app(tmp_path / mode, monkeypatch, mode=mode, owner=OWNER)
+        app = _app(tmp_path / mode, monkeypatch, mode=mode, owner=OWNER if mode == "proxy" else None)
         svc, client = app.state.services, _client(app)
         word = client.get("/whoami", headers=headers).json()["identity_mechanism"]
         resp, done = _turn(client, headers)
@@ -1165,7 +1185,7 @@ def test_i9_whoami_reports_the_mechanism_the_turns_record_carries_in_each_mode(t
 
 TOKEN_CASES = (
     ("no identity header", {}, False),
-    ("the owner's identity header", OWNER_HEADERS, False),
+    ("an identity header carrying a login", OWNER_HEADERS, False),
     ("the header and the gate's verdict planted on the scope", OWNER_HEADERS, True),
 )
 # The record's own id and instant, and the hash over them: the only fields in
@@ -1186,15 +1206,17 @@ def _forging(app, login: str):
 
 
 def token_mode_problems(root: Path, monkeypatch) -> tuple[list[str], dict]:
-    """One fresh token-mode rig per case, the owner set as a proxy
-    deployment would set it (token mode reads none of it). Turn A asserts
+    """One fresh token-mode rig per case. Until W16 part 7d each rig set the
+    owner as a proxy deployment would; token mode with an owner is refused at
+    start now (`tests/test_w16_mfa.py`), so a rig declares none and the
+    planted login is the header's and the scope's alone. Turn A asserts
     `BODY_ASSERTED` and names a unit; its record must carry the body's value
     and the default, verify, give the unit's row the body's value, and equal
     the first case's record in every field but `PER_RECORD`. Turn B names
     no one; its record must name no one, with the default."""
     problems, seen, first = [], {}, None
     for i, (name, headers, forge) in enumerate(TOKEN_CASES):
-        app = _app(root / f"token{i}", monkeypatch, owner=OWNER)
+        app = _app(root / f"token{i}", monkeypatch)
         svc = app.state.services
         client = TestClient(_forging(app, OWNER) if forge else app, client=LOOPBACK,
                             raise_server_exceptions=False)
@@ -1234,7 +1256,8 @@ def token_mode_problems(root: Path, monkeypatch) -> tuple[list[str], dict]:
 def test_i9_token_mode_records_the_body_and_a_planted_identity_moves_no_field(tmp_path, monkeypatch):
     """I9's token half (D13): in token mode the record's `accountable_identity`
     is the body's, as asserted, its `identity_mechanism` NULL, and a planted
-    identity header (the owner's login, the owner set), or the gate's
+    identity header (a login; no owner can be set in token mode since W16
+    part 7d), or the gate's
     verdict planted on the scope with it, moves no field of the record. A pin
     of unchanged behaviour: it passes on the base by construction; the
     companion below is its failing case."""
@@ -1302,13 +1325,13 @@ def test_i10_the_ratchet_counts_the_gated_reads_and_the_documents_say_so(tmp_pat
     gets = derive_gets(_app(tmp_path, monkeypatch))
     gated = sorted(p for p, g in gets.items() if g)
     print(f"\nI10 gated reads: {gated}")
-    assert "/whoami" in gated and len(gated) == 17       # twelve with W4's /whoami; W6 added /work-units/events, W8 /lineage/{id}/proof, W9 the credential and the commitment receipt, W10b the action receipt
+    assert "/whoami" in gated and len(gated) == 29       # (twenty-nine with W16 part 5b's /governance/revocations) twelve with W4's /whoami; W6 added /work-units/events, W8 /lineage/{id}/proof, W9 the credential and the commitment receipt, W10b the action receipt, W16 part 4b the eleven store-content reads
     assert "/whoami" in GATED_READ_PREFIXES
     for name in SECURITY_DOCUMENTS:
         text = (ROOT / name).read_text(encoding="utf-8")
-        assert "seventeen routes" in text and all(f"{n} routes" not in text            # W10b: the action receipt
-                                                  for n in ("sixteen", "fifteen", "fourteen", "thirteen", "twelve",
-                                                            "eleven")), name
+        assert "twenty-nine routes" in text and all(f"{n} routes" not in text           # W16 part 5b: revocations
+                                                    for n in ("twenty-eight", "seventeen", "sixteen", "fifteen",
+                                                              "fourteen", "thirteen", "twelve", "eleven")), name
         assert not posture_violations(text), (name, posture_violations(text))
 
 
@@ -1514,16 +1537,21 @@ def test_i13_no_refusal_echoes_the_presented_login(tmp_path, monkeypatch):
 
 SAFE = ("GET", "HEAD", "OPTIONS")            # the rule's words, never the module's constant
 EVIL = "https://evil.example"
-CONSOLE_ORIGIN = "https://nexus.example.test"  # the console's own origin, as the browser names it
+CONSOLE_ORIGIN = f"https://{PROXY_NAME}"     # the console's own origin, as the browser names it (declared, part 4d)
+HOST_RULE_SHAPE = "a foreign Origin, whatever Sec-Fetch-Site says (the Host rule, W16 part 4d)"
 FORM = (("Content-Type", "application/x-www-form-urlencoded"),)
 # One shape per condition of the rule, each alone, then two of "anything else".
+# Since W16 part 4d a foreign Origin is refused before the gate, by the Host rule (one shape below, with its own
+# sentence); the cross-site step's Origin case is held with the console's own Origin and no Sec-Fetch-Site, which
+# is a browser too old to send the header, and fails closed.
 REFUSED_SHAPES = {
     "Sec-Fetch-Site: cross-site": (("Sec-Fetch-Site", "cross-site"),),
     "Sec-Fetch-Site: same-site": (("Sec-Fetch-Site", "same-site"),),
     "Sec-Fetch-Site: none": (("Sec-Fetch-Site", "none"),),
-    "Origin alone (a browser that sends no Sec-Fetch-Site)": (("Origin", EVIL),),
+    "Origin alone (a browser that sends no Sec-Fetch-Site)": (("Origin", CONSOLE_ORIGIN),),
     "Sec-Fetch-Site: a value no browser sends": (("Sec-Fetch-Site", "Same-Origin"),),
     "Sec-Fetch-Site twice": (("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Site", "cross-site")),
+    HOST_RULE_SHAPE: (("Sec-Fetch-Site", "same-origin"), ("Origin", EVIL)),
 }
 SAME_ORIGIN_SHAPE = "Sec-Fetch-Site: same-origin, with the console's own Origin"
 ALLOWED_SHAPES = {
@@ -1581,11 +1609,14 @@ def test_v1_every_unsafe_route_refuses_a_cross_site_request_and_serves_a_same_or
     print(f"\nV1 ({sys.platform}) {len(targets)} unsafe targets ({sorted({m for m, _u in targets})}) x "
           f"{len(REFUSED_SHAPES)} refused and {len(ALLOWED_SHAPES)} allowed shapes; problems {len(problems)}")
     assert not problems, "\n".join(problems[:40])
-    from backend.identity import CROSS_SITE
-    said = {row[shape][1] for row in matrix.values() for shape in REFUSED_SHAPES}
-    print(f"V1 the sentence: {sorted(said)}")
+    from backend.identity import CROSS_SITE, HOST_REFUSED
+    said = {row[shape][1] for row in matrix.values() for shape in REFUSED_SHAPES if shape != HOST_RULE_SHAPE}
+    ruled = {row[HOST_RULE_SHAPE][1] for row in matrix.values()}
+    print(f"V1 the sentence: {sorted(said)}; the Host rule's: {sorted(ruled)}")
     assert said == {CROSS_SITE}, said
-    assert "evil" not in CROSS_SITE.lower() and CONSOLE_ORIGIN not in CROSS_SITE and OWNER not in CROSS_SITE
+    assert ruled == {HOST_REFUSED}, ruled
+    for sentence in (CROSS_SITE, HOST_REFUSED):
+        assert "evil" not in sentence.lower() and PROXY_NAME not in sentence and OWNER not in sentence
 
 
 def what_a_forged_post_must_leave(svc, unit: str) -> dict:
@@ -1667,8 +1698,9 @@ def test_v1_the_rule_is_the_gates_last_step_and_token_mode_has_none(tmp_path, mo
     served as before (a page from another site cannot read the bearer), and
     one without it is 401. base (f3a6385): fails on its consequence (the
     owner's cross-site request is served)."""
-    from backend.identity import NO_IDENTITY, NOT_OWNER
-    cross = [*FORM, ("Sec-Fetch-Site", "cross-site"), ("Origin", EVIL)]
+    from backend.identity import HOST_REFUSED, NO_IDENTITY, NOT_OWNER
+    # Sec-Fetch-Site alone: a foreign Origin is the Host rule's since W16 part 4d, before all of these (below).
+    cross = [*FORM, ("Sec-Fetch-Site", "cross-site")]
     proxy = _proxy_app(tmp_path / "p", monkeypatch)
     cases = {"a remote peer, the owner's login": (proxy, REMOTE, [(DEFAULT_HEADER, OWNER)]),
              "no identity": (proxy, LOOPBACK, []),
@@ -1686,14 +1718,21 @@ def test_v1_the_rule_is_the_gates_last_step_and_token_mode_has_none(tmp_path, mo
     assert got["no owner set"][1].startswith("owner not set")
     from backend.identity import CROSS_SITE
     assert got["the owner's login"][1] == CROSS_SITE
+    # W16 part 4d: with a foreign Origin as well, every one of the five is the Host rule's refusal, before the gate.
+    ruled = {name: _cell(_client(app, peer).delete("/model/override", headers=[*login, *cross, ("Origin", EVIL)]))
+             for name, (app, peer, login) in cases.items()}
+    assert ruled == {name: (403, HOST_REFUSED) for name in cases}, ruled
     token = _app(tmp_path / "t", monkeypatch)
-    assert token.user_middleware == []
+    assert [m.cls.__name__ for m in token.user_middleware] == ["SecurityHeaders", "HostGate"]  # 3c, 4d; no gate
     with_bearer = _client(token).delete("/model/override", headers=cross)
     bare = _client(token)
     bare.headers.pop("Authorization")
     without = bare.delete("/model/override", headers=cross)
-    print(f"V1 token mode: with the bearer {with_bearer.status_code}, without {without.status_code}")
+    foreign = _client(token).delete("/model/override", headers=[*cross, ("Origin", EVIL)])
+    print(f"V1 token mode: with the bearer {with_bearer.status_code}, without {without.status_code}; with the "
+          f"bearer and a foreign Origin {foreign.status_code}")
     assert (with_bearer.status_code, without.status_code) == (200, 401)
+    assert _cell(foreign) == (403, HOST_REFUSED)
 
 
 def test_v1_a_safe_method_is_never_refused_as_cross_site(tmp_path, monkeypatch):
@@ -1703,14 +1742,17 @@ def test_v1_a_safe_method_is_never_refused_as_cross_site(tmp_path, monkeypatch):
     login as a cross-site page's request and as an address-bar navigation
     (Sec-Fetch-Site `none`: the console opened from a bookmark), is not
     refused by the gate. A browser's preflight before a cross-site JSON POST
-    (OPTIONS) is not refused by the gate either and finds no CORS headers, so
-    the POST is never sent. A pin of the base's behaviour for the safe
+    (OPTIONS) finds no CORS headers, so the POST is never sent (since W16
+    part 4d the Host rule refuses it first: it carries the other site's
+    Origin). A pin of the base's behaviour for the safe
     methods (it passes on f3a6385 by construction); its failing case is the
     mutant that applies the rule to every method, killed on the fix."""
     app = _proxy_app(tmp_path, monkeypatch)
     client = _client(app)
     targets = [(m, u) for m, u in served_targets(app) if m in SAFE]
-    shapes = {"a cross-site page": (("Sec-Fetch-Site", "cross-site"), ("Origin", EVIL)),
+    # A link from another site (a navigation, which sends no Origin) and the address bar. A cross-site page's own
+    # fetch carries its Origin, which the Host rule refuses before the gate since W16 part 4d (S10).
+    shapes = {"a cross-site page": (("Sec-Fetch-Site", "cross-site"),),
               "the address bar": (("Sec-Fetch-Site", "none"),)}
     refused = []
     for method, url in targets:
@@ -1725,7 +1767,10 @@ def test_v1_a_safe_method_is_never_refused_as_cross_site(tmp_path, monkeypatch):
     print(f"\nV1 safe methods ({sys.platform}): {len(targets)} GET and HEAD targets x {len(shapes)}; refused "
           f"{refused}; OPTIONS /chat {preflight.status_code}, CORS headers {cors}")
     assert len(targets) >= 40 and refused == [], refused
-    assert preflight.status_code not in (401, 403) and cors == [], (preflight.status_code, cors)
+    # The preflight carries the other site's Origin, so since W16 part 4d the Host rule refuses it; either way it
+    # finds no CORS headers, so the POST is never sent.
+    from backend.identity import HOST_REFUSED
+    assert _cell(preflight) == (403, HOST_REFUSED) and cors == [], (preflight.status_code, cors)
 
 
 def test_v1_the_reader_takes_sec_fetch_site_and_origin_in_its_one_pass():

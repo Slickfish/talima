@@ -39,12 +39,6 @@ from fastapi.testclient import TestClient
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
-# FastAPI's own machinery, not ours. Excluded from classification because they
-# are not NEXUS's surface and their posture is FastAPI's decision.
-FRAMEWORK_ROUTES = frozenset({
-    "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json",
-})
-
 # Read routes that are open ON PURPOSE. Each is a decision someone made, and
 # the reason is recorded here so a future reader inherits the reasoning rather
 # than the list.
@@ -54,7 +48,22 @@ FRAMEWORK_ROUTES = frozenset({
 #   telemetry       counters and gauges about the substrate's own operation;
 #                   no belief content, no evidence records
 #   ui shell        the pages themselves; they carry no data until an
-#                   authenticated fetch fills them
+#                   authenticated fetch fills them (in token mode the page
+#                   sets the console's session cookie, W16 part 4a)
+#   api pages       the API's own description: FastAPI's /openapi.json, and
+#                   the plain page the three documentation routes serve (W16
+#                   part 3c, the operator's ruling); route shapes, no store
+#                   content. Classified here since part 4b, which removed the
+#                   exclusion that called all four FastAPI's machinery.
+#
+# NOT on this list since W16 part 4b: the reads that return store content
+# (/events/recent, /graph/snapshot, /memory/column, /curiosity/recent,
+# /kb/index/pending, /kb/dedup/pending, /search/pending, /kb/trails and
+# /cortex/stats; and /kairos/status and /chain/status, whose cycle result and
+# block fingerprint name the graph's concepts once a KAIROS cycle has run).
+# tests/test_w16_store_content_reads.py plants marker content in every channel
+# they read and calls every GET without a token: no open route may answer
+# with a marker, and every open route must be listed here.
 #
 # NOT on this list, deliberately: every /lineage/* route. Evidence records are
 # more sensitive than the open-read posture (Packet G pinned /lineage/recent;
@@ -65,32 +74,16 @@ DELIBERATELY_OPEN = frozenset({
     "/healthz", "/health",  # status
     "/identity",            # W9 (D3): the instance's public key; a stranger checks a credential with it, no token
     "/identity/signed-action",  # W10b (D10, Ruling 8): its caller received a signed request and holds no token
-    "/kb/stats",
-    "/events/recent",
-    "/cortex/stats",
-    "/cortex/drift",
-    "/kairos/status",
-    "/chain/status",
-    "/memory/column",
+    "/docs", "/docs/oauth2-redirect", "/redoc",  # api pages: the plain page (W16 part 3c)
+    "/openapi.json",        # api pages: FastAPI's schema of the API, kept as it was by the operator's ruling
+    "/kb/stats",            # telemetry: counts
+    "/cortex/drift",        # telemetry: the fingerprint's distance and severity
     "/workers/active",
-    "/curiosity/recent",
-    "/kb/dedup/pending",
-    # W.1 — coverage of the semantic index, open for the same reason
-    # `/kb/dedup/pending` is: it is the surface that says whether retrieval
-    # can look at all, and it returns counts plus at most ten triple surfaces
-    # already visible on `/kb/stats`. Its WRITE half is token-gated.
-    "/kb/index/pending",
-    # AB — trail status: relation-pair names and counts, all already visible
-    # on /cortex/stats, which is open above for the same reason. The WRITE
-    # half (/kb/trails/backfill/confirm) is token-gated.
-    "/kb/trails",
-    "/search/pending",
-    "/router/preview",
+    "/router/preview",      # the caller's own query, routed; nothing from the store
     "/router/registry",
-    "/eval/recent",
+    "/eval/recent",         # telemetry: metrics
     "/vector/stats",
-    "/graph/snapshot",
-    "/state/summary",
+    "/state/summary",       # counts and status
     "/model/status",
     # S.2 opened `/governance/envelope` (a policy is meant to be inspectable);
     # B-40 gated it: its history names the actor who installed each policy,
@@ -163,8 +156,6 @@ def derive_routes(app) -> list[tuple[str, str]]:
     for route in app.routes:
         for method in sorted(getattr(route, "methods", None) or set()):
             if method in {"HEAD", "OPTIONS"}:
-                continue
-            if route.path in FRAMEWORK_ROUTES:
                 continue
             out.append((method, route.path))
     return sorted(out)
@@ -270,6 +261,10 @@ def test_non_localhost_bind_requires_full_classification(app, monkeypatch):
     """
     import start
 
+    # Since W16 part 3b a token-mode bind beyond loopback is the container's
+    # alone (the image's NEXUS_BIND_SCOPE=container; the bind rule refuses it
+    # on a host), and there it is what this test is about.
+    monkeypatch.setenv("NEXUS_BIND_SCOPE", "container")
     for host in ("0.0.0.0", "192.168.1.50", "::"):
         monkeypatch.setenv("NEXUS_HOST", host)
         bind_host, _port = start.resolve_bind()

@@ -5,21 +5,6 @@
 <link href="/vendor/fonts/fonts.css" rel="stylesheet">
 <title>NEXUS — Synthetic Cortex</title>
 <script src="/vendor/d3.v7.min.js"></script>
-<script>
-/* Auth shim (Package A): the server injects window.NEXUS_TOKEN when serving
-   this page; wrap fetch so every API call carries the bearer token. */
-(function () {
-  const _fetch = window.fetch.bind(window);
-  window.fetch = function (input, init) {
-    init = init || {};
-    if (window.NEXUS_TOKEN) {
-      init.headers = Object.assign({}, init.headers,
-        { Authorization: 'Bearer ' + window.NEXUS_TOKEN });
-    }
-    return _fetch(input, init);
-  };
-})();
-</script>
 <style>
   :root {
     --bg: #0b0b0e; --panel: #14141a; --border: #25252e;
@@ -458,6 +443,23 @@
   /* 3.16 Graph legend */
   .graph-legend { position: absolute; bottom: 6px; right: 10px; display: flex; gap: 10px; font-size: 9px; color: var(--text3); }
   .legend-dot   { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 3px; vertical-align: middle; }
+  /* W16 part 3c: what the markup's style attributes held, moved here (the policy refuses style attributes and
+     inline handlers; tests/test_w16_console_inline.py holds the pages to that). */
+  .is-hidden { display: none; }
+  .tone-accent2 { color: var(--accent2); }
+  .tone-accent3 { color: var(--accent3); }
+  .tone-danger  { color: var(--danger); }
+  .tone-warn    { color: var(--warn); }
+  .tone-dim     { color: var(--text3); }
+  #kb-list { max-height: 200px; }
+  .section-divider.sys-divider { margin: 0 -14px 8px; padding: 5px 14px; }
+  .vram-label { font-size: 9px; color: var(--text3); margin-bottom: 4px; letter-spacing: 0.1em;
+                text-transform: uppercase; }
+  #vram-fill { width: 0%; }
+  .stat-row.stat-gap { margin-top: 6px; }
+  .kb-bar-fill.fill-warn  { background: var(--warn); }
+  .kb-bar-fill.fill-empty { background: var(--border2); }
+  .list-empty { padding: 10px 14px; font-size: 9px; color: var(--text3); }
 </style>
 </head>
 <body>
@@ -472,12 +474,12 @@
     <div class="section">
       <!-- Fix 2: counts folded into #kb-status badge; old panel hidden, not removed
            (refreshKbStats still writes here, so the element must persist). -->
-      <div id="kb-stats" class="triple" style="display:none">loading…</div>
+      <div id="kb-stats" class="triple is-hidden">loading…</div>
 
       <!-- Fix 3: existing seed controls rehomed under the new styling. IDs unchanged. -->
       <div class="section-divider">
         Seed Controls
-        <span style="color:var(--accent2)">offline · live</span>
+        <span class="tone-accent2">offline · live</span>
       </div>
       <div class="seed-controls">
         <div class="row">
@@ -499,14 +501,14 @@
 
     <!-- UI v3 — domain filter tabs + live KB source list (additive) -->
     <div class="domain-tabs">
-      <button class="domain-tab active" onclick="filterDomain(this,'all')">All</button>
-      <button class="domain-tab" onclick="filterDomain(this,'coding')">Coding</button>
-      <button class="domain-tab" onclick="filterDomain(this,'fitness')">Fitness</button>
-      <button class="domain-tab" onclick="filterDomain(this,'health')">Health</button>
-      <button class="domain-tab" onclick="filterDomain(this,'general')">General</button>
+      <button class="domain-tab active" data-domain="all">All</button>
+      <button class="domain-tab" data-domain="coding">Coding</button>
+      <button class="domain-tab" data-domain="fitness">Fitness</button>
+      <button class="domain-tab" data-domain="health">Health</button>
+      <button class="domain-tab" data-domain="general">General</button>
     </div>
     <div class="section-divider">Loaded Sources</div>
-    <div class="kb-list" id="kb-list" style="max-height:200px"></div>
+    <div class="kb-list" id="kb-list"></div>
 
     <h2>KAIROS</h2>
     <div class="section">
@@ -555,7 +557,7 @@
       </div>
       <div id="compose">
         <input id="msg-input" placeholder="ask nexus…" autofocus />
-        <input type="file" id="file-input" accept="image/*,.pdf,.docx" style="display:none">
+        <input type="file" id="file-input" accept="image/*,.pdf,.docx" class="is-hidden">
         <button id="attach-btn" title="Attach image / PDF / docx">📎</button>
         <button id="send">send</button>
       </div>
@@ -625,11 +627,10 @@
 
     <!-- UI v3 — system stats / VRAM (additive) -->
     <div class="sys-stats">
-      <div class="section-divider" style="margin:0 -14px 8px;padding:5px 14px">System</div>
-      <div style="font-size:9px;color:var(--text3);margin-bottom:4px;
-                  letter-spacing:0.1em;text-transform:uppercase">VRAM Usage</div>
+      <div class="section-divider sys-divider">System</div>
+      <div class="vram-label">VRAM Usage</div>
       <div class="vram-bar">
-        <div class="vram-fill" id="vram-fill" style="width:0%"></div>
+        <div class="vram-fill" id="vram-fill"></div>
       </div>
       <div class="stat-row">
         <span class="stat-label">Model</span>
@@ -643,7 +644,7 @@
         <span class="stat-label">Headroom</span>
         <span class="stat-val warn" id="s-headroom">— GB</span>
       </div>
-      <div class="stat-row" style="margin-top:6px">
+      <div class="stat-row stat-gap">
         <span class="stat-label">Tok/s</span>
         <span class="stat-val ok" id="s-tps">—</span>
       </div>
@@ -1437,7 +1438,7 @@ function renderSearchNotSent(detail) {
   const card = document.createElement('div');
   card.className = 'search-proposal';
   card.innerHTML = `
-    <strong style="color:var(--danger)">⚠ Web search not recorded</strong><br>
+    <strong class="tone-danger">⚠ Web search not recorded</strong><br>
     <span>${_esc(detail || 'action_not_recorded')}</span>
     <div class="proposal-actions">
       <button class="btn-dismiss">Dismiss</button>
@@ -1503,9 +1504,8 @@ async function confirmAssertion(card) {
   try {
     const r = await fetch('/kb/assert/confirm', {
       method: 'POST',
-      // No Authorization here: the page-level fetch shim (Package A) adds the
-      // bearer token to every call. Setting it again would be a second place
-      // for the token to go stale.
+      // No Authorization here: the console's session cookie (W16 part 4a)
+      // goes with every same-origin request, and the page holds no token.
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({sentence, confirmed: true}),
     });
@@ -1534,7 +1534,7 @@ async function confirmSearch(card) {
   if (!query) return;
 
   card.innerHTML = `
-    <strong style="color:var(--accent3)">⚡ SEARCHING…</strong><br>
+    <strong class="tone-accent3">⚡ SEARCHING…</strong><br>
     <span>${query}</span>`;
 
   try {
@@ -1549,7 +1549,7 @@ async function confirmSearch(card) {
       // W10b — refused by name (action_not_recorded: not sent, or its result
       // withheld), in the server's words; never shown as "no results".
       card.innerHTML = `
-        <strong style="color:var(--danger)">⚠ Web search refused: ${_esc(data.refused)}</strong><br>
+        <strong class="tone-danger">⚠ Web search refused: ${_esc(data.refused)}</strong><br>
         <span>${_esc(data.detail || '')}</span>
         <div class="proposal-actions">
           <button class="btn-dismiss">Dismiss</button>
@@ -1561,7 +1561,7 @@ async function confirmSearch(card) {
     if (!r.ok || data.error || !data.results || data.results.length === 0) {
       // A failure says what it was; "no results found" only for a search that ran.
       card.innerHTML = `
-        <strong style="color:var(--warn)">⚠ ${r.ok ? 'No search results' : 'Search failed'}</strong><br>
+        <strong class="tone-warn">⚠ ${r.ok ? 'No search results' : 'Search failed'}</strong><br>
         <span>${_esc(data.error || (r.ok ? 'no results found' : 'HTTP ' + r.status))}</span>
         <div class="proposal-actions">
           <button class="btn-dismiss">Dismiss</button>
@@ -1576,7 +1576,7 @@ async function confirmSearch(card) {
     ).join('\n\n');
 
     card.innerHTML = `
-      <strong style="color:var(--accent3)">✓ ${data.count} results found</strong><br>
+      <strong class="tone-accent3">✓ ${data.count} results found</strong><br>
       <span>${query}</span>`;
 
     window._searchContext = {
@@ -1592,7 +1592,7 @@ async function confirmSearch(card) {
 
   } catch (e) {
     card.innerHTML = `
-      <strong style="color:var(--danger)">✗ Search failed</strong><br>
+      <strong class="tone-danger">✗ Search failed</strong><br>
       <span>${e.message || e}</span>
       <div class="proposal-actions">
         <button class="btn-dismiss">Dismiss</button>
@@ -1918,6 +1918,16 @@ const kbSourceDefs = [
 
 let _domainFilter = 'all';
 
+// W16 part 3c: a computed width rides a data attribute and is applied through CSSOM, which the policy allows (a
+// style attribute in markup it refuses).
+function applyWidths(root) {
+  root.querySelectorAll('[data-width]').forEach(node => { node.style.width = node.dataset.width + '%'; });
+}
+
+document.querySelectorAll('.domain-tab[data-domain]').forEach(btn => {
+  btn.addEventListener('click', () => filterDomain(btn, btn.dataset.domain));
+});
+
 function filterDomain(btn, domain) {
   document.querySelectorAll('.domain-tab').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
@@ -1967,28 +1977,28 @@ function renderKBList(filter) {
           : k.loaded
             ? (k.triples >= 1000 ? (k.triples / 1000).toFixed(0) + 'K' : k.triples)
             : 'not loaded';
-        const dotColor = k.via_fixture ? 'color:var(--warn)'
-                       : k.loaded      ? ''
-                       :                 'color:var(--text3)';
+        const dotTone = k.via_fixture ? 'tone-warn'
+                      : k.loaded      ? ''
+                      :                 'tone-dim';
         return `
         <div class="kb-item">
           <div class="kb-item-header">
-            <span class="kb-item-name" style="${dotColor}">
+            <span class="kb-item-name ${dotTone}">
               ${k.loaded ? '●' : '○'} ${k.name}
             </span>
-            <span class="kb-item-count" style="${k.via_fixture ? 'color:var(--warn)' : ''}">
+            <span class="kb-item-count ${k.via_fixture ? 'tone-warn' : ''}">
               ${displayCount}
             </span>
           </div>
           <div class="kb-bar">
-            <div class="kb-bar-fill"
-                 style="width:${Math.min(100, (k.triples / k.max) * 100).toFixed(0)}%;
-                        ${k.via_fixture ? 'background:var(--warn)' : !k.loaded ? 'background:var(--border2)' : ''}">
+            <div class="kb-bar-fill ${k.via_fixture ? 'fill-warn' : !k.loaded ? 'fill-empty' : ''}"
+                 data-width="${Math.min(100, (k.triples / k.max) * 100).toFixed(0)}">
             </div>
           </div>
           <div class="kb-meta">${k.source} · ${k.domain}</div>
         </div>`;
       }).join('');
+      applyWidths(list);
     })
     .catch(() => {
       const badge = document.getElementById('kb-status');
@@ -1997,12 +2007,13 @@ function renderKBList(filter) {
         .filter(k=>filter==='all'||k.domain===filter)
         .map(k=>`<div class="kb-item">
           <div class="kb-item-header">
-            <span class="kb-item-name" style="color:var(--text3)">○ ${k.name}</span>
+            <span class="kb-item-name tone-dim">○ ${k.name}</span>
             <span class="kb-item-count">not loaded</span>
           </div>
-          <div class="kb-bar"><div class="kb-bar-fill" style="width:0%"></div></div>
+          <div class="kb-bar"><div class="kb-bar-fill" data-width="0"></div></div>
           <div class="kb-meta">${k.source} · ${k.domain}</div>
         </div>`).join('');
+      applyWidths(list);
     });
 }
 
@@ -2010,7 +2021,7 @@ function renderMemory(items) {
   const list = document.getElementById('memory-list');
   if (!list) return;
   if (!items || !items.length) {
-    list.innerHTML = '<div style="padding:10px 14px;font-size:9px;color:var(--text3)">empty</div>';
+    list.innerHTML = '<div class="list-empty">empty</div>';
     return;
   }
   list.innerHTML = items.map(m => {
@@ -2022,11 +2033,12 @@ function renderMemory(items) {
         <span class="mem-obj">${m.object||m.o||''}</span>
       </div>
       <div class="mem-conf">
-        <div class="conf-bar"><div class="conf-fill" style="width:${(w*100).toFixed(0)}%"></div></div>
+        <div class="conf-bar"><div class="conf-fill" data-width="${(w*100).toFixed(0)}"></div></div>
         <span class="conf-val">${w.toFixed(2)}</span>
       </div>
     </div>`;
   }).join('');
+  applyWidths(list);
 }
 
 if (typeof startSeed === 'undefined') {

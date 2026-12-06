@@ -135,6 +135,16 @@ jobs:
       NEXUS_T1_OWNER: t1@smoke.example
       NEXUS_T2_OWNER: t2@smoke.example
       NEXUS_T3_OWNER: t3@smoke.example
+      # The names each tester's NEXUS is addressed by through the stand-in
+      # (W16 part 4d, NEXUS_ALLOWED_HOSTS): the stand-in passes the Host it
+      # was sent, its own port on 127.0.0.1, so tester 1 declares its own port
+      # and the mismatch's and no-identity's, which reach it too
+      # (scripts/verify_deploy.py's SIM_TESTER_PORTS, SIM_MISMATCH and
+      # SIM_NO_IDENTITY). The stub profile declares none: Caddy's
+      # `localhost` is compose's default.
+      NEXUS_T1_HOSTS: 127.0.0.1:18101,127.0.0.1:18111,127.0.0.1:18112
+      NEXUS_T2_HOSTS: 127.0.0.1:18102
+      NEXUS_T3_HOSTS: 127.0.0.1:18103
     defaults:
       run:
         shell: bash

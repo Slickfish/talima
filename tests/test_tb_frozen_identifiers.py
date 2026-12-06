@@ -108,6 +108,9 @@ REASONS = {
             'the bundle manifest a desktop client reads'),
     'install': ('contract',
             "an install path or file name an operator's host or the console reads"),
+    'cookie': ('wire',
+            "the console's session cookie's name (W16 part 4a): every open browser holds it between requests, so "
+            "renaming it signs every open console out"),
     'class': ('engine_name',
             "an engine class's name in code"),
     'message': ('engine_name',
@@ -162,8 +165,11 @@ FROZEN_IDENTIFIERS = {
     'nexus_verify': 'verifier',
     # contract: install
     '/opt/nexus': 'install',
-    '<head><script>window.NEXUS_TOKEN=': 'install',
     'nexus_memory.html': 'install',
+    # contract: cookie. W16 part 4a retired '<head><script>window.NEXUS_TOKEN=' (install): the token is no longer in
+    # the page (W16's table, Restrict administrative privileges); its one reader, the console's fetch shim, went in
+    # the same commit, and no tracked script read it.
+    'nexus_session': 'cookie',
     'nexus_ui.html': 'install',
     # contract: logger
     'nexus.calibration': 'logger',
@@ -233,6 +239,7 @@ FROZEN_IDENTIFIERS = {
     'nexus://lineage/': 'scheme',
     'nexus://lineage/{lineage_id}': 'scheme',
     # contract: setting
+    'NEXUS_ALLOWED_HOSTS': 'setting',
     'NEXUS_ANCHOR': 'setting',
     'NEXUS_ANCHOR_URL': 'setting',
     'NEXUS_ANSWER_RELEASE': 'setting',
@@ -292,6 +299,7 @@ FROZEN_IDENTIFIERS = {
     'NEXUS_PORT': 'setting',
     'NEXUS_PROBE_CONNECT_TIMEOUT': 'setting',
     'NEXUS_PROMPT_RENDER': 'setting',
+    'NEXUS_READ_TOKEN': 'setting',
     'NEXUS_RECALIBRATION': 'setting',
     'NEXUS_RECURRENCE_THRESHOLD': 'setting',
     'NEXUS_REFERENCE_GATEWAY': 'setting',
@@ -338,6 +346,14 @@ FROZEN_IDENTIFIERS = {
     'sha256:7c5890a07d647340': 'message',    # W10c: the simulated UAT's interceptor section
     'the record, the tool use and the exchange, verified by nexus-verify with no store access': 'message',    # W10c: the simulated UAT's interceptor section
     'sha256:d27f90468b0337cf': 'message',    # W10c: the injection link refuses the console's Postgres store
+    'sha256:2ecdd878f833ae9b': 'message',    # W16 part 7g: the opening of the notes' Security hardening section
+    "Enter the console's token (NEXUS_API_TOKEN).": 'message',    # W16-B31: the token's form, asked with nothing
+    "That is not this console's token: enter NEXUS_API_TOKEN as it is set where NEXUS runs.": 'message',    # W16-B31
+    'sha256:b881ad6fe5d23081': 'message',    # W16-B31: the read-only token, refused by the token's form
+    'sha256:1e27b9068a397ea0': 'message',    # W16-B31: the token's form itself (its referrer policy; a link from another site)
+    'sha256:5a6c06155847652e': 'message',    # W16 part 7c: a restore never writes over a data root
+    'sha256:4e2b22a7d3758045': 'message',    # W16 part 7c: --restore-into's help
+    " files, each the manifest's (no manifest: it is the backup's). Start NEXUS on it with --data-root": 'message',    # W16 part 7c: what a restore says it made
     ' (NEXUS_': 'message',
     ' (NEXUS_SEMANTIC_SLOTS; the quota this is about)': 'message',
     ' (the password: NEXUS_': 'message',
@@ -431,8 +447,10 @@ FROZEN_IDENTIFIERS = {
     'sha256:0c43b4c2953fb780': 'message',    # , where NEXUS serves. Stop NEXUS first: requests it sends while this r
     'sha256:0f9ca92f273bcbcf': 'message',    # NEXUS_LEARNING=live NEXUS_MCP_OWNER=intruder
     'sha256:1133b3f83a4181e9': 'message',    # python-dotenv is not installed, so .env is not loaded. Set NEXUS_API_T
+    'sha256:188125be9c205f00': 'message',    # the request is addressed to a name that is not this instance's (its Host, or
     'sha256:2181ca8f01bf1918': 'message',    # This token is per-PROCESS. Under `uvicorn --reload` it is regenerated 
     'sha256:24363c54899af996': 'message',    # a substrate row's stored weight is the record layer's high-water mark;
+    'sha256:328a368638e020f0': 'message',    # forbidden: this request is addressed to a name that is not this instance's
     'sha256:357715ce8cc69de6': 'message',    # has no embedder: Anthropic offers no embedding model, and NEXUS_EMBED_
     'sha256:362d8a009d100527': 'message',    # per-person rows: each act carries the actor (id, role, source) and the
     'sha256:37376fca1d596f4e': 'message',    # each scripted value on its line, every other line as .env.example ship
@@ -456,6 +474,7 @@ FROZEN_IDENTIFIERS = {
     'sha256:a52e45e1a3812d76': 'message',    # NEXUS_CONTRADICTION_PAIRS=%s could not be read as JSON (%s: %s); falli
     'sha256:a7c4925052cb9166': 'message',    # the hosted store (NEXUS_STORE=postgres): a postgresql:// URL for a rol
     'sha256:a88fad8aa706ddbd': 'message',    # taken from the identity header of a loopback peer by a process that an
+    'sha256:ad55a33e90823037': 'message',    # refused: this request bears the read-only token (NEXUS_READ_TOKEN), w
     'sha256:af4982e6c695c0ae': 'message',    # live rows; a query reaching either spelling can now admit same-subject
     'sha256:b30610077fe0c2cb': 'message',    # NEXUS_RELATION_VOCABULARY=%s could not be read as JSON (%s: %s); falli
     'sha256:c18619bd958a6b20': 'setting',    # # verify_deploy's relay probe (V14). import json, os, urllib.error, ur
@@ -623,9 +642,14 @@ FROZEN_SITES = {
         'NEXUS_IDENTITY_HEADER',
         'NEXUS_OWNER_IDENTITY',
         'nexus.identity',
+        'NEXUS_ALLOWED_HOSTS',
         'sha256:84e4094b65bcdd83',
+        'sha256:328a368638e020f0',
         'sha256:7fb69c66c4853807',
         ' is not an auth mode NEXUS knows (',
+    ),
+    'backend/intercept/app.py': (
+        'sha256:188125be9c205f00',
     ),
     'backend/intercept/config.py': (
         'NEXUS_INTERCEPT_UPSTREAM',
@@ -916,6 +940,13 @@ FROZEN_SITES = {
         'NEXUS_API_TOKEN',
         'sha256:c918b1e308f82480',
         'sha256:2181ca8f01bf1918',
+        'nexus_session',
+        "Enter the console's token (NEXUS_API_TOKEN).",
+        "That is not this console's token: enter NEXUS_API_TOKEN as it is set where NEXUS runs.",
+        'sha256:b881ad6fe5d23081',
+        'sha256:1e27b9068a397ea0',
+        'NEXUS_READ_TOKEN',
+        'sha256:ad55a33e90823037',
         'NexusServices',
         'NEXUS_STARTUP_PROBE',
         'NEXUS_STARTUP_PROBE=%r is not one of %s; using %r',
@@ -927,7 +958,6 @@ FROZEN_SITES = {
         'NEXUS',
         'sha256:fbb82ffdd757b563',
         'sha256:7fecbc03da30076a',
-        '<head><script>window.NEXUS_TOKEN=',
         'NEXUS',
         'sha256:24363c54899af996',
         'nexus_memory.html',
@@ -1144,10 +1174,16 @@ FROZEN_SITES = {
         'sha256:0c43b4c2953fb780',
     ),
     'scripts/restore_verify.py': (
+        'sha256:5a6c06155847652e',
         'nexus_restore_',
+        'sha256:4e2b22a7d3758045',
         'NEXUS_BACKUP_DATABASE_URL',
         'sha256:e371c3fe645c8267',
         'nexus_restore_',
+        " files, each the manifest's (no manifest: it is the backup's). Start NEXUS on it with --data-root",
+    ),
+    'scripts/security_notes.py': (
+        'sha256:2ecdd878f833ae9b',
     ),
     'scripts/talima_verify.py': (
         'nexus_verify.py',
@@ -1246,6 +1282,7 @@ FROZEN_SITES = {
         'NEXUS_OWNER_IDENTITY',
         'NEXUS_DATA_ROOT',
         'NEXUS_PORT',
+        'NEXUS_ALLOWED_HOSTS',
         'NEXUS_STORE',
         'nexus_',
         'NEXUS_DATABASE_URL',
@@ -1253,15 +1290,18 @@ FROZEN_SITES = {
         ' (the password: NEXUS_',
         '; NEXUS_STORE=postgres, NEXUS_DATABASE_URL per tester',
         'NEXUS_AUTH_MODE',
+        'NEXUS_ALLOWED_HOSTS',
         'NEXUS_OWNER_IDENTITY',
         'NEXUS_AUTH_MODE',
         'NEXUS_DATA_ROOT',
         'NEXUS_PORT',
+        'NEXUS_ALLOWED_HOSTS',
         'NEXUS_AUTH_MODE',
         'NEXUS_OWNER_IDENTITY',
         'NEXUS_HOST',
         'NEXUS_DATA_ROOT',
         'NEXUS_PORT',
+        'NEXUS_ALLOWED_HOSTS',
         "'s NEXUS serves in proxy mode",
         "tester 1's NEXUS did not serve",
         "tester 1's NEXUS did not serve",

@@ -23,31 +23,63 @@
 # apt fetches as its unprivileged `_apt` user, which could not read the CA, so
 # `apt-get update` failed behind such a proxy (BACKLOG W6-B17). The secret is
 # a public certificate and stays out of every layer either way.
+#
+# The base is named by tag AND digest (W16 part 6a): the digest is the image
+# a build takes, the same one until a commit changes it (an index's digest,
+# so one line serves every platform the base is built for); the tag is what
+# scripts/check_base_image.py asks the registry about, and it says `behind`
+# when the tag has moved on, which is when the base was rebuilt for a fix.
+# Then both lines below take the new digest, and the image is built and
+# released again (docs/DEPLOY.md). tests/test_w16_base_image.py holds every
+# base of every tracked Dockerfile to this form.
 
-FROM python:3.11-slim AS build
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 RUN python -m venv /opt/venv
 COPY requirements.txt /tmp/requirements.txt
+# W16 part 6b: the venv's pip is the base's ensurepip's, 24.0, which the
+# audit of what this image ships named for six advisories (CVE-2025-8869,
+# CVE-2026-1703, -3219, -6357, -8643, -13346). It is upgraded to one exact
+# version first, by `python -m pip` (a pip that replaces itself), and that
+# pip installs the requirements. requirements.txt does not name pip: a pin
+# there would stop `pip install -r requirements.txt` on Windows.
+# tests/test_w16_image_pip.py holds the pin, in both stages, to its table.
 RUN --mount=type=secret,id=proxyca,target=/run/secrets/proxyca.crt,mode=0444 \
     sh -c 'if [ -s /run/secrets/proxyca.crt ]; then export PIP_CERT=/run/secrets/proxyca.crt; fi; \
-           /opt/venv/bin/pip install -r /tmp/requirements.txt'
+           /opt/venv/bin/python -m pip install pip==26.3 && \
+           /opt/venv/bin/python -m pip install -r /tmp/requirements.txt'
 
-FROM python:3.11-slim AS runtime
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
 LABEL org.opencontainers.image.title="NEXUS" \
       org.opencontainers.image.description="Local AI with persistent graph memory: the console (FastAPI) with its stores on /var/lib/nexus" \
       org.opencontainers.image.source="https://github.com/Slickfish/talima"
+# W16 part 3b: NEXUS_BIND_SCOPE=container is this image's own declaration
+# that the process is the container's, so its 0.0.0.0 is the container's
+# network, published by the runtime as compose or the operator says; on a
+# host start.py refuses a non-loopback bind in token mode (the bind rule,
+# THREAT_MODEL.md: No TLS of its own). Nothing else sets it.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     NEXUS_HOST=0.0.0.0 \
+    NEXUS_BIND_SCOPE=container \
     NEXUS_PORT=8000 \
     NEXUS_DATA_ROOT=/var/lib/nexus \
     NEXUS_LEARNING=frozen
 RUN useradd --system --uid 10001 --user-group --home-dir /home/nexus --create-home nexus \
  && mkdir -p /var/lib/nexus && chown nexus:nexus /var/lib/nexus
+# W16 part 6b: the base's own interpreter holds a pip 24.0 too. Nothing in
+# this image runs it (the application's interpreter is the venv's), and an
+# image scanner reads it all the same: it takes the same pin. ensurepip's
+# bundled wheel of 24.0 stays in the base's files, an archive that nothing
+# installs.
+RUN --mount=type=secret,id=proxyca,target=/run/secrets/proxyca.crt,mode=0444 \
+    sh -c 'if [ -s /run/secrets/proxyca.crt ]; then export PIP_CERT=/run/secrets/proxyca.crt; fi; \
+           /usr/local/bin/python -m pip install --no-cache-dir --disable-pip-version-check \
+               --root-user-action=ignore pip==26.3'
 # W3b part 5 (run/specs/W3b.md D11): the hosted store's backup is pg_dump and
 # its restore verification pg_restore, createdb and dropdb, and pg_dump must
-# be at least the server's major. So the image carries postgresql-client-16
+# be the server's major (W11-B3). So the image carries postgresql-client-16
 # from the PostgreSQL apt repository (Debian's own ships another major): the
 # major compose's `postgres` service runs (tests/test_w3b_backup.py K6 reads
 # both). Behind a TLS-intercepting proxy the same build secret is apt's and
@@ -61,8 +93,9 @@ RUN useradd --system --uid 10001 --user-group --home-dir /home/nexus --create-ho
 # nothing unless asked, and --retry alone leaves a failed receive out; it
 # writes with -o, so a retry starts the file again (a pipe or a > redirect
 # would keep a failed attempt's bytes). apt retries each download three times
-# by default (apt 2.3.2). The build stage's pip (24.0 today, from the base
-# image's ensurepip) retries a connection that fails before its response
+# by default (apt 2.3.2). The build stage's pip, measured at 24.0 (the base
+# image's ensurepip's; 26.3 since W16 part 6b, not measured for this),
+# retries a connection that fails before its response
 # five times, but makes one attempt at a body cut short (BACKLOG W4b-R4). So
 # the key was the one fetch in the build's RUN lines with no retry at all
 # (BuildKit's own pulls are not measured here).

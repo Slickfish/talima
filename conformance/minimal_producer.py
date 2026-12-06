@@ -4,14 +4,17 @@
     python minimal_producer.py OUT_FOLDER [--seed HEX]
 
 One file, the Python standard library only, and nothing of NEXUS: it exists to show that the specification is
-enough to build from. It makes a key, three records, three linked blocks, and writes into OUT_FOLDER:
+enough to build from. It makes a key, three records, three linked blocks, then (version 1.1) a fourth record in a
+fourth block, a second key, and a fifth block that revokes the first key from the fourth; and writes into
+OUT_FOLDER:
 
-    identity.json             the producer's keys (section 8)
+    identity.json             the producer's keys, and the first one's revocation (section 8)
     credential.json           record 1 with one field disclosed (section 9)
     credential_full.json      record 0 with every field disclosed
     commitment_receipt.json   a held commitment (section 10), with commitment_content.txt and commitment_salt.txt
     action_receipt.json       a recorded action (section 10)
-    chain.json                the three blocks, their leaves and signatures (section 11)
+    credential_at_issue.json  record 3, whose block's own signature the revocation withdrew: signed at issue
+    chain.json                the five blocks, their leaves and signatures (section 11)
 
 `talima-verify` accepts each of them. A rule that code carries is one function or constant below, named beside
 it, so a test can replace one and see the verifier refuse what it then makes. Not every rule is carried by a
@@ -40,6 +43,7 @@ VERSION = 1
 ACTION_FIELDS = ("action_id", "kind", "evidence_class", "method", "target", "request_hash", "credentials_json",
                  "lineage_id", "trigger_route", "identity_commitment", "identity_mechanism", "signature_key_id",
                  "signature", "requested_at", "state", "status", "response_hash", "completed_at")     # M-ACT-2
+REVOCATION_FIELDS = ("key_id", "from_block", "reason", "revoked_at")                                  # M-REV-1
 
 
 # ---------------------------------------------------------------- section 3: the canonical encoding
@@ -202,6 +206,15 @@ def action_leaf(action: dict) -> bytes:
     return action["hash"]                            # M-ACT-4: the leaf is the action's record hash
 
 
+# section 8, version 1.1: a key's revocation
+def revocation_hash(record: dict) -> bytes:
+    return H(canonical({name: record[name] for name in REVOCATION_FIELDS}))     # M-REV-1: the four members
+
+
+def revocation_leaf(revocation: dict) -> bytes:
+    return revocation["hash"]                        # M-REV-2: the leaf is the revocation's record hash
+
+
 # ---------------------------------------------------------------- section 7: blocks
 
 def root_entry(leaves: list) -> dict:
@@ -231,6 +244,9 @@ class Producer:
         self.key = self.salt("the signing key") if seed is not None else os.urandom(32)
         self.public = public_key(self.key)
         self.blocks: list = []
+        self.unannounced = True                      # section 8: the next block announces the key in force
+        self.periods: list = []                      # every key announced, oldest first, with its period in blocks
+        self.revocations: list = []                  # version 1.1: every revocation sealed
 
     def salt(self, label: str) -> bytes:
         """M-COM-2. 32 random bytes; from the seed, when one was given, so a run can be repeated."""
@@ -255,8 +271,13 @@ class Producer:
         """One block over `leaves` ({root name: [leaf bytes]}), linked to the last and signed."""
         index, previous = self.next_index(), self.previous_hash()
         fingerprint = {name: [leaf.hex() for leaf in ls] for name, ls in leaves.items()}
-        if index == 0:                               # section 8: block 0 announces the key, in its fingerprint
+        if self.unannounced:                         # section 8: a block announces the key, in its fingerprint
             fingerprint["key"] = {"key_id": key_id(self.public), "public_key": self.public.hex()}
+            if self.periods:
+                self.periods[-1]["until_block"] = index
+            self.periods.append({"key_id": key_id(self.public), "public_key": self.public.hex(),
+                                 "announced_in": index, "until_block": None, "active_from": timestamp})
+            self.unannounced = False
         header = header_of(index, timestamp, fingerprint, {name: root_entry(ls) for name, ls in leaves.items()},
                            previous)
         digest = block_hash(header)
@@ -266,11 +287,49 @@ class Producer:
         self.blocks.append(block)
         return block
 
+    def rotate(self) -> str:
+        """Section 8: the producer moves to a new key, which its next block announces. The old key's id."""
+        old = key_id(self.public)
+        self.key = self.salt("the next signing key") if self.seed is not None else os.urandom(32)
+        self.public, self.unannounced = public_key(self.key), True
+        return old
+
+    def revoke(self, revoked: str, from_block: int, reason: str, when) -> dict:
+        """Version 1.1: `revoked` is a key this producer has replaced; its word is withdrawn from `from_block`
+        on. One block seals the record, signed by the key in force."""
+        record = {"key_id": revoked, "from_block": from_block, "reason": reason, "revoked_at": when}
+        revocation = {"record": record, "hash": revocation_hash(record)}
+        revocation["in_block"] = self.append(when, {"revocation": [revocation_leaf(revocation)]})["index"]
+        self.revocations.append(revocation)
+        return revocation
+
+    def signature(self, block: dict) -> dict:
+        """M-KEY-3: the block's own signature, unless its key is revoked from that block or an earlier one (the
+        least block of its revocations holds); then one made now, at issue, by the key in force."""
+        own = block["signature"]
+        cuts = sorted(r["record"]["from_block"] for r in self.revocations if r["record"]["key_id"] == own["key_id"])
+        if not cuts or block["index"] < cuts[0]:
+            return own
+        return {"block_index": block["index"], "block_hash": block["block_hash"], "key_id": key_id(self.public),
+                "value": sign(self.key, statement(block["index"], block["block_hash"])).hex(), "signed": "issue"}
+
     def keys(self) -> list:
-        first = self.blocks[0]["header"]["timestamp"] if self.blocks else None
-        return [{"key_id": key_id(self.public), "public_key": self.public.hex(), "algorithm": "ed25519",
-                 "reason": "first", "previous_key_id": None, "announced_in": 0, "until_block": None,
-                 "active_from": first, "active_to": None}]                               # M-KEY-2
+        out, before = [], None
+        for period in self.periods:                                                      # M-KEY-2
+            closes = [b["header"]["timestamp"] for b in self.blocks if b["index"] == period["until_block"]]
+            entry = {"key_id": period["key_id"], "public_key": period["public_key"], "algorithm": "ed25519",
+                     "reason": "first" if before is None else "rotation", "previous_key_id": before,
+                     "announced_in": period["announced_in"], "until_block": period["until_block"],
+                     "active_from": period["active_from"], "active_to": closes[0] if closes else None}
+            stated = [{"from_block": r["record"]["from_block"], "in_block": r["in_block"],
+                       "record_hash": r["hash"].hex(), "reason": r["record"]["reason"],
+                       "revoked_at": r["record"]["revoked_at"]}
+                      for r in self.revocations if r["record"]["key_id"] == period["key_id"]]
+            if stated:                               # M-REV-3: said of a key that has one, absent of one with none
+                entry["revocations"] = stated
+            out.append(entry)
+            before = period["key_id"]
+        return out
 
     def identity(self, created_at) -> dict:
         return {"algorithm": "ed25519", "public_key": self.public.hex(), "key_id": key_id(self.public),
@@ -298,7 +357,7 @@ def credential(producer: Producer, rec: dict, block: dict, disclose) -> dict:
                       "commitment_root": rec["root"].hex(), "leaf": leaf.hex(), **_place(block, "lineage", leaf),
                       "block": _ref(block),                                              # M-DOC-2, M-DOC-3
                       **({"lineage_id": rec["body"]["lineage_id"]} if "lineage_id" in disclose else {})},  # M-DOC-6
-            "signatures": [block["signature"]], "keys": producer.keys(),                 # M-SIG-2, M-SIG-3
+            "signatures": [producer.signature(block)], "keys": producer.keys(),          # M-SIG-2, M-SIG-3
             "scope": {"record_scope": rec["body"].get("record_scope", "full_turn")},
             "decision_fields": [], "anchors": []}                                        # M-DOC-5
 
@@ -307,14 +366,14 @@ def commitment_receipt(producer: Producer, held: dict, block: dict) -> dict:
     return {"receipt": COMMITMENT_RECEIPT, "version": VERSION, "commitment_id": held["id"],
             "commitment": held["commitment"].hex(), "held_at": block["header"]["timestamp"],
             **_place(block, "commit", commit_leaf(held)), "block": _ref(block),          # M-RCP-3
-            "signatures": [block["signature"]], "keys": producer.keys(), "anchors": []}
+            "signatures": [producer.signature(block)], "keys": producer.keys(), "anchors": []}
 
 
 def action_receipt(producer: Producer, action: dict, block: dict) -> dict:
     return {"receipt": ACTION_RECEIPT, "version": VERSION, "action_id": action["fields"]["action_id"],
             "fields": action["fields"], "record_hash": action["hash"].hex(),
             **_place(block, "action", action_leaf(action)), "block": _ref(block),        # M-ACT-4
-            "signatures": [block["signature"]], "keys": producer.keys(), "anchors": [],
+            "signatures": [producer.signature(block)], "keys": producer.keys(), "anchors": [],
             "disclosed": {"accountable_identity": {"value": action["person"], "salt": action["salt"].hex()}}}
 
 
@@ -322,7 +381,8 @@ def chain_document(producer: Producer) -> dict:
     return {"chain": CHAIN, "version": VERSION,
             "blocks": [{**_ref(b), "leaves": {name: [leaf.hex() for leaf in ls] for name, ls in b["leaves"].items()}}
                        for b in producer.blocks],                                        # M-CHD-2
-            "signatures": [b["signature"] for b in producer.blocks], "keys": producer.keys(), "anchors": []}
+            "signatures": [producer.signature(b) for b in producer.blocks], "keys": producer.keys(),
+            "anchors": []}
 
 
 def an_action(producer: Producer, *, when) -> dict:
@@ -345,20 +405,24 @@ def produce(seed: "bytes | None" = None, *, started=1700000000) -> dict:
     bodies = [{"lineage_id": producer.salt(f"lineage id {n}").hex()[:32], "ts": started + n,       # M-REC-1, M-REC-2
                "query_hash": H(f"question {n}".encode()).hex(), "injected": [], "contradictions": [],
                "model_id": "exemple-modèle", "prompt_prefix_hash": H(b"You answer from the record.").hex(),
-               "response_hash": H(f"answer {n}".encode()).hex()} for n in (0, 1, 2)]      # M-REC-4: no default stated
+               "response_hash": H(f"answer {n}".encode()).hex()} for n in (0, 1, 2, 3)]   # M-REC-4: no default stated
     records = [producer.record(body) for body in bodies]
     content, content_salt = "The forecast for Friday, written on Monday.", producer.salt("the held content")
     held = {"id": producer.salt("commitment id").hex()[:32], "commitment": held_commitment(content_salt, content)}
     action = an_action(producer, when=started + 20)
-    first = producer.append(started + 10.5, {"lineage": [lineage_leaf(r) for r in records]})
+    first = producer.append(started + 10.5, {"lineage": [lineage_leaf(r) for r in records[:3]]})
     second = producer.append(started + 30, {"commit": [commit_leaf(held)], "action": [action_leaf(action)]})
     producer.append(started + 40, {})
+    # Version 1.1: a fourth record sealed by the first key, which is then replaced and revoked from that block.
+    fourth = producer.append(started + 50, {"lineage": [lineage_leaf(records[3])]})
+    producer.revoke(producer.rotate(), fourth["index"], "the key file was copied", started + 60)
     return {"identity.json": producer.identity(started),
             "credential.json": credential(producer, records[1], first, ["model_id"]),
             "credential_full.json": credential(producer, records[0], first, sorted(records[0]["body"])),
             "commitment_receipt.json": commitment_receipt(producer, held, second),
             "commitment_content.txt": content, "commitment_salt.txt": content_salt.hex(),
             "action_receipt.json": action_receipt(producer, action, second),
+            "credential_at_issue.json": credential(producer, records[3], fourth, ["model_id"]),
             "chain.json": chain_document(producer)}
 
 

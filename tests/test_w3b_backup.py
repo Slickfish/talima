@@ -19,7 +19,8 @@ K3  COMPANION: one byte of the dump changed: R1 names `store.pgdump`, the
 K4  THE REFUSALS, each writing nothing: a role that could write (the
     superuser); a hosted backup verified without --database-url; a SQLite
     backup verified with one; a pg_dump older than the server (planted in
-    this process).
+    this process). K4c: one newer than the server, refused by name as the
+    older one is (W11-B3: its archive may not restore into the server).
 K5  THE COUNTS IN THE SNAPSHOT: a claim written by another session after
     pg_dump has returned and before the manifest's counts are read (planted
     inside db_table_counts) is not counted, because the counts are read in
@@ -48,8 +49,8 @@ K7  THE PUBLIC SCHEMA (the deployment's shape, found by the deploy smoke's
     already exists".
 K6  THE IMAGE'S CLIENT AND COMPOSE'S SERVER: the major of
     `postgresql-client-N` in deploy/Dockerfile equals the major of the
-    `postgres:N…` image in docker-compose.yml (pg_dump must be at least the
-    server's major). Companion: a planted compose naming 17 is named. Runs
+    `postgres:N…` image in docker-compose.yml (pg_dump must be the server's
+    major, W11-B3). Companion: a planted compose naming 17 is named. Runs
     everywhere.
 K8  A SCRATCH DATABASE THE BACKUP ROLE CANNOT DROP (the close's F19): a
     third role (LOGIN, not a superuser, nothing the backup role is a member
@@ -380,6 +381,22 @@ def test_k4b_a_pg_dump_older_than_the_server_is_refused_by_name(hosted, tmp_path
     monkeypatch.setattr(backup, "pg_client", lambda tool: (*real(tool)[:1], 9, "pg_dump (PostgreSQL) 9.6")
                         if tool == "pg_dump" else real(tool))
     with pytest.raises(backup.BackupRefused, match="pg_dump 9 is older than the server"):
+        backup.take_pg_backup(hosted["root"], hosted["url"], hosted["out"])
+    assert not hosted["out"].exists()
+
+
+def test_k4c_a_pg_dump_newer_than_the_server_is_refused_by_name(hosted, monkeypatch):
+    """W11-B3: a pg_dump of the server's major plus one, planted in this process against the live server, is refused
+    by name before any folder is made (before the fix it was taken, and its archive failed restore_verify)."""
+    import psycopg
+    from scripts import backup
+    with psycopg.connect(hosted["url"], autocommit=True) as c:
+        server = int(c.execute("SHOW server_version_num").fetchone()[0]) // 10000
+    real = backup.pg_client
+    monkeypatch.setattr(backup, "pg_client", lambda tool: (*real(tool)[:1], server + 1,
+                                                           f"pg_dump (PostgreSQL) {server + 1}.0")
+                        if tool == "pg_dump" else real(tool))
+    with pytest.raises(backup.BackupRefused, match=rf"pg_dump {server + 1} is newer than the server \({server}\)"):
         backup.take_pg_backup(hosted["root"], hosted["url"], hosted["out"])
     assert not hosted["out"].exists()
 

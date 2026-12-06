@@ -199,6 +199,7 @@ a name that is not this machine's are refused (404 or 403), forwarded nowhere an
 | `NEXUS_INTERCEPT_INJECT` | `off` (the default) or `on`. See below |
 | `NEXUS_INTERCEPT_PROXY_HEADERS` | Behind an identity proxy: the proxy's own headers, named, in place of the guess from the identity header's name. See below |
 | `--host`, `--port` | Where to listen: an address, never a name, behind a proxy too (`127.0.0.1`, `::1`). Default `127.0.0.1:8790` |
+| `NEXUS_ALLOWED_HOSTS` | The names a request may be addressed to besides this machine's own, shared with the console (W16). See below |
 
 A setting the interceptor refuses is named on stderr and the process exits 2 having opened nothing.
 
@@ -207,6 +208,12 @@ identity proxy (`NEXUS_AUTH_MODE=proxy`, `docs/DEPLOY.md`): then it answers only
 the owner's login to, the record names that login with `identity_mechanism: proxy`, and the proxy's own headers
 are not forwarded to the provider. Always kept back: the identity header, `Forwarded`, every `X-Forwarded-...`
 header, `X-Real-Ip` and `Via`.
+
+**Addressed to this machine only (W16 part 4d).** The interceptor answers a request only when its Host names this
+machine on the interceptor's own port (`localhost`, `127.0.0.1` or `[::1]`), or a name `NEXUS_ALLOWED_HOSTS`
+declares, and every Origin it carries does too. Anything else, `/health` included, is refused 403
+`talima_host_refused`, forwarded nowhere and recorded nowhere, behind an identity proxy as well. A harness that
+names the interceptor otherwise, or a proxy in front of it, declares that name there.
 
 The proxy's other headers are known one of two ways. By default they are guessed from the identity header's name:
 every header that begins with its first word (for `Tailscale-User-Login`, every `Tailscale-...` header; for

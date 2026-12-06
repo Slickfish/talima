@@ -13,9 +13,14 @@
 # against a real domain the verifier checks the certificate as a browser
 # would, and --insecure is not for it).
 #
-# The console's own token (NEXUS_API_TOKEN) still guards every state-changing
-# route and every evidence read behind this proxy: Caddy adds transport, not
-# authentication (THREAT_MODEL.md).
+# Caddy adds transport, not authentication. The console's token (NEXUS_API_TOKEN)
+# refuses a client that holds neither it nor the console's session, and every
+# client of Caddy is beyond loopback: the console's page asks it for the token
+# and gives the session, which holds every right of the token, only for it.
+# The token is these profiles' one shared credential. Serve them only on a
+# network that is yours, where Caddy as shipped obtains no public certificate
+# (docs/DEPLOY.md, who reaches the console); for anyone else, the hosted profile,
+# behind an identity proxy (THREAT_MODEL.md, the console's session).
 
 {$NEXUS_DOMAIN:localhost} {
 	encode zstd gzip

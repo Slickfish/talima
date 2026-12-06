@@ -1,0 +1,27 @@
+# The base image's watch (W16 part 6a; RUN_WORKLIST.md W16, Patch operating systems; docs/DEPLOY.md).
+#
+# deploy/Dockerfile names its base by tag and digest. This asks the registry what the tag is now
+# (scripts/check_base_image.py, through docker; nothing is pulled) and fails when the pin is behind it, or when
+# the registry could not be read: a base rebuilt for a security fix is a new digest under the same tag, and the
+# answer is the new digest in the Dockerfile and a release.
+#
+# Started by hand (Amendment 7: tests/test_w3_ci.py C18). It reads the repository and can publish nothing
+# (tests/test_w16_base_image.py B3 holds its whole shape).
+
+name: base-image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  base:
+    name: the base image is the one its tag names
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ask the registry what each pinned tag is now
+        run: python3 scripts/check_base_image.py

@@ -54,11 +54,20 @@ a model. Switch profiles once it does.
    in its `/opt/nexus/.env`: `NEXUS_PROFILE` (`stub`, `ollama`, `api` or
    `hosted`, whose further values are in the hosted section below),
    `NEXUS_DOMAIN` (the host name Caddy serves; its DNS record must point at
-   the instance before first boot, or Caddy cannot obtain a certificate)
-   and `NEXUS_API_TOKEN` (`python -c "import secrets; print(secrets.token_urlsafe(32))"`).
+   the instance before first boot, or Caddy cannot obtain a certificate;
+   compose declares it to the console as the name it is addressed by,
+   `NEXUS_ALLOWED_HOSTS`, which you set only to add another name)
+   and `NEXUS_API_TOKEN` (`python -c "import secrets; print(secrets.token_urlsafe(32))"`;
+   under `stub`, `ollama` and `api` cloud-init starts nothing while it is still
+   the file's `FILL-ME`, and its log says what to run, as root, once it is set).
    Under the `api` profile add the provider's lines (`NEXUS_API_BACKEND=openai`
    or `anthropic`, the key, the model: `.env.example`; the console's own
-   `LLM_BACKEND` is not read by the api service).
+   `LLM_BACKEND` is not read by the api service). The file's profile is
+   `stub`, and on a public name `stub`, `ollama` and `api` ask every client
+   for `NEXUS_API_TOKEN`, their one shared credential ("Who reaches the
+   console" below): there, choose `hosted`, or keep the host on a network
+   that is yours, where Caddy as shipped obtains no public certificate (the
+   same section).
 2. Validate it: `cloud-init schema --config-file deploy/cloud-init.yaml`.
 3. Launch the instance with the file as its user data (every cloud and
    Multipass take one). First boot installs Docker from Docker's repository,
@@ -66,7 +75,9 @@ a model. Switch profiles once it does.
    writes the compose file and the Caddyfile byte for byte as this
    repository holds them, creates `/opt/nexus/backups` for the backup
    service's user, pulls and starts the chosen profile, and enables the
-   daily backup timer (03:30, persistent).
+   daily backup timer (03:30, persistent). Under `stub`, `ollama` and `api`
+   it stops before the pull while `NEXUS_API_TOKEN` is still `FILL-ME`, and
+   says the commands that finish the boot.
 4. On the host: `cd /opt/nexus && docker compose --profile "$NEXUS_PROFILE" ps`;
    `docker compose logs nexus-$NEXUS_PROFILE` shows the token the server
    generated if you left `NEXUS_API_TOKEN` empty (set one; the generated one
@@ -80,6 +91,33 @@ a model. Switch profiles once it does.
    it runs on the host, per tester, every check that needs only `docker
    compose`, and skips by name the requests that go through your identity
    proxy (the hosted section below).
+
+**Who reaches the console.** Under `stub`, `ollama` and `api` every client
+comes through Caddy, so every client is beyond loopback: the console's page
+asks it for `NEXUS_API_TOKEN` in a one-field form (once a browser session,
+and again after a restart, as each process mints its own session, or from a
+link on another site, as the cookie is `SameSite=Strict`), and gives it the
+session, which holds every right of the
+token, for the right one (W16-B31).
+The token is then the console's one shared credential, with no person's
+login, no second factor and nothing that slows a guess: generate it as step 1
+says, and for more than one person use `hosted`. Run those profiles only where the
+network is yours: a private network, a VPN, or a firewall that admits your
+own addresses alone. None of those lets a public certificate authority in:
+for a public name Caddy as shipped obtains the certificate from one, whose challenge
+reaches the host from the internet on port 80 or 443, so there no public
+certificate is issued or renewed. Obtain one by a DNS challenge (a Caddy
+build with your DNS provider's module, which the compose file does not
+run), or edit the Caddyfile to serve a certificate of your own or one from
+Caddy's own authority (`tls internal`), which each browser must be told to
+trust. That authority's root is in Caddy's data volume, at
+`/data/caddy/pki/authorities/local/root.crt` inside its container; step 5's
+`verify_deploy.py` checks the certificate as a browser does, so run it with
+`SSL_CERT_FILE` naming a copy of that root (its `--insecure` is for
+`localhost` alone). With `NEXUS_DOMAIN` unset, Caddy serves `localhost` with
+one from its own authority already (the Caddyfile says so). For
+anyone else, use `hosted`: each person signs in at
+your identity provider, and each NEXUS answers its own owner alone.
 
 The image the compose file pulls is `ghcr.io/slickfish/talima:latest`
 (`NEXUS_IMAGE`, `NEXUS_TAG`); a release (`release.yml`, dispatched by hand
@@ -95,7 +133,9 @@ packages (`read:packages`), then pull and start; or build the image from
 boot and logs in to nothing, so while the image is private both fail on a
 fresh host: log in after the
 boot, then `cd /opt/nexus && docker compose --profile <profile> pull &&
-docker compose --profile <profile> up -d`. If no release has pushed the
+docker compose --profile <profile> up -d` (after a boot the placeholder token
+stopped, the refusal's own line, which also enables the daily backup). If no
+release has pushed the
 image yet, build your own from a checkout of the source on the host
 (cloud-init does not put one there): `docker build -f deploy/Dockerfile -t
 nexus:local .`, set `NEXUS_IMAGE=nexus NEXUS_TAG=local` in
@@ -174,8 +214,11 @@ and only for its own owner. So each tester has a pod of their own:
   endpoint is off, because any process in the pod could reach it.
 - `nexus-tN` is tester N's NEXUS. It joins the pod's namespace and nothing
   else, and listens on 127.0.0.1:8000, so only its own relay can reach it.
-  Its owner is `NEXUS_TN_OWNER`. With no owner set it refuses every request
-  (403 "owner not set"): it never adopts a login.
+  Its owner is `NEXUS_TN_OWNER`. With no owner set it accepts no request
+  through its relay but the health checks, and those only once `NEXUS_TN_HOSTS`
+  declares the proxy's name: until then the name is refused (403
+  `host_not_allowed`), and after it every other request for want of an owner
+  (403 "owner not set"). It never adopts a login.
 - A tester's NEXUS lives in the network namespace its pod had when the
   NEXUS started. If the pod's container is restarted in place (`docker
   restart nexus-hosted-tN-1`, or its restart policy after a crash), the
@@ -213,6 +256,16 @@ Request Headers, §3; W3C Secure Contexts, §3.1: `https`, `wss` and the
 loopback ranges), so over plain HTTP at another address the console's own
 writes would be refused (it fails closed; `SECURITY.md`, proxy mode;
 BACKLOG W4-D4).
+
+**Require a second factor there.** NEXUS has no logins and no second
+factor of its own, so multi-factor authentication is enforced where the
+person signs in: at the identity provider behind your identity proxy.
+Require it for any deployment reached from beyond one machine. Where each
+of the two proxies keeps that setting is on the vendor's own page, and each
+note lists it among what to confirm. NEXUS cannot tell whether a second
+factor was asked for: it sees one header from a loopback peer. What it does
+refuse is an owner set while the mode is token (exit 2 at start, by name),
+so a tester's service cannot be put into token mode and keep its owner.
 
 `front` has a fixed subnet, `NEXUS_FRONT_SUBNET` (172.31.240.0/24), and a
 pool Docker hands dynamic addresses from, `NEXUS_FRONT_POOL`
@@ -302,6 +355,15 @@ compared exactly with what your identity proxy sends:
     NEXUS_T1_OWNER=<tester 1's login>
     NEXUS_T2_OWNER=<tester 2's login>
     NEXUS_T3_OWNER=<tester 3's login>
+    NEXUS_T1_HOSTS=<the name tester 1's identity proxy addresses it by>
+    NEXUS_T2_HOSTS=<tester 2's>
+    NEXUS_T3_HOSTS=<tester 3's>
+
+Each tester's NEXUS answers only a request addressed to it by a name it
+declares (W16 part 4d): the Host its identity proxy sends, usually the
+address the tester's browser shows, with its port when that is not 443.
+Unset, it refuses every request through its proxy, 403 `host_not_allowed`,
+whose detail names the setting, so a name declared wrong shows at once.
 
 Each tester's backup service builds its URL from `NEXUS_BACKUP_PASSWORD`;
 there is no backup URL to set.
@@ -461,11 +523,171 @@ a user who is not root cannot list it: `verify_deploy.py`'s V6 then reads
 the manifest through the backup service's own mount and says so, and
 copying it off the host takes `sudo`.
 
+**The restore drill.** A backup that was never restored is a hope. The
+restore drill in `docs/OPERATOR_RUNBOOK.md` is three commands, run from the
+page by a test: back up, verify and restore into an empty folder, start
+NEXUS there. Run it before you need it. A backup leaves the instance's key
+out and says so, so the restored instance makes a new key; a backup made
+with `--with-key` carries the key, and is kept as the key is.
+
+## Encryption at rest, and anchoring
+
+Two things NEXUS leaves to the host and to you.
+
+**Encryption at rest.** NEXUS encrypts nothing at rest. `kb.db`,
+`archive.db`, the Chroma folder, the kept requests (compressed, not
+encrypted), the instance's key file and every backup are plain files; under
+the hosted store the tables are the database's. Encrypt the volume they
+live on with the operating system's own: BitLocker on Windows, FileVault on
+macOS, LUKS on Linux, or your cloud provider's encrypted volume; under the
+hosted store, the database's own encryption or its volume's. Do the same
+wherever the backups are copied to.
+
+**Anchoring, for a record that may become evidence.** A signature proves
+who sealed a block, not when: with the store and the key file, an owner
+could rewrite a history and sign it again. Anchoring is off by default:
+nothing leaves the machine. `NEXUS_ANCHOR=rfc3161` with `NEXUS_ANCHOR_URL`
+naming an RFC 3161 authority has each signed block's 32-byte hash stamped
+by that authority on the console's idle cycle, so a rewrite cannot claim to
+be older than the stamps it lacks. It is the recommended setting for any
+record that may become evidence. The authority learns that a block was
+sealed and when, and nothing of what it holds. Under compose a NEXUS
+container has no route out (the `api` profile's aside), so anchoring there
+needs a route to the authority that you add; `/cortex/stats.anchoring` says
+what was stamped and the last error (`docs/OPERATOR_RUNBOOK.md`, Dating).
+
+## A release, and how to check it
+
+A release is made by `release.yml` at a tag. From v1.1.0 on, every file it
+carries, and the image, can be checked against the workflow that made them,
+without trusting the page they were downloaded from. The releases before it
+carry no attestation, and their image no signature.
+
+**A file.** With the GitHub CLI, for any file of the release:
+
+    gh attestation verify <file> --repo Slickfish/talima \
+      --signer-workflow Slickfish/talima/.github/workflows/release.yml \
+      --source-ref refs/tags/<tag>
+
+It passes only when GitHub holds an artifact attestation (SLSA provenance)
+for that file's sha256, signed for this repository's release workflow run
+at that tag. The release itself is created only after the same command
+passed for every file it carries (`scripts/release_assets.py`): one file
+that is not attested stops the release, and nothing is published.
+
+The release's notes list the sha256 of every file, each computed by the job
+that verified it. `sha256sum <file>` (in PowerShell, `Get-FileHash <file>`,
+which prints it in upper case) gives the value to compare with it, and to
+allow-list.
+
+**The image.** The release's notes give the image's digest. The image is
+signed with cosign, keyless: the signature names the workflow and the tag
+it ran at, and there is no signing key for anyone to keep or to lose.
+
+    cosign verify ghcr.io/slickfish/talima@sha256:<digest> \
+      --certificate-identity https://github.com/Slickfish/talima/.github/workflows/release.yml@refs/tags/<tag> \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+Its provenance is attested as the files' is, and kept in the registry
+beside it:
+
+    gh attestation verify oci://ghcr.io/slickfish/talima@sha256:<digest> \
+      --repo Slickfish/talima \
+      --signer-workflow Slickfish/talima/.github/workflows/release.yml \
+      --source-ref refs/tags/<tag>
+
+A tag can be moved and a digest cannot. To run the image you checked, set
+`NEXUS_TAG=<tag>@sha256:<digest>` in the host's `.env`: compose then pulls
+that digest and no other.
+
+**What the image ships.** Three of the release's files describe the image:
+`nexus-<tag>-image.freeze.txt` (`pip freeze --all`, taken inside the built
+image), `nexus-<tag>-image.cdx.json` (a CycloneDX 1.6 SBOM written from that
+list) and `nexus-<tag>-image.pip-audit.json` (`pip-audit`'s report on it).
+The SBOM lists the image's Python distributions. The operating system's
+packages are the base image's, which the Dockerfile names by digest (the
+next section), and the SBOM does not list them.
+
+The release is refused when the audit reports an advisory that
+`deploy/advisories_answered.json` does not answer for, when an answered
+advisory has a fixed version published, or when a distribution of the image
+was not audited (`scripts/release_audit.py`). An answer names the advisory,
+why NEXUS is not exposed, and the test that holds the reason. Four are
+answered on 4 December 2026, all chromadb's and all in Chroma's HTTP
+server, which NEXUS never starts: it opens the embedded client only. The
+two tools are installed from `deploy/release-tools.txt`, every dependency
+pinned and held to its hash.
+
+A dependency is upgraded for a published advisory and for nothing else, one
+upgrade a commit, with the full suite run after it.
+
+**What is not signed.** The binaries and the bundles are not signed by a
+publisher: no Authenticode, no Apple notarisation. Where policy allows only
+publisher-signed executables, allow-list them by hash; the attestation says
+where that hash came from.
+
+**Making one.** A release is dispatched on its own tag, from a public
+repository: on the Actions page "Use workflow from" names the tag and the
+input is the same tag, or
+
+    gh workflow run release.yml --ref <tag> -f tag=<tag>
+
+The workflow that runs is then the tag's own copy and the provenance names
+the commit that was built; and outside GitHub Enterprise Cloud artifact
+attestations are made for public repositories only. Anything else is
+refused by name before a build starts. A `*-dryrun` tag may be dispatched
+from any branch of any repository: it builds, lists, audits and writes the
+SBOM, and it signs, attests and publishes nothing. Only that suffix makes a
+dry run: a tag with any other suffix, a release candidate such as
+`v1.2.0-rc1` among them, is a full release, and nothing in the workflow
+treats it differently from `v1.2.0`.
+
+Two things to know before dispatching. If the image job fails after it
+pushed the release's tag (at the signature or at the provenance), the
+registry holds that tag with no signature, or with no provenance: `latest`
+has not moved and no release exists, and the notes that would have given
+its digest were never written. Dispatch again once the cause is fixed. And
+a tag that already has a release is not refused: the image job would push
+the tag and `latest` again before the last step fails on the release that
+exists, so the registry's tag would name an image the release's files do
+not describe. Release a new tag instead. And since the workflow that runs
+is the tag's own copy, a fault in the workflow is not fixed for a tag that
+exists: fix it in a new commit and a new tag.
+
+## The base image
+
+`deploy/Dockerfile` names its base by tag and digest
+(`python:3.11-slim@sha256:...`) in both of its stages. A build on any day
+starts from the same base, and a tag that moves under that name changes
+nothing until the digest is changed here. The build's frontend, its first
+line (`# syntax=docker/dockerfile:1`), is named by its major version and not
+by digest: BuildKit fetches the newest `1.x` when it builds.
+
+The tag is still read. `python3 scripts/check_base_image.py` asks the
+registry what the tag names today and says `current`, `behind` (the
+publisher rebuilt the tag, which is how its security releases arrive: both
+digests are printed, and the lines to change) or `unreadable` (the registry
+did not answer; Docker Hub limits anonymous reads), with exit 0, 1 and 2. A
+registry that does not answer is never read as `current`. `base-image.yml`
+runs the same check by dispatch, and a release prints what it found in its
+summary without refusing: a tag would be unreleasable whenever its base
+moved between the tag and the dispatch.
+
+Nothing rebuilds the image by itself, and no workflow runs on a schedule.
+To take a base's security release: run the check; when it says `behind`,
+change the digest in both `FROM` lines (one commit), run the suite and the
+deploy smoke, tag, and release. A rebuild is a release, because the image a
+deployment pulls changes only when a release pushes one.
+
 ## Credentials, per job
 
-- The console token (`NEXUS_API_TOKEN`) is the instance's; it guards every
-  state-changing route and every evidence read behind Caddy, which adds
-  transport only. Under `hosted` there is no token: your identity proxy
+- The console token (`NEXUS_API_TOKEN`) is the instance's. Behind Caddy,
+  which adds transport only, it refuses a client that holds neither it nor
+  the console's session, and the console's page gives a client beyond
+  loopback that session only for the token, entered in its form (again after
+  a restart or from a link on another site: "Who reaches the console",
+  above): the token is the console's one shared
+  credential. Under `hosted` there is no token: your identity proxy
   authenticates each tester, and each tester's NEXUS answers only its
   owner's login from its own relay.
 - The deploy key (`deploy.yml`: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KEY`
@@ -492,7 +714,9 @@ dispatch runs a workflow's full coverage.
   shards whose counts are added up against the unsharded count, through a
   windows venv, and on Postgres on ubuntu; the simulated UAT on the three
   systems (`uat-simulate`) and its hosted section on Postgres
-  (`uat-simulate-postgres`).
+  (`uat-simulate-postgres`). Each job that runs the suite first installs
+  Playwright at one exact version and that version's Chromium: one test
+  drives the console in a real browser and fails where there is none.
 - `bundle.yml`: the desktop bundles (W2).
 - `deploy-smoke.yml`: the image built from the tree, the `stub` and
   `hosted` profiles up on `ubuntu-24.04`, one job each, and
@@ -511,6 +735,21 @@ dispatch runs a workflow's full coverage.
   and no release is created unless that first job said the tag is not a
   dry run, and the release is created only for that tag (`--verify-tag`).
   The builds' artifacts are uploaded to the workflow run on a dry run too.
+  A release that is not a dry run is refused unless it was dispatched on
+  its own tag from a public repository. The workflow grants no permission
+  of its own and each job states what it may do: the jobs that build the
+  bundles and the two binaries may only read; the image job builds the
+  image and its list of what it ships, and signs and attests the image; one job
+  (`audit`) audits what the image ships and writes its SBOM; one job
+  (`attest`) holds the identity token, builds nothing and attests every
+  file; and the last job creates the release only when every file verifies
+  ("A release, and how to check it" above).
+- `base-image.yml`: asks the registry whether the base image's tag still
+  names the digest the Dockerfile pins ("The base image" above).
+- `scorecard.yml`: the OpenSSF Scorecard analysis, for the public
+  repository on its default branch; in a private repository, or on another
+  branch, its one job is skipped. Its results are published to Scorecard's
+  service and uploaded to the repository's code scanning.
 - `deploy.yml`: manual dispatch; pull and restart on the one host, then
   `verify_deploy.py` from the runner: the console checks over HTTPS, the
   backup, its restore and the egress proof through `docker compose` on the
@@ -533,3 +772,15 @@ here: the GPU profile (no GPU), cloud-init's schema check and a fresh host
 (no `cloud-init`, no cloud), a pull from GHCR (no registry login here), and a
 real identity proxy (Tailscale or Cloudflare). The backup scripts were run
 outside compose, on SQLite and on Postgres.
+
+On 4 December 2026, for the two sections on a release and the base image:
+the image built from the pinned base, and the base check run against the
+registry (`current` from a mirror; `unreadable`, exit 2, from Docker Hub,
+which answered 429); the two audit tools installed from their hashed list
+and run on the built image's own list (accepted, four advisories answered),
+and on the list of the image before its pip was upgraded (refused, six
+advisories); cosign's signing and verification against a local registry
+with a key; and `NEXUS_TAG=<tag>@sha256:<digest>` through `docker compose
+config`. Not run here, and first seen at a dispatch: keyless signing, the
+attestation action, `gh attestation verify`, and Scorecard. No workflow has
+run since 17 November.

@@ -1,12 +1,12 @@
 # CHANGELOG
 
-## Since 1.0.0
+## 1.1.0
 
 - **The Talima v1 specification.** `docs/TALIMA_SPEC.md` states the standard so that it can be implemented without
   reading NEXUS: the record's fields, the canonical encoding, each hash, the seal, the chain's links, the Merkle
   proofs, the receipts, the credential and each verification rule, with the 1.0.0 fixtures as its test vectors. A second
   producer written from it alone (`conformance/minimal_producer.py`, the Python standard library only) makes
-  records and a chain that `talima-verify` accepts, and the tests break each of its 48 rules in turn and require
+  records and a chain that `talima-verify` accepts, and the tests break each of its 52 rules in turn and require
   the failure the document names. The verifier gained what that needed: `--chain` for a chain document, the
   record recomputed when every field is disclosed, a header's shape and a key's id. It is also stricter than
   1.0.0's where a document or a command line was wrong: a `--key` or a `--reveal` salt that is not one ends with
@@ -32,6 +32,35 @@
   and checks the tag out by its full name; the two that publish take from it whether the tag is a dry run, and no
   image is pushed and no release is created unless it said the tag is not one; the release is created only for
   that tag.
+- **The model digest where `localhost` has two addresses.** With Ollama at its default address on Windows, no
+  record carried the model's content digest (`/cortex/stats` → `replay_capture.with_digest` stayed at 0): the read
+  shared the model probe's 0.25 s connect budget, which ends as the HTTP client turns from `::1` to `127.0.0.1`.
+  The digest and the daemon's version are read on a budget of their own, after the answer. Earlier records stay
+  without a digest. On such a host the model probe and the provider's health check can still fail while the model
+  answers: `OLLAMA_URL=http://127.0.0.1:11434` or `NEXUS_PROBE_CONNECT_TIMEOUT=0.5` ends that
+  (`docs/OPERATOR_RUNBOOK.md`).
+- **Security hardening, mapped to the Essential Eight.** `docs/SECURITY_MAPPING.md` gives each of the eight
+  strategies its rows, built with their tests or declared with their reasons, and a release's notes carry those
+  rows: `scripts/security_notes.py` writes the section and the release workflow runs it. NEXUS supports an
+  adopter's controls; software cannot be compliant with the Essential Eight. `THREAT_MODEL.md` gives every
+  limitation a status (closed, reduced, declared or by design) and a table of what is built against each.
+  `SECURITY.md` states the update policy and the private reporting route. `docs/DEPLOY.md` says what is left to
+  the host: a second factor at the identity provider, encryption at rest, anchoring for evidence, the restore drill.
+  On upgrade, a start or a request that is now refused: a bind beyond loopback in token mode on a host; a request
+  addressed to a name not declared in `NEXUS_ALLOWED_HOSTS`; an owner set in token mode; a read of store content
+  without the token or the console's session; a hosted backup whose `pg_dump` is of another major than the server's.
+- **An owner declared in token mode is refused at start.** `NEXUS_OWNER_IDENTITY` is read in proxy mode only, so
+  a process that set it while `NEXUS_AUTH_MODE` was token (or unset) named an owner and checked none. The console,
+  `start.py` and talima-intercept now refuse those settings by name and exit 2 with nothing opened; a hosted
+  service whose tester is set therefore does not start in token mode. If your
+  `.env` sets an owner and you run in token mode, clear `NEXUS_OWNER_IDENTITY` or set `NEXUS_AUTH_MODE=proxy`
+  behind an identity proxy.
+- **The console's session on this machine only; beyond it, the token once.** In token mode the console's pages
+  give their session to a local client alone (a loopback peer whose request carries no header a proxy adds). A
+  client beyond loopback, which behind Caddy is every client, is shown a one-field form and is given the session,
+  `Secure`, for `NEXUS_API_TOKEN` entered there (`POST /console/session`, from the console's own origin; the
+  read-only token is refused there by name). On upgrade, a browser that reaches the `stub`, `ollama` or `api`
+  profile through Caddy is asked for the token once per browser session, again after NEXUS restarts (each process mints its own session), and again when the console is opened from a link on another site (the session cookie is `SameSite=Strict`). A fresh host's cloud-init starts nothing while `NEXUS_API_TOKEN` is still its placeholder, `FILL-ME`, under the `stub`, `ollama` and `api` profiles; its log says what to run, as root, once it is set.
 - **The interceptor.** A standalone recorder an agent harness is pointed at as its model endpoint
   (`python -m backend.intercept`, the binary `talima-intercept`): every exchange passes through on its way to the
   provider and is recorded, the request before it is sent and the response when it is complete, and sealed into a

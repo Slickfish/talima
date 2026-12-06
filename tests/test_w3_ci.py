@@ -17,7 +17,11 @@ C3  release.yml: dispatched with a required tag, the release's own (since
     empty flag publishes nothing), which the tag job derives from the
     trimmed tag's `-dryrun` suffix, so a dry-run tag builds everything and
     publishes nothing; the image name is lowercased for GHCR; only
-    first-party actions.
+    first-party actions. Since W16 part 6d: signing the image and attesting
+    (cosign's `sign`, GitHub's attest action) are publishing too and carry
+    the same gate; the workflow grants nothing of its own, and each job has
+    exactly the permissions RELEASE_PERMISSIONS gives it (the jobs that build
+    may only read; the id token is the image job's and the attest job's).
 C4  deploy.yml: dispatch only; the three secrets read into job-level env
     (secrets are not allowed in `if:`), every step that reaches the host
     gated on them, one no-op step that runs when they are unset and says
@@ -170,6 +174,19 @@ C18 No tracked workflow triggers on push: every workflow's triggers are
     forms of `on:`, a workflow with no dispatch and one nobody has
     written yet are each named, and the rule's strings name none of
     their events (by AST).
+C19 The client tools of the service's major (W11-B3; W16 part 3a): every
+    job of every tracked workflow with a Postgres service (`postgres:N`,
+    found by its image, whatever the service is called) installs
+    postgresql-client-N and puts /usr/lib/postgresql/N/bin first on PATH
+    in one step, and a later step fails unless `pg_dump --version` names
+    N, both before the first step that runs the work (pytest, or a
+    script under scripts/). The runner's own client tools are a later
+    major, and a pg_dump newer than the server writes an archive the
+    server cannot restore (`ci` 109 and 110). Companions: a service of
+    another major (under another name), the install gone, another major
+    installed, the PATH line gone, a version check that names no major or
+    another, the check or the install after the work, and a population of
+    zero are each named.
 """
 from __future__ import annotations
 
@@ -192,9 +209,20 @@ from tests._tracked import REPO, tracked
 
 WORKFLOWS = REPO / ".github" / "workflows"
 DEPLOY_MD = REPO / "docs" / "DEPLOY.md"
-FIRST_PARTY = ("actions/checkout@", "actions/setup-python@", "actions/upload-artifact@", "actions/download-artifact@")
+FIRST_PARTY = ("actions/checkout@", "actions/setup-python@", "actions/upload-artifact@", "actions/download-artifact@",
+               "actions/attest@")          # W16 part 6d: GitHub's own attest action, with the four
 HOST_WORDS = ("ssh ", "scp ")
-PUBLISH_WORDS = ("docker login", "docker push", "gh release create")
+PUBLISH_WORDS = ("docker login", "docker push", "gh release create", '/cosign" sign')
+ATTESTS = "actions/attest@"                # a step that uses it publishes an attestation: gated as a push is
+# W16 part 6d — what each job of the release may do, and nothing more (the workflow itself grants nothing).
+RELEASE_PERMISSIONS = {
+    "tag": {"contents": "read"},
+    "image": {"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"},
+    "bundles": {"contents": "read"}, "verifier": {"contents": "read"}, "interceptor": {"contents": "read"},
+    "audit": {"contents": "read"},
+    "attest": {"contents": "read", "id-token": "write", "attestations": "write"},
+    "release": {"contents": "write", "attestations": "read"},
+}
 # A command line that needs root on a GitHub-hosted runner: `install` with
 # an owner or group option (in any option order), `chown`, `useradd`,
 # `apt-get install`, `systemctl`.
@@ -272,14 +300,20 @@ def release_problems(wf: dict) -> list[str]:
         problems.append("the release's tag is not the dispatch's input, read by the tag job's check")
     if 'if [[ "$tag" == *-dryrun ]]; then dryrun=true; else dryrun=false; fi' not in step_text(check).splitlines():
         problems.append("the tag job does not derive the dry-run flag from the trimmed tag's -dryrun suffix")
-    perms = wf.get("permissions") or {}
-    if perms.get("packages") != "write" or perms.get("contents") != "write":
-        problems.append(f"permissions are {perms}, not packages and contents write")
+    if wf.get("permissions") != {}:
+        problems.append(f"the workflow grants {wf.get('permissions')!r} of its own: each job states what it may do")
+    jobs = wf.get("jobs") or {}
+    for name in sorted(set(jobs) | set(RELEASE_PERMISSIONS)):
+        if name not in jobs:
+            problems.append(f"{name}: the job whose permissions are held here is gone")
+        elif jobs[name].get("permissions") != RELEASE_PERMISSIONS.get(name):
+            problems.append(f"{name}: its permissions are {jobs[name].get('permissions')}, not "
+                            f"{RELEASE_PERMISSIONS.get(name, 'any held here: a new job is answered for first')}")
     for name, job in (wf.get("jobs") or {}).items():
         dryrun_env = str((job.get("env") or {}).get("DRYRUN", ""))
         for step in steps(job):
             text = step_text(step)
-            if any(w in text for w in PUBLISH_WORDS):
+            if any(w in text for w in PUBLISH_WORDS) or str(step.get("uses") or "").startswith(ATTESTS):
                 if str(step.get("if", "")).replace(" ", "") != "env.DRYRUN=='false'":
                     problems.append(f"{name}: the step {step.get('name')!r} publishes without the dry-run gate "
                                     "(it must publish only when the flag is 'false', so an empty flag publishes "
@@ -1048,6 +1082,45 @@ def bound_problems(name: str, wf: dict) -> list[str]:
     return problems
 
 
+POSTGRES_SERVICE = re.compile(r"^postgres:(\d+)(?:[.\-]\S*)?$")
+# The steps that run the work the client tools serve: the suite, or a script of the repository's.
+RUNS_THE_WORK = re.compile(r"\bpytest\b|\bscripts/")
+
+
+def postgres_majors(job: dict) -> list[int]:
+    """The majors of the job's Postgres services, read from each service's image, whatever its name."""
+    found = (POSTGRES_SERVICE.match(str(service.get("image") or "")) for service in (job.get("services") or {}).values()
+             if isinstance(service, dict))
+    return sorted({int(m.group(1)) for m in found if m})
+
+
+def client_major_problems(name: str, wf: dict) -> list[str]:
+    """C19 (W11-B3): a job with a Postgres service of major N installs postgresql-client-N and appends
+    /usr/lib/postgresql/N/bin to $GITHUB_PATH in one step; a later step fails unless `pg_dump --version` names N;
+    both come before the first step that runs the work."""
+    problems: list[str] = []
+    for job_name, job in (wf.get("jobs") or {}).items():
+        texts = [step_text(step) for step in steps(job)]
+        work = next((i for i, text in enumerate(texts) if RUNS_THE_WORK.search(text)), len(texts))
+        for major in postgres_majors(job):
+            where = f"{name}: job {job_name} (a postgres:{major} service)"
+            install = next((i for i, text in enumerate(texts)
+                            if re.search(rf"\bapt-get\s+install\b[^\n]*\bpostgresql-client-{major}\b", text)
+                            and re.search(rf"/usr/lib/postgresql/{major}/bin[\"']?\s*>>\s*\"?\$GITHUB_PATH", text)), None)
+            check = next((i for i, text in enumerate(texts) if install is not None and i > install and
+                          re.search(rf"pg_dump --version\s*\|\s*grep -F \"\(PostgreSQL\) {major}\.\"", text)), None)
+            if install is None:
+                problems.append(f"{where} installs no postgresql-client-{major} with /usr/lib/postgresql/{major}/bin "
+                                f"first on PATH: the runner's own client tools are another major")
+            elif install > work:
+                problems.append(f"{where} installs postgresql-client-{major} after the step that runs the work")
+            if install is not None and check is None:
+                problems.append(f"{where} has no later step that fails unless `pg_dump --version` names {major}")
+            elif check is not None and check > work:
+                problems.append(f"{where} checks pg_dump's major after the step that runs the work")
+    return problems
+
+
 # --- C1 ---------------------------------------------------------------------------
 
 def test_c1_actionlint_over_every_tracked_workflow():
@@ -1318,8 +1391,38 @@ def test_c6_planted_ungated_steps_and_an_unpinned_runner_are_named():
     assert "the tag job does not derive the dry-run flag from the trimmed tag's -dryrun suffix" in \
         release_problems(planted)
     planted = yaml.safe_load(yaml.safe_dump(release))
-    planted["jobs"]["image"]["steps"][4]["if"] = "env.DRYRUN != 'true'"          # fails open on an empty flag
-    assert any("'Push' publishes without the dry-run gate" in p for p in release_problems(planted))
+    pushes = next(s for s in planted["jobs"]["image"]["steps"] if s.get("name") == "Push the tag")
+    pushes["if"] = "env.DRYRUN != 'true'"                                         # fails open on an empty flag
+    assert any("'Push the tag' publishes without the dry-run gate" in p for p in release_problems(planted))
+    # W16 part 6d: signing and attesting are publishing; a job's permissions are its own and no wider
+    planted = yaml.safe_load(yaml.safe_dump(release))
+    next(s for s in planted["jobs"]["image"]["steps"] if "cosign\" sign" in step_text(s)).pop("if")
+    assert any("publishes without the dry-run gate" in p and "Sign the image" in p for p in release_problems(planted))
+    planted = yaml.safe_load(yaml.safe_dump(release))
+    next(s for s in planted["jobs"]["attest"]["steps"] if "uses" in s and "attest" in s["uses"]).pop("if")
+    assert any(p.startswith("attest: the step") and "publishes without the dry-run gate" in p
+               for p in release_problems(planted))
+    planted = yaml.safe_load(yaml.safe_dump(release))
+    planted["jobs"]["attest"]["env"].pop("DRYRUN")
+    assert any(p.startswith("attest: DRYRUN is not the tag job's flag") for p in release_problems(planted))
+    for job, change, named in (
+            ("bundles", {"contents": "read", "id-token": "write"}, "bundles: its permissions are"),
+            ("verifier", {"contents": "write"}, "verifier: its permissions are"),
+            ("audit", {"contents": "read", "attestations": "write"}, "audit: its permissions are"),
+            ("release", {"contents": "write", "attestations": "read", "packages": "write"}, "release: its permissions are")):
+        planted = yaml.safe_load(yaml.safe_dump(release))
+        planted["jobs"][job]["permissions"] = change
+        assert any(p.startswith(named) for p in release_problems(planted)), (job, release_problems(planted))
+    planted = yaml.safe_load(yaml.safe_dump(release))
+    planted["jobs"]["interceptor"].pop("permissions")                             # it would take the workflow's
+    assert any(p.startswith("interceptor: its permissions are None") for p in release_problems(planted))
+    planted = yaml.safe_load(yaml.safe_dump(release))
+    planted["permissions"] = {"contents": "write", "packages": "write"}           # the workflow as it was before
+    assert any("the workflow grants" in p for p in release_problems(planted))
+    planted = yaml.safe_load(yaml.safe_dump(release))
+    planted["jobs"]["mirror"] = {"runs-on": "ubuntu-24.04", "permissions": {"packages": "write"}, "steps": []}
+    assert any(p.startswith("mirror: its permissions are") and "answered for first" in p
+               for p in release_problems(planted))
     planted = yaml.safe_load(yaml.safe_dump(release))
     planted["jobs"]["release"]["env"]["DRYRUN"] = "${{ endsWith(inputs.tag, '-dryrun') }}"
     assert any(p.startswith("release: DRYRUN is not the tag job's flag") for p in release_problems(planted))
@@ -1976,3 +2079,79 @@ def test_c14_pre_change_the_smoke_as_36ffb17_had_it_is_named():
     bundle = planted_copy(workflows["bundle.yml"])
     bundle["jobs"]["plan"].pop("timeout-minutes")
     assert "bundle.yml: job plan declares no timeout-minutes" in refused(bound_problems("bundle.yml", bundle))
+
+
+# --- C19: the client tools of the service's major (W11-B3; W16 part 3a) ---------------------
+
+def postgres_jobs(workflows: dict) -> list:
+    return [(name, job_name, major) for name, wf in sorted(workflows.items())
+            for job_name, job in (wf.get("jobs") or {}).items() for major in postgres_majors(job)]
+
+
+def population_problems(jobs: list) -> list[str]:
+    return [] if jobs else ["a population of zero fails: no tracked workflow runs a Postgres service"]
+
+
+def test_c19_every_postgres_job_runs_the_client_tools_of_its_services_major():
+    workflows = tracked_workflows()
+    jobs = postgres_jobs(workflows)
+    print(f"C19 {len(jobs)} job(s) with a Postgres service: {jobs}")
+    hold(population_problems(jobs) + [p for name, wf in sorted(workflows.items())
+                                      for p in client_major_problems(name, wf)])
+
+
+def _planted_postgres_job(change) -> str:
+    wf = planted_copy(workflow("ci.yml"))
+    change(wf["jobs"][POSTGRES_JOB])
+    return refused(client_major_problems("ci.yml", wf))
+
+
+def _step_with(job: dict, text: str) -> int:
+    return next(i for i, step in enumerate(steps(job)) if text in step_text(step))
+
+
+def test_c19_companions_a_job_whose_client_tools_are_not_its_services_major_is_named():
+    def another_major(job):
+        job["services"] = {"db": {**job["services"]["postgres"], "image": "postgres:17.2"}}
+    assert "job suite-postgres (a postgres:17 service) installs no postgresql-client-17" in _planted_postgres_job(
+        another_major)
+
+    def install_gone(job):
+        job["steps"].pop(_step_with(job, "postgresql-client-16"))
+    assert "installs no postgresql-client-16" in _planted_postgres_job(install_gone)
+
+    def path_line_gone(job):
+        step = job["steps"][_step_with(job, "postgresql-client-16")]
+        step["run"] = "\n".join(line for line in step["run"].splitlines() if "GITHUB_PATH" not in line)
+    assert "installs no postgresql-client-16" in _planted_postgres_job(path_line_gone)
+
+    def check_names_no_major(job):
+        step = job["steps"][_step_with(job, 'grep -F "(PostgreSQL) 16."')]
+        step["run"] = step["run"].replace('pg_dump --version | grep -F "(PostgreSQL) 16."', "pg_dump --version")
+    assert "no later step that fails unless `pg_dump --version` names 16" in _planted_postgres_job(
+        check_names_no_major)
+
+    def another_major_installed(job):
+        step = job["steps"][_step_with(job, "postgresql-client-16")]
+        step["run"] = step["run"].replace("postgresql-client-16", "postgresql-client-17")
+    assert "installs no postgresql-client-16" in _planted_postgres_job(another_major_installed)
+
+    def check_names_another_major(job):
+        step = job["steps"][_step_with(job, 'grep -F "(PostgreSQL) 16."')]
+        step["run"] = step["run"].replace('grep -F "(PostgreSQL) 16."', 'grep -F "(PostgreSQL) 17."')
+    assert "no later step that fails unless `pg_dump --version` names 16" in _planted_postgres_job(
+        check_names_another_major)
+
+    def check_after_the_work(job):
+        job["steps"].append(job["steps"].pop(_step_with(job, 'grep -F "(PostgreSQL) 16."')))
+    text = _planted_postgres_job(check_after_the_work)
+    assert "checks pg_dump's major after the step that runs the work" in text, text
+
+    def install_after_the_work(job):
+        install = job["steps"].pop(_step_with(job, "postgresql-client-16"))
+        job["steps"].append(install)
+    text = _planted_postgres_job(install_after_the_work)
+    assert "installs postgresql-client-16 after the step that runs the work" in text, text
+
+    assert population_problems([]) == ["a population of zero fails: no tracked workflow runs a Postgres service"]
+    assert postgres_jobs({"planted.yml": {"jobs": {"a": {"services": {"cache": {"image": "redis:7"}}}}}}) == []

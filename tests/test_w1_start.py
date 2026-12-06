@@ -1326,10 +1326,23 @@ def test_f4_main_reloads_only_under_dev(tmp_path, monkeypatch):
 
 
 def test_f4_main_warns_before_serving_beyond_this_machine(tmp_path, monkeypatch, capsys):
-    handed, _asked = _composed(monkeypatch, tmp_path, [], environ={"NEXUS_HOST": "0.0.0.0"})
+    """Beyond loopback a host serves only in proxy mode since W16 part 3b (the bind rule), and still warns."""
+    handed, _asked = _composed(monkeypatch, tmp_path, [], environ={"NEXUS_HOST": "0.0.0.0", "NEXUS_AUTH_MODE": "proxy"})
     out = capsys.readouterr().out
     assert "NEXUS_HOST=0.0.0.0" in out and "reachable beyond this machine" in out
     assert handed[0][0][handed[0][0].index("--host") + 1] == "0.0.0.0"
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.50", "::"])
+def test_f4_main_refuses_a_non_loopback_bind_in_token_mode_and_hands_nothing_over(tmp_path, monkeypatch, capsys, host):
+    """W16 part 3b, the bind rule, through main(): in token mode a host that is not a loopback address is refused
+    with the rule, exit 2, and nothing is handed over (before it, the launch went ahead with a warning)."""
+    handed, _prompts, code = _composed_answering(
+        monkeypatch, tmp_path, [], {"Begin startup sequence?": "y", "Start NEXUS now?": "y"},
+        environ={"NEXUS_HOST": host})
+    out = capsys.readouterr().out
+    assert code == start.EXIT_USAGE and handed == [], (code, handed, out[-600:])
+    assert f"NEXUS_HOST={host} is not a loopback address" in out and "NEXUS_AUTH_MODE=proxy" in out, out[-600:]
 
 
 def test_f4_an_empty_host_is_unset(monkeypatch):
@@ -1847,7 +1860,7 @@ def test_c6_beyond_loopback_the_launch_defaults_to_no_and_enter_does_not_start_i
     launch was declined, so the command is printed and the exit is 0."""
     handed, prompts, code = _composed_answering(
         monkeypatch, tmp_path, [], {"Begin startup sequence?": "y", "Start NEXUS now?": ""},
-        environ={"NEXUS_HOST": "0.0.0.0"})
+        environ={"NEXUS_HOST": "0.0.0.0", "NEXUS_AUTH_MODE": "proxy"})       # proxy mode: W16 part 3b's bind rule
     out = capsys.readouterr().out
     launch = next(p for p in prompts if "Start NEXUS now?" in p)
     print(f"C6 off-loopback prompt: {launch!r}; handed {len(handed)}; exit {code}")
@@ -1893,7 +1906,7 @@ def test_c6_a_non_loopback_host_the_bind_accepts_also_defaults_to_no(tmp_path, m
     the warning text names, takes the same default."""
     handed, prompts, _code = _composed_answering(
         monkeypatch, tmp_path, [], {"Begin startup sequence?": "y", "Start NEXUS now?": ""},
-        environ={"NEXUS_HOST": "192.168.1.50"})
+        environ={"NEXUS_HOST": "192.168.1.50", "NEXUS_AUTH_MODE": "proxy"})
     assert "[y/N]" in next(p for p in prompts if "Start NEXUS now?" in p)
     assert handed == []
 
