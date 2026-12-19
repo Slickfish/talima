@@ -103,6 +103,9 @@ LEGACY_RENDER = "legacy"
 
 KB_HEADER = "[KB CONTEXT — retrieved triples ranked by current weight]"
 ASSOC_HEADER = "[ASSOCIATIONS — co-activation trails, not claims]"
+# CL-0 (G4) — a claim the model's own answer left in the store and no one has
+# confirmed, shown apart when NEXUS_SELF_EXTRACTION_RENDER=association.
+UNCONFIRMED_HEADER = "[UNCONFIRMED — extracted from earlier answers, confirmed by no one]"
 CORTEX_HEADER = "[CORTEX ACTIVATION — top firing concepts]"
 LEGACY_CORTEX_HEADER = "[CORTEX ACTIVATION — top firing nodes with epistemic state]"
 MAX_CORTEX_LINES = 10
@@ -163,15 +166,20 @@ def kb_line(rt) -> str:
                           classify(t.source), provenance_of(t.source) if gateway_on() else None)
 
 
-def kb_sections(hits: Iterable) -> list[str]:
+def kb_sections(hits: Iterable, unconfirmed=frozenset()) -> list[str]:
     """Claims under KB_HEADER, substrate rows under ASSOC_HEADER, hit order
-    kept within each. Either section is omitted when empty."""
-    claims, assoc = [], []
+    kept within each. Either section is omitted when empty. CL-0: the ids in
+    `unconfirmed` (none at the default render) go under UNCONFIRMED_HEADER,
+    between the two, the same line otherwise."""
+    claims, unsure, assoc = [], [], []
     for rt in hits:
-        (assoc if is_substrate(rt.triple.relation) else claims).append(kb_line(rt))
+        (assoc if is_substrate(rt.triple.relation)
+         else unsure if rt.triple.id in unconfirmed else claims).append(kb_line(rt))
     out = []
     if claims:
         out.append(KB_HEADER + "\n" + "\n".join(claims))
+    if unsure:
+        out.append(UNCONFIRMED_HEADER + "\n" + "\n".join(unsure))
     if assoc:
         out.append(ASSOC_HEADER + "\n" + "\n".join(assoc))
     return out
@@ -251,7 +259,9 @@ def derive_block(record, store: "TripleStore") -> str:
     render = (context or {}).get("render")
     with_src = render not in (None, AW_RENDER_VERSION, LEGACY_RENDER, LEGACY_GATEWAY_RENDER)
     with_via = render == GATEWAY_RENDER_VERSION        # W5: the record names the render it saw
-    claims, assoc = [], []
+    # CL-0 — the record names the ids it showed as unconfirmed, when it did.
+    unconfirmed = {int(i) for i in ((context or {}).get("unconfirmed") or [])}
+    claims, unsure, assoc = [], [], []
     for item in injected:
         t = store.get_by_id(int(item["belief_id"]))
         if t is None:
@@ -260,10 +270,13 @@ def derive_block(record, store: "TripleStore") -> str:
                               float(item["weight_at_injection"]), t.granularity,
                               classify(t.source) if with_src else None,
                               provenance_of(t.source) if with_via else None)
-        (assoc if is_substrate(t.relation) else claims).append(line)
+        (assoc if is_substrate(t.relation)
+         else unsure if int(item["belief_id"]) in unconfirmed else claims).append(line)
     parts = []
     if claims:
         parts.append(KB_HEADER + "\n" + "\n".join(claims))
+    if unsure:
+        parts.append(UNCONFIRMED_HEADER + "\n" + "\n".join(unsure))
     if assoc:
         parts.append(ASSOC_HEADER + "\n" + "\n".join(assoc))
     rendered = (context or {}).get("activation") or []

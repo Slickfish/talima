@@ -41,7 +41,7 @@ published service) and to the containers through `docker compose exec` and
       by design (its model server is on the internet; declared in the
       compose file), so this check does not apply: SKIPPED by name, never
       counted;
-  V9  the store's role (W4 part 0, run/specs/W4.md D14; BACKLOG W3b-F8),
+  V9  the store's role (W4 part 0, run/specs/W4.md D14; BACKLOG W3b-F8, fixed),
       under `hosted`: inside the NEXUS container, a short Python opens the
       store through the setting NEXUS runs with (NEXUS_STORE and
       NEXUS_DATABASE_URL from the container's environment; nothing on a

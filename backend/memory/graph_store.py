@@ -61,6 +61,36 @@ CREATE INDEX IF NOT EXISTS idx_hebbian_recurrence
 """
 
 
+_UPSERT_SQL = """
+    INSERT INTO hebbian_edges
+        (source, target, weight, fire_count, recurrence_count,
+         last_counted_at, last_seen, demoted, activation_type,
+         decay_per_day)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(source, target) DO UPDATE SET
+        weight           = excluded.weight,
+        fire_count       = MAX(hebbian_edges.fire_count, excluded.fire_count),
+        recurrence_count = MAX(hebbian_edges.recurrence_count,
+                               excluded.recurrence_count),
+        last_counted_at  = MAX(hebbian_edges.last_counted_at,
+                               excluded.last_counted_at),
+        last_seen        = MAX(hebbian_edges.last_seen, excluded.last_seen),
+        demoted          = excluded.demoted,
+        activation_type  = excluded.activation_type,
+        decay_per_day    = excluded.decay_per_day
+    """
+
+
+def _edge_row(edge) -> tuple:
+    return (edge.source, edge.target, float(edge.weight),
+            int(edge.fire_count), int(edge.recurrence_count),
+            float(edge.last_counted_at),
+            float(edge.last_fired),          # last_seen
+            1 if edge.demoted else 0,
+            getattr(edge.activation_type, "value", "excitatory"),
+            float(edge.decay_per_day))
+
+
 class HebbianGraphStore:
     """kb.db-backed persistence for the association graph."""
 
@@ -97,17 +127,7 @@ class HebbianGraphStore:
     def save(self, hippocampus) -> int:
         """Upsert every edge. Never deletes a row: a demoted edge persists
         with demoted=1 (I-2 — prominence falls, recoverability does not)."""
-        rows = []
-        for edge in hippocampus.edges():
-            rows.append((
-                edge.source, edge.target, float(edge.weight),
-                int(edge.fire_count), int(edge.recurrence_count),
-                float(edge.last_counted_at),
-                float(edge.last_fired),          # last_seen
-                1 if edge.demoted else 0,
-                getattr(edge.activation_type, "value", "excitatory"),
-                float(edge.decay_per_day),
-            ))
+        rows = [_edge_row(edge) for edge in hippocampus.edges()]
         if not rows:
             return 0
         # FZ-2 — the freeze, checked here because this is the one method
@@ -118,28 +138,28 @@ class HebbianGraphStore:
         if learning_frozen():
             record_skip("HebbianGraphStore.save", len(rows))
             return 0
-        self.conn.executemany(
-            """
-            INSERT INTO hebbian_edges
-                (source, target, weight, fire_count, recurrence_count,
-                 last_counted_at, last_seen, demoted, activation_type,
-                 decay_per_day)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(source, target) DO UPDATE SET
-                weight           = excluded.weight,
-                fire_count       = MAX(hebbian_edges.fire_count, excluded.fire_count),
-                recurrence_count = MAX(hebbian_edges.recurrence_count,
-                                       excluded.recurrence_count),
-                last_counted_at  = MAX(hebbian_edges.last_counted_at,
-                                       excluded.last_counted_at),
-                last_seen        = MAX(hebbian_edges.last_seen, excluded.last_seen),
-                demoted          = excluded.demoted,
-                activation_type  = excluded.activation_type,
-                decay_per_day    = excluded.decay_per_day
-            """,
-            rows,
-        )
+        self.conn.executemany(_UPSERT_SQL, rows)
         self.conn.commit()
+        return len(rows)
+
+    def save_edges(self, edges) -> int:
+        """CL-4 — upsert the named edges only: an outcome's applied moves on traced edges
+        (backend/memory/association.py), persisted when they are made. The same upsert as `save`; the
+        freeze asked the same way, under its own name."""
+        rows = [_edge_row(edge) for edge in edges]
+        if not rows:
+            return 0
+        from backend.learning import learning_frozen, record_skip
+        if learning_frozen():
+            record_skip("HebbianGraphStore.save_edges", len(rows))
+            return 0
+        try:
+            self.conn.executemany(_UPSERT_SQL, rows)
+            self.conn.commit()
+        except BaseException:
+            # A write left open holds the store's write lock: the next turn's record would wait it out and fail.
+            self.conn.rollback()
+            raise
         return len(rows)
 
     # ---------- read ----------

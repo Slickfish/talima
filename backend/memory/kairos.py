@@ -18,6 +18,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional, TYPE_CHECKING
 
+from backend.learn import questions as _questions     # CL-2 — what a person is asked about, on this cycle
+from backend.learn import components as _components   # CL-3 — the idle fit: one candidate, in memory
+from backend.learn import plausibility as _plausibility  # CL-5 — the plausibility report's switches
 from backend.memory import seal as _seal
 
 if TYPE_CHECKING:
@@ -181,6 +184,32 @@ class KairosCycleResult:
     curiosity_surfaced: "int | None" = 0
     curiosity_top: list = field(default_factory=list)
     curiosity_placement: str = ""
+    # CL-2 — the label questions this cycle offered (run/specs/CL-2.md). `None`
+    # means the pass DID NOT RUN: the switch is off (the default), the cycle
+    # aborted, or the pass raised, in which case `label_questions_error` says
+    # what; a failed pass never costs the cycle its persist or its seal. A
+    # count, 0 included, means it ran: 0 is "the day's cap is spent" or
+    # "nothing is left to ask about", never a default.
+    label_questions: "int | None" = None
+    label_questions_error: str = ""
+    # CL-3 — the idle fit (run/specs/CL-3.md, Q3). None means it DID NOT RUN:
+    # NEXUS_LEARNED_FIT is off (the default), the cycle aborted, or the pass
+    # could not start, in which case `learned_fit_error` says what. Otherwise
+    # what happened: `fitted` (a candidate is held in memory), `unchanged`
+    # (the training labels have not moved since the last attempt),
+    # `interrupted` (a turn began), `refused: <rule>` or `failed: <error>`,
+    # with the reason in `learned_fit_error`. A fit writes no row, and a
+    # failed one never costs the cycle its persist or its seal.
+    learned_fit: "str | None" = None
+    learned_fit_error: str = ""
+    # CL-5 — the plausibility model's idle fit, read as `learned_fit` is: None
+    # when it did not run (NEXUS_PLAUSIBILITY_FIT off, the default), otherwise
+    # what happened, with the reason beside it. And the near-duplicate pairs
+    # the report offered for review this cycle: None when the report is off or
+    # no model is in force, a count (0 included) when it ran.
+    plausibility_fit: "str | None" = None
+    plausibility_fit_error: str = ""
+    plausibility_offered: "int | None" = None
     # Beliefs the gate refused during this cycle, DECLARED rather than logged
     # (I-6). A pass that silently promotes four of five is the same defect one
     # level down from the one that aborted the whole cycle. `None` on an
@@ -311,6 +340,13 @@ class KairosProcess:
         self.notify_ui: Optional[Callable[[dict], Awaitable[None]]] = None
         self.consecutive_drift_warns: int = 0
         self._services_ref: "Any" = None
+        # CL-2 — what this process has offered and when (the day's cap, the
+        # window). Memory only: an offer writes nothing (Law 3).
+        self.label_asker = _questions.Asker()
+        # CL-3 — the idle fit's one candidate, held here and in no store.
+        self.learned_fitter = _components.Fitter()
+        # CL-5 — the plausibility model's idle candidate, held here and in no store.
+        self.plausibility_fitter = _components.PlausibilityFitter()
 
     # ---------- services back-ref (governance fixes A/B) ----------
 
@@ -487,6 +523,26 @@ class KairosProcess:
                         "count":  dedup_count,
                     })
 
+        # CL-5 — the plausibility report's near-duplicate pairs, offered to the
+        # same Law 3 review: this cycle's offers replace the last cycle's, and
+        # nothing is archived until a person confirms one. Off (the default),
+        # or with no model in force, the reader offers nothing and the list is
+        # left as the scan left it.
+        plausibility_offered: "int | None" = None
+        _p_reader = (getattr(self._services_ref, "plausibility", None)
+                     if self._services_ref is not None else None)
+        if _p_reader is not None:
+            _p_list = self._services_ref.last_dedup_candidates
+            _p_kept = [c for c in _p_list if getattr(c, "source", None) != _plausibility.KIND]
+            _p_new = _p_reader.near_duplicates()
+            if len(_p_kept) != len(_p_list) or _p_new:
+                _p_list[:] = _p_kept + _p_new
+            if _plausibility.enabled() and _p_reader.in_force() is not None:
+                plausibility_offered = len(_p_new)
+                if _p_new and self.notify_ui is not None:
+                    await self.notify_ui({"event": "kb_pressure_alert", "type": "semantic_duplicates",
+                                          "domain": "kb", "action": "review_required", "count": len(_p_new)})
+
         # W.1 — semantic indexing. Idle-only, batched, and OFF unless the
         # channel is on: with NEXUS_SEMANTIC_SLOTS=0 nothing is embedded, so
         # installing W.1 adds no provider traffic to a cycle at all.
@@ -553,6 +609,108 @@ class KairosProcess:
                 except Exception as e:
                     logger.warning("curiosity_surfaced notify failed: %s: %s",
                                    type(e).__name__, e)
+
+        # CL-2 — the label questions, after the curiosity pass and like it a
+        # read: the claims where one answer from a person would matter most,
+        # queued as `kb_pressure_alert {type: label_question}` for the next
+        # /chat to bridge. Off by default, and off makes no call at all. An
+        # offer writes nothing; it is noted (the cap, the window) only once
+        # it is queued. A pass that raises is declared and the cycle goes on.
+        label_questions: "int | None" = None
+        label_questions_error = ""
+        if _questions.enabled():
+            try:
+                _q_store = (getattr(self._services_ref, "store", None)
+                            if self._services_ref is not None else None)
+                # The cap and the window are about what a person is SHOWN. With
+                # nobody at the console the queue is not bridged, and a pass
+                # that kept queueing would hand the next turn a month of
+                # cards, some claims several times over. So while a question
+                # this process queued still waits, none is added.
+                _q_waiting = [p for p in (getattr(self._services_ref, "pending_alerts", None) or ())
+                              if isinstance(p, dict) and p.get("type") == "label_question"]
+                if _q_store is None or self.lineage is None or self.notify_ui is None:
+                    label_questions_error = "no store, record or console is bound to this process"
+                elif _q_waiting:
+                    label_questions = 0
+                    self.label_asker.still_waiting((p.get("belief_id") for p in _q_waiting
+                                                    if p.get("belief_id") is not None), time.time())
+                else:
+                    _q_now = time.time()
+                    label_questions = 0
+                    for _q in _questions.due(_q_store, self.lineage, self.label_asker, now=_q_now):
+                        # One dict literal, key by key: the contract's guards
+                        # read every queued payload where it is written.
+                        await self.notify_ui({
+                            "event": "kb_pressure_alert", "type": "label_question",
+                            "action": "proposed", "domain": "kb",
+                            "endpoint": _q["endpoint"], "belief_id": _q["belief_id"],
+                            "subject": _q["subject"], "relation": _q["relation"],
+                            "object": _q["object"], "source": _q["source"],
+                            "rests_on": _q["rests_on"], "evidence": _q["evidence"],
+                            "order": _q["order"], "answers": _q["answers"]})
+                        self.label_asker.note(_q["belief_id"], _q_now)
+                        label_questions += 1
+            except Exception as e:
+                label_questions = None
+                label_questions_error = f"{type(e).__name__}: {e}"
+                logger.warning("KAIROS label questions failed: %s", label_questions_error)
+
+        # CL-3 — the idle fit, after the questions and like them a read: when
+        # the training labels have moved, the two components are fitted again
+        # in a worker thread and ONE candidate is held in memory, declared on
+        # /cortex/stats. Off by default, and off makes no call at all. The
+        # store is read here, on this thread; the arithmetic runs on another
+        # and stops between steps when a turn begins. Nothing is written: a
+        # candidate enters the store only by the confirm route's install.
+        learned_fit: "str | None" = None
+        learned_fit_error = ""
+        if _components.fit_enabled():
+            try:
+                _f_store = (getattr(self._services_ref, "store", None)
+                            if self._services_ref is not None else None)
+                _f_recal = (getattr(self._services_ref, "recalibration", None)
+                            if self._services_ref is not None else None)
+                if _f_store is None:
+                    learned_fit_error = "no store is bound to this process"
+                else:
+                    learned_fit = await self.learned_fitter.cycle(
+                        _f_store.conn,
+                        governance=((lambda: _f_recal.verify_governance_records(self.archive_chain))
+                                    if _f_recal is not None else None),
+                        should_stop=lambda: self.session_active)
+                    if learned_fit not in ("fitted", "unchanged"):
+                        learned_fit_error = self.learned_fitter.last_error
+            except Exception as e:
+                learned_fit = None
+                learned_fit_error = f"{type(e).__name__}: {e}"
+                logger.warning("KAIROS idle fit failed: %s", learned_fit_error)
+
+        # CL-5 — the plausibility model's idle fit, as CL-3's: off by default
+        # and off makes no call; read here, fitted on another thread, stopped
+        # between steps by a turn; writes nothing.
+        plausibility_fit: "str | None" = None
+        plausibility_fit_error = ""
+        if _plausibility.fit_enabled():
+            try:
+                _pf_store = (getattr(self._services_ref, "store", None)
+                             if self._services_ref is not None else None)
+                _pf_recal = (getattr(self._services_ref, "recalibration", None)
+                             if self._services_ref is not None else None)
+                if _pf_store is None:
+                    plausibility_fit_error = "no store is bound to this process"
+                else:
+                    plausibility_fit = await self.plausibility_fitter.cycle(
+                        _pf_store.conn,
+                        governance=((lambda: _pf_recal.verify_governance_records(self.archive_chain))
+                                    if _pf_recal is not None else None),
+                        should_stop=lambda: self.session_active)
+                    if plausibility_fit not in ("fitted", "unchanged"):
+                        plausibility_fit_error = self.plausibility_fitter.last_error
+            except Exception as e:
+                plausibility_fit = None
+                plausibility_fit_error = f"{type(e).__name__}: {e}"
+                logger.warning("KAIROS plausibility fit failed: %s", plausibility_fit_error)
 
         # E.3 — persist the association graph this cycle just decayed and
         # demoted, under the lock shared with the chat path. Declared on
@@ -632,6 +790,13 @@ class KairosProcess:
             curiosity_surfaced=len(curious),
             curiosity_top=[cn.node_id for cn in curious],
             curiosity_placement=curiosity_placement(),
+            label_questions=label_questions,
+            label_questions_error=label_questions_error,
+            learned_fit=learned_fit,
+            learned_fit_error=learned_fit_error,
+            plausibility_fit=plausibility_fit,
+            plausibility_fit_error=plausibility_fit_error,
+            plausibility_offered=plausibility_offered,
         )
         return self.last_cycle
 

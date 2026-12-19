@@ -1,5 +1,78 @@
 # CHANGELOG
 
+## 1.2.0
+
+- **A hosted service does not start in token mode.** Each service of the `hosted` compose profile carries a
+  marker for the one mode it runs in, `NEXUS_AUTH_MODE_REQUIRED=proxy`: with its mode edited to token it is
+  refused at start (exit 2, by name, nothing opened), whether or not its tester is set. Until now only a tester
+  that was set refused it. A compose file of your own that was copied from the hosted profile needs the line.
+- **The model server's probes reach a name's second address.** `NEXUS_PROBE_CONNECT_TIMEOUT` now defaults to
+  0.5 s. It was 0.25 s, which is the HTTP client's own wait between a name's addresses, so where `localhost` is
+  `::1` before `127.0.0.1` (Windows) and the model server listens on `127.0.0.1` alone, `/healthz` read
+  `model_probe: failed` and each turn proposed pulling a model that was there. A model server that is not running
+  now costs each probe 0.5 s where it cost 0.25 s. `OLLAMA_URL=http://127.0.0.1:11434`, or a timeout you set
+  yourself, still holds.
+- **A ledger of confirmed labels.** What a person confirmed is now read as labels: an accepted outcome, a
+  supersede, an assertion and an archival each say something of the claims they touched, and
+  `backend/learn/labels.py` reads that from the rows the store already keeps, storing nothing.
+  `/cortex/stats.labels` counts them; `scripts/cl_label_count.py --db data/kb.db` counts them read-only on an
+  instance and says first when there are fewer than 100; one act in five is held out by a fixed rule, and
+  `scripts/cl_evaluate.py` grades a component on those beside prominence order. Nothing is fitted on them yet.
+- **Two settings for what fills the prompt's slots, both off.** `NEXUS_SELF_EXTRACTION_RENDER`
+  (`claim`, `association` or `omit`) decides how a claim the model's own answer left in the store is shown:
+  as a claim, as before; under its own header as unconfirmed, unless a person confirmed it; or not at all.
+  `NEXUS_INJECTION_MIN_WEIGHT` gives no slot to a row whose weight at injection is under it. At the defaults
+  (`claim` and `0`) every request is byte for byte what it was; each record names a setting that is not at its
+  default, and `scripts/cl_loop_measure.py --renders` prints what each changes on a fixture.
+- **What people have said of a claim, counted.** A claim's provenance (`GET /belief/{id}/provenance`) and each row
+  of an answer's provenance panel now carry its confirmations and refutations, read from the confirmed acts on
+  every call and stored nowhere, with a confidence that says how little one label is: the mean and the 90%
+  interval of a Beta posterior (one confirmation reads 0.67, between 0.22 and 0.97). An approval of a whole answer
+  is spread over the claims it rested on. A claim nobody has checked says "never checked", never a number. The
+  counts move no weight and no rank.
+- **A learned ranker beside the frozen model (nothing installed by default; off by default).** A projection over
+  the claims' vectors and a usefulness scorer can be fitted on the confirmed labels (`scripts/cl_fit.py`, or the
+  idle cycle with `NEXUS_LEARNED_FIT=on`; a fit writes nothing). Installing one is a confirmed act
+  (`POST /governance/components/confirm`), refused unless the artefact was fitted on every training act the
+  ledger holds with seed 0, unless the store reproduces a sent one when it fits it again, and unless the
+  evaluation harness reads the scorer more than 0.02 over what is in force on the held-out labels; each act is a sealed governance record, and an earlier scorer can be restored. With
+  `NEXUS_LEARNED_RANKING=on` an installed scorer reorders retrieval only among consecutive claims of one tier and
+  one evidence class, never past a row of another, and the turn's record names it (`learned_components`; `done`
+  contract version 5). On the
+  pre-registered rig (60 worlds, seeded, whose vectors vary 16 coordinates) the fitted scorer read +0.1058 over
+  the prominence order on the held-out labels, with standard error 0.0095, most of it on claims a confirmed act
+  had already judged (on the rest, +0.0477 with standard error 0.0233); on vectors that vary all 768 coordinates a
+  few hundred labels were too few, and on an instance the promotion rule at install decides.
+- **A plausibility report from confirmed claims only (nothing installed by default; off by default).** A small
+  model fitted on the claims people confirmed or corrected, installed through the same confirmed act as the learned
+  ranker, can score each extracted claim, offer near-duplicate pairs to the existing review and list claims whose
+  reverse it finds more plausible (`NEXUS_PLAUSIBILITY_REPORT=on`), and the turn's record names it (`done` contract
+  version 6); it never refuses a claim or moves a weight. On
+  the pre-registered rig (40 worlds whose truth is a type structure) it read +0.6266 over the prominence order on
+  the held-out labels, with standard error 0.0130; its near-duplicate offer found none of the planted pairs, and on
+  an instance the promotion rule at install decides.
+- **Outcome-steered association, built switched off (CL-4).** With `NEXUS_ASSOCIATION_OUTCOMES=on` a turn's
+  co-activity no longer moves an edge of the association graph: it lays an eligibility trace for each pair it would
+  have strengthened, keyed to its record, and a confirmed outcome on that record moves those edges inside the envelope
+  in force, each move recorded and sealed. Each retrieved claim still enters the graph at its own weight, as before,
+  so a contradicting move that takes a retrieved claim's edge below the claim's own weight is undone, as far as that
+  weight, the next time the claim is retrieved. The shipped
+  envelope permits no move; frozen, nothing is written. Proven on a rig with planted outcomes; it shows the mechanism,
+  not that an outcome makes the graph better.
+- **The system can ask (off by default).** With `NEXUS_LABEL_QUESTIONS=on` the idle cycle asks, at most
+  `NEXUS_LABEL_QUESTIONS_PER_DAY` (5) times a day, whether one claim is right: the claims the most answers rest
+  on and the least is known about come first. The console shows a card with the claim, how many answers rest on
+  it and what people have said of it, and three answers: right, wrong, not sure. Nothing is written until a
+  person clicks; an answer is an ordinary confirmed outcome, and "not sure" is recorded as an answer that labels
+  nothing, so the question is not put again for a week. Questions wait for someone to be at the console: while
+  any waits, no more are queued. The order is a setting, `NEXUS_LABEL_QUESTIONS_ORDER` (`ranked` or `random`).
+  On a rig of 40 seeded worlds, 20 questions asked in the ranked order raised the held-out score from 0.5981 to
+  0.659, and 20 asked at random to 0.6005 (a difference of +0.0585, standard error 0.0194, over the 37 worlds
+  whose exam could be scored): that was the pre-registered run, and it is why `ranked` is the default. A
+  replication on 160 more worlds did not reproduce it (+0.0052, standard error 0.0102, over 155 worlds), so the
+  rig does not show that either order gathers better labels (`scripts/cl_question_rig.py`); it is a rig, not an
+  instance.
+
 ## 1.1.0
 
 - **The Talima v1 specification.** `docs/TALIMA_SPEC.md` states the standard so that it can be implemented without

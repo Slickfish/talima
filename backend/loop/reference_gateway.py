@@ -68,7 +68,8 @@ from urllib.parse import urlsplit
 from backend.kb import source_policy
 from backend.kb.gate import MAX_TERM_CHARS, imperative_clause
 from backend.kb.gate import _MARKUP as GATE_MARKUP   # the gate's own pattern: imported, never copied
-from backend.loop.prompt_render import ASSOC_HEADER, CORTEX_HEADER, KB_HEADER, LEGACY_CORTEX_HEADER
+from backend.loop.prompt_render import (ASSOC_HEADER, CORTEX_HEADER, KB_HEADER, LEGACY_CORTEX_HEADER,
+                                        UNCONFIRMED_HEADER)
 
 WEB_HEADER = "[WEB SEARCH — top results]"
 SNIPPET_CUT = 160            # the cut the loop always made
@@ -97,6 +98,18 @@ def _stem(header: str) -> str:
 
 RUNTIME_HEADERS: tuple[str, ...] = tuple(dict.fromkeys(
     _stem(h) for h in (KB_HEADER, ASSOC_HEADER, CORTEX_HEADER, LEGACY_CORTEX_HEADER, WEB_HEADER)))
+# CL-0 — the header the `association` render prints. Judged only while that render is in force (read when a text
+# is judged): at the default nothing prints it, so nothing can forge it, and a result that happens to open with
+# those words flows as it did before the setting existed (run/specs/CL.md, rule 4).
+UNCONFIRMED_STEM = _stem(UNCONFIRMED_HEADER)
+
+
+def runtime_stems() -> tuple[str, ...]:
+    """The openings a field may not carry, now."""
+    from backend.kb import injection
+    if injection.self_extraction_render() == injection.ASSOCIATION:
+        return RUNTIME_HEADERS + (UNCONFIRMED_STEM,)
+    return RUNTIME_HEADERS
 
 
 def legacy_block(results) -> str:
@@ -120,7 +133,7 @@ def judge(text: str) -> tuple[str, ...]:
     if GATE_MARKUP.search(text):
         broken.append(RULE_MARKUP)
     low = text.lower()
-    if _PROVENANCE_KEY.search(low) or any(stem in low for stem in RUNTIME_HEADERS):
+    if _PROVENANCE_KEY.search(low) or any(stem in low for stem in runtime_stems()):
         broken.append(RULE_RUNTIME)
     return tuple(broken)
 

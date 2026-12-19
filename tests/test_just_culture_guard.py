@@ -476,7 +476,7 @@ def test_authority_surfaces_are_derived(rig):
     on_router = {x.endpoint for x in router.routes}
     print(f"\nB-40 authority surfaces (derived): {sorted(authority)}; router prefix {router.prefix!r}; "
           f"routes on the router: {sorted(r.path for r in client.app.routes if getattr(r, 'endpoint', None) in on_router)}")
-    assert len(authority) == 2 and all(p.startswith(router.prefix + "/") for p in authority)
+    assert len(authority) == 3 and all(p.startswith(router.prefix + "/") for p in authority)   # CL-3: the third
     assert authority <= set(PER_PERSON_ROWS)
     on_authority = [h for h in person_aggregation_hits(client.app) if h["surface"] in authority]
     assert on_authority, "the budget report no longer aggregates per actor — the rule has nothing to allow"
@@ -593,7 +593,7 @@ def test_guard_source_names_no_governance_path(rig):
     keys on the router object, and the paths it allows today are derived, not written here."""
     _fx, _svc, client = rig
     live = authority_surfaces(client.app)
-    assert len(live) == 2
+    assert len(live) == 3                       # B-40's two and CL-3's learned components
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     # A whole path, not a prefix: the fixture that installs an envelope posts to the write
     # route one segment further on, and that is not a read surface.

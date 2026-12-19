@@ -418,7 +418,9 @@ GATEWAY_IMPORTS = {
     ("backend.kb.gate", "MAX_TERM_CHARS"), ("backend.kb.gate", "imperative_clause"), ("backend.kb.gate", "_MARKUP"),
     ("backend.loop.prompt_render", "ASSOC_HEADER"), ("backend.loop.prompt_render", "CORTEX_HEADER"),
     ("backend.loop.prompt_render", "KB_HEADER"), ("backend.loop.prompt_render", "LEGACY_CORTEX_HEADER"),
-}
+    ("backend.loop.prompt_render", "UNCONFIRMED_HEADER"),        # CL-0: one more header a result may not open with
+    ("backend.kb", "injection"),             # CL-0: whether the render that prints that header is in force, read
+}                                            # when a text is judged: at the default the judgement is the base's
 POLICY_NAMES_READ = {"ON", "REFERENCE_POLICY", "count", "gateway_on"}
 
 

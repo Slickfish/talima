@@ -230,6 +230,7 @@ FROZEN_IDENTIFIERS = {
     # contract: pinned
     ' is not a store backend NEXUS knows (': 'pinned',
     ' is not an auth mode NEXUS knows (': 'pinned',
+    ' names no auth mode NEXUS knows (': 'pinned',    # W16-B33: a marker (NEXUS_AUTH_MODE_REQUIRED) that names no mode
     'NEXUS_SIGN_REQUESTS=on': 'pinned',
     'nexus-verify: VERIFIED': 'pinned',
     'no `triples` table — is this a NEXUS kb.db?': 'pinned',
@@ -249,6 +250,7 @@ FROZEN_IDENTIFIERS = {
     'NEXUS_ARRIVAL_': 'setting',
     'NEXUS_AUDIT_NETWORK': 'setting',
     'NEXUS_AUTH_MODE': 'setting',
+    'NEXUS_AUTH_MODE_REQUIRED': 'setting',    # W16-B33: the one mode a deployment runs in (the hosted services' marker)
     'NEXUS_BACKUP_DATABASE_URL': 'setting',
     'NEXUS_BACKUP_DIR': 'setting',
     'NEXUS_BACKUP_PASSWORD': 'setting',
@@ -282,6 +284,7 @@ FROZEN_IDENTIFIERS = {
     'NEXUS_HTTPS_PORT': 'setting',
     'NEXUS_IDENTITY_HEADER': 'setting',
     'NEXUS_INFERENCE_SEED': 'setting',
+    'NEXUS_INJECTION_MIN_WEIGHT': 'setting',    # CL-0: a row under this weight at injection fills no slot
     'NEXUS_INGEST_GATE': 'setting',
     # W10c — the interceptor's five settings (docs/CONTRACTS.md, docs/INTERCEPTOR.md).
     'NEXUS_INTERCEPT_DATA_ROOT': 'setting',
@@ -290,6 +293,14 @@ FROZEN_IDENTIFIERS = {
     'NEXUS_INTERCEPT_PROXY_HEADERS': 'setting',
     'NEXUS_INTERCEPT_UPSTREAM': 'setting',
     'NEXUS_KEEP_REQUESTS': 'setting',
+    'NEXUS_LEARNED_FIT': 'setting',    # CL-3: whether the idle cycle fits a candidate in memory (off by default)
+    'NEXUS_LEARNED_RANKING': 'setting',    # CL-3: whether an installed scorer deals retrieval's order inside a tier and a class
+    'NEXUS_PLAUSIBILITY_FIT': 'setting',    # CL-5: whether the idle cycle fits a plausibility candidate in memory (off by default)
+    'NEXUS_PLAUSIBILITY_REPORT': 'setting',    # CL-5: whether an installed plausibility model reports (off by default)
+    'NEXUS_ASSOCIATION_OUTCOMES': 'setting',    # CL-4: whether a turn lays traces and an outcome moves the traced edges (off by default)
+    'NEXUS_LABEL_QUESTIONS': 'setting',    # CL-2: whether the idle cycle asks a person about a claim
+    'NEXUS_LABEL_QUESTIONS_ORDER': 'setting',    # CL-2: ranked or random; the operator's to choose
+    'NEXUS_LABEL_QUESTIONS_PER_DAY': 'setting',    # CL-2: the most questions in any 24 hours of the process
     'NEXUS_LEARNING': 'setting',
     'NEXUS_LEARNING_FROZEN_SINCE': 'setting',
     'NEXUS_MCP_DATA_ROOT': 'setting',
@@ -309,6 +320,7 @@ FROZEN_IDENTIFIERS = {
     'NEXUS_RELATION_TRAILS': 'setting',
     'NEXUS_RELATION_VOCABULARY': 'setting',
     'NEXUS_REPLY_SEPARATION': 'setting',
+    'NEXUS_SELF_EXTRACTION_RENDER': 'setting',    # CL-0: how a claim the model's own answer left is shown
     'NEXUS_SEMANTIC_INDEX_BATCH': 'setting',
     'NEXUS_SEMANTIC_INDEX_EXCLUDE': 'setting',
     'NEXUS_SEMANTIC_MIN_SIMILARITY': 'setting',
@@ -542,7 +554,7 @@ FROZEN_IDENTIFIERS = {
     'sha256:8149c238f49bfc45': 'sql',    # () RETURNS trigger LANGUAGE plpgsql AS $nexus$ DECLARE mx bigint; nxt 
     'sha256:942a42ceff557e38': 'sql',    # () RETURNS trigger LANGUAGE plpgsql AS $nexus$ BEGIN IF NEW.rowid IS N
     'sha256:b77c336c22611ec9': 'sql',    # ; END IF; RETURN NEW; END $nexus$; CREATE OR REPLACE TRIGGER
-    'sha256:bc419cbd8f8c9572': 'sql',    # CREATE TABLE IF NOT EXISTS lineage_records ( lineage_id TEXT PRIMARY K
+    'sha256:4adb72857e01f173': 'sql',    # CREATE TABLE IF NOT EXISTS lineage_records ( lineage_id TEXT PRIMARY K
     # schema: store_name
     'nexus_autoinc__': 'store_name',
     'nexus_lower': 'store_name',
@@ -639,6 +651,7 @@ FROZEN_SITES = {
     ),
     'backend/identity.py': (
         'NEXUS_AUTH_MODE',
+        'NEXUS_AUTH_MODE_REQUIRED',
         'NEXUS_IDENTITY_HEADER',
         'NEXUS_OWNER_IDENTITY',
         'nexus.identity',
@@ -646,6 +659,7 @@ FROZEN_SITES = {
         'sha256:84e4094b65bcdd83',
         'sha256:328a368638e020f0',
         'sha256:7fb69c66c4853807',
+        ' names no auth mode NEXUS knows (',
         ' is not an auth mode NEXUS knows (',
     ),
     'backend/intercept/app.py': (
@@ -677,6 +691,13 @@ FROZEN_SITES = {
     'backend/kb/gate.py': (
         'NEXUS_INGEST_GATE',
         'NEXUS_EXTRACTION_MIN_CONFIDENCE',
+    ),
+    'backend/kb/injection.py': (
+        'NEXUS_SELF_EXTRACTION_RENDER',
+        'NEXUS_INJECTION_MIN_WEIGHT',
+    ),
+    'backend/kb/learned_order.py': (
+        'NEXUS_LEARNED_RANKING',
     ),
     'backend/kb/recalibration.py': (
         'nexus.recalibration',
@@ -726,6 +747,18 @@ FROZEN_SITES = {
         'NEXUS_RELATION_VOCABULARY',
         'sha256:b30610077fe0c2cb',
         'sha256:68cd72c1d381fbb2',
+    ),
+    'backend/learn/components.py': (
+        'NEXUS_LEARNED_FIT',
+    ),
+    'backend/learn/plausibility.py': (
+        'NEXUS_PLAUSIBILITY_REPORT',
+        'NEXUS_PLAUSIBILITY_FIT',
+    ),
+    'backend/learn/questions.py': (
+        'NEXUS_LABEL_QUESTIONS',
+        'NEXUS_LABEL_QUESTIONS_PER_DAY',
+        'NEXUS_LABEL_QUESTIONS_ORDER',
     ),
     'backend/learning.py': (
         'NEXUS_LEARNING',
@@ -854,6 +887,10 @@ FROZEN_SITES = {
         'NEXUS_ANCHOR_URL',
     ),
     # W10c — the two switches moved here from providers/replay_capture.py, their spellings unchanged.
+    'backend/memory/association.py': (
+        'NEXUS_ASSOCIATION_OUTCOMES',
+        'NEXUS_RECALIBRATION=off — no weight may move',
+    ),
     'backend/memory/capture_settings.py': (
         'NEXUS_INFERENCE_SEED',
         'NEXUS_KEEP_REQUESTS',
@@ -890,7 +927,7 @@ FROZEN_SITES = {
         'NexusArchiveChain | None',
     ),
     'backend/memory/lineage.py': (
-        'sha256:bc419cbd8f8c9572',
+        'sha256:4adb72857e01f173',
         'sha256:a88fad8aa706ddbd',
         'sha256:f0f005812f7682d9',
         'sha256:0801c63a1f9c7788',
@@ -1074,6 +1111,36 @@ FROZEN_SITES = {
         'nexus_status',
         'nexus_status',
         'nexus-bundle-smoke-',
+    ),
+    'scripts/cl_loop_measure.py': (
+        'NEXUS_SELF_EXTRACTION_RENDER',
+        'NEXUS_INJECTION_MIN_WEIGHT',
+        'NEXUS_',
+        'NEXUS_LEARNING',
+        'NEXUS_CALIBRATION_LOG',
+        'NEXUS_API_TOKEN',
+    ),
+    'scripts/cl_plausibility_rig.py': (
+        'NEXUS_',
+        'NEXUS_API_TOKEN',
+        'NEXUS_CALIBRATION_LOG',
+    ),
+    'scripts/cl_association_rig.py': (
+        'NEXUS_LEARNING',
+        'NEXUS_API_TOKEN',
+        'NEXUS_ALLOWED_HOSTS',
+        'NEXUS_ASSOCIATION_OUTCOMES',
+        'NEXUS_CALIBRATION_LOG',
+    ),
+    'scripts/cl_question_rig.py': (
+        'NEXUS_',
+        'NEXUS_API_TOKEN',
+        'NEXUS_CALIBRATION_LOG',
+    ),
+    'scripts/cl_rank_rig.py': (
+        'NEXUS_',
+        'NEXUS_API_TOKEN',
+        'NEXUS_CALIBRATION_LOG',
     ),
     'scripts/cp_b49_tally.py': (
         'the fire capture file; default NEXUS_FIRE_CAPTURE_PATH, else data/fire_capture.jsonl',

@@ -137,7 +137,7 @@ def test_c2_a_reopen_reverses_the_close_and_the_close_event_is_untouched(tmp_pat
         before = _row(svc, close["event_id"])
         reopened = _turn(client, bearer, "reopen it", work_unit=UNIT, decision_boundary="reopen", **WHO)
         assert reopened["unit_reopened"] is True and reopened["unit_closed_at_time_of_turn"] is True
-        assert reopened["unit_closed"] is False and reopened["contract_version"] == 4
+        assert reopened["unit_closed"] is False and reopened["contract_version"] == 6
         assert svc.work_units.get(UNIT)["closed_at"] is None and svc.work_units.get(UNIT)["closed_by"] is None
         events = svc.work_units.events(UNIT)
         assert [e["kind"] for e in events] == [wu.KIND_CLOSE, wu.KIND_REOPEN]

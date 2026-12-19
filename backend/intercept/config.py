@@ -165,6 +165,7 @@ def load(environ=None, *, host: "str | None" = None, port: "int | None" = None,
     reason = identity.auth_config_reason(environ)
     if reason:
         named = ("bad_allowed_hosts" if reason == identity.allowed_hosts_reason(environ)
+                 else "auth_mode_not_allowed" if reason == identity.required_mode_reason(environ)
                  else "owner_without_proxy" if reason == identity.owner_reason(environ) else "bad_auth_mode")
         raise ConfigRefused(f"{named}: {reason}")
     ident = identity.identity_config(environ)

@@ -34,7 +34,7 @@
 #
 # No GPU on a runner: the ollama profile is validated (docker compose config)
 # and never run here. No script checks a real model through the stack yet
-# (BACKLOG W3b-E1): the operator's check is one turn through the console.
+# (BACKLOG W3b-E1, closed by saying so): the operator's check is one turn through the console.
 #
 # Bounded, so that a hang fails by name (the operator's instruction of
 # 15 November; tests/test_w3_ci.py C14). The smoke takes about three minutes

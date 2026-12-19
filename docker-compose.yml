@@ -111,6 +111,9 @@ x-tester-env: &tester_env
   NEXUS_API_TOKEN: ""
   LLM_BACKEND: stub
   NEXUS_AUTH_MODE: proxy
+  # W16-B33 — the marker: a tester's NEXUS runs in proxy mode alone. With NEXUS_AUTH_MODE edited to token it does not
+  # start, its tester set or not (exit 2, by name). Taking this line out as well makes another deployment: yours.
+  NEXUS_AUTH_MODE_REQUIRED: proxy
   NEXUS_IDENTITY_HEADER: ${NEXUS_IDENTITY_HEADER:-Tailscale-User-Login}
   NEXUS_STORE: postgres
   # W16 part 4d — each tester declares the names its identity proxy addresses it by (NEXUS_T1_HOSTS and on, below);

@@ -79,6 +79,11 @@ EXPECTED_WRITERS = frozenset({
     # the token could downgrade the instance's whole evidence from `seal` to
     # `issue`.
     ("POST",   "/governance/revocations/confirm"),
+    # CL-3 — a learned component installed, restored or taken out of force.
+    # Acknowledged deliberately and token-gated: an installed scorer, with the
+    # ranking switch on, decides which claims fill the slots the model is
+    # shown, and an act names the actor who made it.
+    ("POST",   "/governance/components/confirm"),
     # AB — trail backfill. Acknowledged deliberately: it writes no belief and
     # moves no weight — it lays association rows in trails' own tables from
     # history that already exists. Token-gated because it consumes months of
@@ -140,6 +145,10 @@ PAYLOADS: dict[tuple[str, str], dict | None] = {
     ("POST", "/governance/revocations/confirm"): {"key_id": "0" * 64, "from_block": 0,
                                                   "reason": "auth sentinel",
                                                   "confirmed": False},
+    # CL-3 — unconfirmed, for the same reason: it stops at the Law 3 gate and
+    # takes nothing out of force.
+    ("POST", "/governance/components/confirm"): {"version": "auth-probe", "uninstall": True,
+                                                 "reason": "auth sentinel", "confirmed": False},
     ("POST", "/kb/dedup/confirm"):   {"subject_a": "a", "relation_a": "is_a",
                                       "object_a": "b", "subject_b": "c",
                                       "relation_b": "is_a", "object_b": "d",
@@ -239,7 +248,8 @@ def test_writer_set_matches_the_acknowledged_list(app_and_token):
     # W9  — 15 -> 16 with /commit (D8).
     # W16 — 16 -> 17 with /governance/revocations/confirm (part 5b).
     # W16-B31 — 17 -> 18 with /console/session, gated by its own credential (OWN_CREDENTIAL_WRITERS).
-    assert len(EXPECTED_WRITERS) == 17 and len(derived) == len(EXPECTED_WRITERS) + len(OWN_CREDENTIAL_WRITERS) == 18
+    # CL-3 — 17 -> 18 bearer writers with /governance/components/confirm; 18 -> 19 in all.
+    assert len(EXPECTED_WRITERS) == 18 and len(derived) == len(EXPECTED_WRITERS) + len(OWN_CREDENTIAL_WRITERS) == 19
 
 
 @pytest.mark.parametrize("method,path", sorted(OWN_CREDENTIAL_WRITERS))
@@ -472,11 +482,12 @@ def posture_violations(text: str) -> list[str]:
 def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(app_and_token):
     """Derived from the router by the dependency, never by a path list: the
     gated GETs are exactly the routes under the prefixes and the
-    store-content reads, in both directions, and there are twenty-nine of
+    store-content reads, in both directions, and there are thirty of
     them (A-2's eleven, W4's /whoami, W6's /work-units/events, W8's
     /lineage/{lineage_id}/proof, W9's /lineage/{lineage_id}/credential and
     /commitments/{id}/receipt, W10b's /actions/{action_id}, W16 part 4b's
-    eleven, and part 5b's /governance/revocations)."""
+    eleven, part 5b's /governance/revocations, and CL-3's
+    /governance/components)."""
     app, _ = app_and_token
     gets = derive_gets(app)
     gated = sorted(p for p, g in gets.items() if g)
@@ -489,13 +500,14 @@ def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(
     absent = [p for p in STORE_CONTENT_READS if p not in gets]   # non-vacuity, per read
     assert not absent, f"store-content reads that are no GET route: {absent}"
     # The count beside the set rule: THREAT_MODEL.md, SECURITY.md and
-    # .env.example say "twenty-nine routes" (eleven until W4's /whoami, twelve
+    # .env.example say "thirty gated reads" (eleven until W4's /whoami, twelve
     # until W6's /work-units/events, thirteen until W8's proof, fourteen until
     # W9's credential, fifteen until its commitment receipt, sixteen until
     # W10b's action receipt, seventeen until W16 part 4b's eleven, twenty-eight
-    # until part 5b's /governance/revocations), so a thirtieth moves this line
-    # and those sentences in the same commit.
-    assert len(gated) == 29, gated
+    # until part 5b's /governance/revocations, twenty-nine until CL-3's
+    # /governance/components), so a thirty-first moves this line and those
+    # sentences in the same commit.
+    assert len(gated) == 30, gated
 
 
 @pytest.mark.parametrize("name", SECURITY_DOCUMENTS)

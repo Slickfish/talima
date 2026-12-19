@@ -10,6 +10,7 @@ import re
 import time
 from dataclasses import dataclass
 
+from backend.kb import learned_order
 from backend.kb.tiered_store import (
     Triple, TripleStore, effective_prominence)
 
@@ -105,8 +106,21 @@ def render_kb_line(subject: str, relation: str, object: str,
     return f"({subject} {relation} {object}) [w={weight:.2f} g={granularity}{tail}]"
 
 
+class Hits(list):
+    """The retrieved rows, a list as before, with what CL-0's two settings did to this retrieval when one of them
+    is not at its default: `withheld`, the candidates given no slot, by rule, and `unconfirmed`, the ids to show
+    apart. And, CL-3, `learned`: the learned components that dealt this retrieval's order (`{kind: version}`),
+    None when none did. With nothing to say `retrieve` returns a plain list, as it always has."""
+
+    def __init__(self, rows=(), *, withheld=None, unconfirmed=frozenset(), learned=None):
+        super().__init__(rows)
+        self.withheld = withheld
+        self.unconfirmed = unconfirmed
+        self.learned = learned
+
+
 class TripleRetriever:
-    def __init__(self, store: TripleStore, *, semantic=None, trails=None):
+    def __init__(self, store: TripleStore, *, semantic=None, trails=None, components=None):
         """`semantic` is an optional `SemanticIndex` (W.1); `trails` an
         optional `TrailStore` (Packet AB).
 
@@ -114,10 +128,18 @@ class TripleRetriever:
         store whose index has never been built — and because with
         `NEXUS_SEMANTIC_SLOTS=0` / `NEXUS_TRAIL_SLOTS=0`, which are the
         defaults, a channel that IS present contributes nothing.
+
+        `components` (CL-3) is the reader of the installed learned scorer,
+        or None. This module imports none of the learning code: it is handed
+        a component and asks it one thing, behind `NEXUS_LEARNED_RANKING`.
         """
         self.store = store
         self.semantic = semantic
         self.trails = trails
+        self.components = components
+        # CL-5 — the plausibility report's reader, carried here for the loop to
+        # hand extracted claims to; retrieval itself never reads it.
+        self.plausibility = None
 
     def _semantic_candidates(self, candidates: list, lexical_ids: set,
                              query_embedding, top_k: int) -> dict:
@@ -306,6 +328,25 @@ class TripleRetriever:
         # Co-activations represent "these terms have appeared together"
         # — useful for hippocampal recall but pollution in LLM context
         # when they dominate the candidate pool. Cap them at 20% of top_k.
+        # CL-0 (G4) — what may fill a slot, behind two settings whose defaults
+        # change nothing and query nothing (backend/kb/injection.py). Before
+        # the cut, so the slots go to the rows that remain.
+        from backend.kb import injection
+        scored, withheld, unconfirmed = injection.apply(scored, self.store)
+        # CL-3 — a learned scorer, when one is installed and the switch is on,
+        # deals the rows of each (tier, evidence class) among the positions
+        # those rows already hold (backend/kb/learned_order.py): the rows that
+        # may fill a slot, after CL-0's settings and before the cut. The sort
+        # above is untouched and no row crosses a tier or a class; `rt.score`
+        # stays the row's prominence. Off, the default, no call is made into
+        # the component, whatever is installed.
+        learned = None
+        if self.components is not None and learned_order.enabled():
+            usefulness, learned = self.components.usefulness([rt.triple for rt in scored], now)
+            if learned:
+                scored = learned_order.deal(scored, usefulness)
+            else:
+                learned = None
         grounded = [rt for rt in scored if rt.triple.relation != "co_activated"]
         coactivated = [rt for rt in scored if rt.triple.relation == "co_activated"]
 
@@ -347,4 +388,8 @@ class TripleRetriever:
                 logger.debug("[retrieve-diag]   dropped: tier=%d score=%.3f src=%s (%s %s %s)",
                              t.tier, rt.score, t.source, t.subject, t.relation, t.object)
 
-        return final
+        if withheld is None and learned is None:
+            return final
+        return Hits(final, withheld=withheld,
+                    unconfirmed=frozenset(rt.triple.id for rt in final) & unconfirmed,
+                    learned=learned)

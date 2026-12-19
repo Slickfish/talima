@@ -103,6 +103,11 @@ RECIPES: dict[str, Recipe] = {
                                    "a capture with no rows is 'nothing to extract', exit 2; the store is opened "
                                    "and its md5 printed before the verdict"),
     "claim_graph_probe.py": R((["--kb", "{kb}", "--out", "{out}/probe.json"],)),
+    "cl_evaluate.py": R((["--db", "{kb}"],)),                    # CL-0: the null on the rig's store; no pair there is not an error
+    "cl_fit.py": R((["--db", "{kb}", "--out", "{out}/candidate.json"],), 2,
+                   "CL-3: the fixture's store holds under 100 training labels, so the fit is refused by name "
+                   "(`too_few_labels`) and no file is written; a fit that writes is tests/test_cl3_rig.py's"),
+    "cl_label_count.py": R((["--db", "{kb}", "--selftest"],)),   # CL-0: the ledger counted, and a write refused
     "coactivation_eligibility.py": R((["--kb", "{kb}"],)),      # the forecast path, on planted rows: test_w1_readonly_open.py (C)
     "consolidation_feedback.py": R((["--db", "{kb}"],)),
     "consolidation_sample.py": R((["--db", "{kb}", "--out", "{out}/sample.json"],)),

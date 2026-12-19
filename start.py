@@ -98,7 +98,7 @@ EXIT_INTERRUPTED = 130           # 128 + SIGINT: what a shell reports for Ctrl+C
 # startup-probe paragraph), against ~2 ms on Linux. A connect budget below
 # that would report a closed port as "timed out". 5.0 s is the pre-R.2 flat
 # timeout, and it is per attempt here (`socket.create_connection`), so every
-# platform finishes refusing inside it. The providers' own 0.25 s probe
+# platform finishes refusing inside it. The providers' own 0.5 s probe
 # budget (`backend/providers/base.py`) is for a different question.
 CONNECT_BUDGET_S = 5.0
 
@@ -729,8 +729,9 @@ def auth_check(environ=None) -> tuple["str | None", object]:
     """(problem, config): the identity settings as the server's factory will
     read them (`backend/identity.py`, standard library only). `problem` is
     the factory's own refusal text (a NEXUS_AUTH_MODE that names no mode,
-    a proxy-mode header no request could carry, or, since W16 part 7d, an
-    owner declared in token mode), with `config` None;
+    a proxy-mode header no request could carry, a mode the deployment's
+    marker does not allow (W16-B33), or, since W16 part 7d, an owner
+    declared in token mode), with `config` None;
     else None and the `IdentityConfig`."""
     environ = os.environ if environ is None else environ
     _repo_importable()

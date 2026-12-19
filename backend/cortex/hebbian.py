@@ -261,6 +261,49 @@ class HebbianUpdater:
 
     # ---------- helpers ----------
 
+    def eligible_pairs(
+        self,
+        activation: "ActivationMap",
+        *,
+        strengthen_multiplier: float = DEFAULT_STRENGTHEN_MULT,
+        error: "PredictionError | None" = None,
+    ) -> "tuple[list[tuple[str, str, float]], HebbianResult]":
+        """CL-4 — the pairs `update` would strengthen, each with the multiplier it would apply (summed where a pair
+        recurs: the full pairing can fire a node twice), and a result that moved nothing. The same pairing as
+        `update` (AM: the top-k fired nodes; every fired node under `full`); nothing is formed, strengthened,
+        weakened or pruned. With NEXUS_ASSOCIATION_OUTCOMES=on the turn lays these as eligibility traces instead of
+        calling `update` (backend/memory/association.py); a test holds the two pairings equal."""
+        from backend.cortex.predictive import CONFIRMED_MULTIPLIER, SURPRISE_MULTIPLIER
+
+        result = HebbianResult()
+        fired_set = {n for n, _ in activation.fired_sequence}
+        result.fired_events = len(activation.fired_sequence)
+        result.pairing_mode = mode = pairing_mode()
+        if mode == "full":
+            fired_ids = [n for n, _ in activation.fired_sequence]
+            result.nodes_paired = len(fired_set)
+        else:
+            result.k = pairing_topk()
+            fired_ids = [n for n, _ in activation.top_k(result.k)]
+            result.nodes_paired = len(fired_ids)
+        pairs: dict = {}
+        for i, src in enumerate(fired_ids):
+            for tgt in fired_ids[i + 1:]:
+                if src == tgt:
+                    continue
+                mult = strengthen_multiplier
+                if error is not None:
+                    if tgt in error.high_surprise:
+                        mult = SURPRISE_MULTIPLIER
+                    elif tgt in error.confirmed:
+                        mult = CONFIRMED_MULTIPLIER
+                pairs[(src, tgt)] = pairs.get((src, tgt), 0.0) + float(mult)
+        # Nothing was pruned because no prune ran: the frame says so (null, `not_run`), as it says a prune that
+        # failed closed (null, `unavailable`), rather than reporting a prune of nothing.
+        result.pruned = None
+        result.protection_state = "not_run"
+        return [(src, tgt, mult) for (src, tgt), mult in pairs.items()], result
+
     def decay_pass(self, hippocampus: "Hippocampus", days: float) -> int:
         """Apply time-decay to every in-memory edge, then prune.
 

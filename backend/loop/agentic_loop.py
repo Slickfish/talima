@@ -294,7 +294,7 @@ def assemble_context(
             else:
                 # Claims under KB CONTEXT; substrate rows under their own
                 # header — still injected, no longer presented as facts.
-                block_parts.extend(kb_sections(hits))
+                block_parts.extend(kb_sections(hits, getattr(hits, "unconfirmed", frozenset())))
 
     if hippocampus is not None and hits:
         seeds = _ingest_hits_into_hippocampus(hippocampus, hits)
@@ -334,10 +334,17 @@ def assemble_context(
             )
 
     block = ("\n\n" + "\n\n".join(block_parts)) if block_parts else ""
+    # CL-0 (G4) — nothing at both defaults. Under the legacy render there is
+    # one section, so no row is shown apart and none is named as one.
+    from backend.kb import injection as _injection
+    injected_under = _injection.context_keys(
+        getattr(hits, "withheld", None),
+        frozenset() if legacy else getattr(hits, "unconfirmed", frozenset())) or None
     return AssembledContext(
         hits=hits, activation=activation,
         vector_chunks=vector_chunks, block=block,
-        rendered_activation=rendered,
+        rendered_activation=rendered, injection=injected_under,
+        learned=getattr(hits, "learned", None),          # CL-3: None unless a learned scorer dealt the order
     )
 
 
@@ -523,6 +530,12 @@ class TurnHandle:
     # W10b (D4) — the id the record will carry, minted at the turn's start so
     # an action the first half takes can name it
     lineage_id: str | None = None
+    # CL-0 (G4) — what the record's `context` block says of the two injection
+    # settings when one is not at its default; None at both defaults
+    injection: "dict | None" = None
+    # CL-3 — the learned components that dealt this turn's retrieval order
+    # (`{kind: version}`), which the record names; None when none did
+    learned: "dict | None" = None
 
 
 async def prepare_turn(
@@ -648,6 +661,8 @@ async def prepare_turn(
     vector_chunks = ctx.vector_chunks
     dynamic_block = ctx.block
     rendered_activation = ctx.rendered_activation
+    injection_context = ctx.injection        # CL-0 (G4): None at both defaults
+    learned_context = ctx.learned            # CL-3: None unless a learned scorer dealt the order
 
     # CP — the fire capture's observation of THIS turn's rebuilt block, taken
     # here, at assembly, BEFORE this turn's own cascade: the previous fire's
@@ -929,6 +944,8 @@ async def prepare_turn(
         vector_chunks = ctx.vector_chunks
         dynamic_block = ctx.block
         rendered_activation = ctx.rendered_activation
+        injection_context = ctx.injection
+        learned_context = ctx.learned
 
     system_content = STABLE_SYSTEM_PREFIX + dynamic_block
     assert_stable_prefix(system_content, STABLE_SYSTEM_PREFIX)  # Law VII guard
@@ -982,6 +999,7 @@ async def prepare_turn(
         unit_id=_unit_id, unit_status=_unit_status, attribution=_attribution,
         accountable=_accountable, asserted_by=_asserted_by, boundary=_boundary,
         flags=tuple(_flags), active_provider=active_provider, lineage_id=_lineage_id,
+        injection=injection_context, learned=learned_context,
     )
 
 
@@ -1224,6 +1242,16 @@ async def complete_turn(
     # the record hash and, later, the chain seal) as well as driving
     # reinforcement below.
     cited_belief_ids = cited_ids(hits, assistant_msg["content"])
+    # CL-5 — the plausibility report: a score beside each claim extracted this
+    # turn, by the model in force, behind NEXUS_PLAUSIBILITY_REPORT (the reader
+    # checks it; off, no call into the model is made). Scored before the record,
+    # so the record can name the model when it scored one or more. A report: it
+    # refuses nothing and moves no weight. The loop imports none of the
+    # learning code; the reader is handed in on the retriever.
+    _plaus_reader = getattr(retriever, "plausibility", None)
+    plausibility_scores, _plaus_named = ((None, None) if _plaus_reader is None or not extracted
+                                         else _plaus_reader.report(extracted))
+    learned_named = {**(handle.learned or {}), **(_plaus_named or {})} or None
     reinforce_mode_used = reinforce_mode()
     reinforce_ids = (
         cited_belief_ids if reinforce_mode_used == "citation"
@@ -1279,6 +1307,9 @@ async def complete_turn(
                     "activation": [list(r) for r in rendered_activation],
                     # BA fix 6 — the record carries the same declaration.
                     "extraction_failed": extraction_failed,
+                    # CL-0 (G4) — the injection settings, named only when one
+                    # is not at its default: no key at both defaults.
+                    **(handle.injection or {}),
                 },
                 # AU — the flag's producer, named on the record.
                 citation_test=citation_test_version(),
@@ -1298,6 +1329,7 @@ async def complete_turn(
                 boundary_asserted_by=_asserted_by,
                 attribution_flags=_flags,
                 learning_mode=learning_declaration()["state"],   # LS — read at write time
+                learned_components=learned_named,                # CL-3/CL-5 — what learned, applied to this turn
                 # W0b — the replay capture and the exact request bytes.
                 **_replay_capture_args(handle, capture, record_scope),
             )
@@ -1358,10 +1390,12 @@ async def complete_turn(
         yield sse_event("token", {"t": _text}), state
     if structured.answer_empty:
         yield sse_event("token", {"t": ANSWER_EMPTY_CONSOLE_MESSAGE}), state
-    if extracted:
+    if extracted and plausibility_scores is None:
+        yield sse_event("triples_extracted", [e.to_dict() for e in extracted]), state
+    elif extracted:                                                # CL-5, only when the report ran
         yield sse_event("triples_extracted", [
-            e.to_dict() for e in extracted
-        ]), state
+            {**e.to_dict(), "plausibility": (None if s is None else round(s, 6))}
+            for e, s in zip(extracted, plausibility_scores)]), state
     for c in contradictions:
         yield sse_event("contradiction_found", c.to_dict()), state
 
@@ -1488,7 +1522,17 @@ async def complete_turn(
 
     # Stage 5: Hebbian update — Phase 7 modulated by prediction error when present.
     if hippocampus is not None and hebbian is not None and activation is not None:
-        result = hebbian.update(hippocampus, activation, error=error)
+        # CL-4 — with NEXUS_ASSOCIATION_OUTCOMES=on the turn moves no edge: it lays one
+        # eligibility trace per pair the update would have strengthened, keyed to this
+        # turn's record, for a later confirmed outcome to move (the three-factor rule).
+        # Off (the default) this is today's update. The store is handed in on the
+        # retriever; the loop imports nothing of it.
+        _assoc = getattr(retriever, "association", None)
+        if _assoc is not None and _assoc.on():
+            _pairs, result = hebbian.eligible_pairs(activation, error=error)
+            _assoc.lay_traces(lineage_id, _pairs)
+        else:
+            result = hebbian.update(hippocampus, activation, error=error)
         # H.3b — declared as `hebbian_update` in CLAUDE.md's SSE contract and
         # emitted as `hebbian` since it shipped. Pure naming drift on a path
         # that runs every turn: the payload was always correct, the label was
@@ -1632,7 +1676,12 @@ async def complete_turn(
         # (B-43, pre-CE). 3: C-38 — `answer_empty`, `extraction_input_chars`,
         # `extraction_input_truncated`, `answer_chars`, `reasoning_chars`.
         "learning": learning_declaration(),
-        "contract_version": 4,
+        "contract_version": 6,
+        # CL-3 — the learned components that took part in this turn, as the
+        # record names them; only when one did: the scorer that dealt the
+        # retrieval order (5), and since CL-5 the plausibility model that
+        # scored a claim extracted from it (6).
+        **({"learned_components": dict(learned_named)} if learned_named else {}),
         # C-38 — the reply, separated: the answer's length, the reasoning's
         # (null when the reply carried none), and the declared empty-answer
         # state with its reason (only when set). The extraction window is

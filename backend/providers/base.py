@@ -28,7 +28,15 @@ import httpx
 #
 # Both numbers are provisional and both are env-tunable. Setting
 # NEXUS_PROBE_CONNECT_TIMEOUT=5.0 restores the flat behaviour exactly.
-DEFAULT_PROBE_CONNECT_TIMEOUT = 0.25     # PROVISIONAL
+#
+# DIGEST-B1 (a), the operator's ruling of 5 December: 0.5 s, where R.2 chose
+# 0.25 s. The HTTP client tries a name's second address 0.25 s after its first
+# (anyio's `happy_eyeballs_delay`), so a budget of 0.25 s ended as that attempt
+# would start: against `localhost` on Windows (`::1` before Ollama's 127.0.0.1)
+# the probe failed with the daemon up. Twice the stagger reaches the second
+# address; a daemon that is not there costs a probe 0.5 s where it cost 0.25 s.
+# tests/test_digest_read_budget.py P1 holds the default to twice the stagger.
+DEFAULT_PROBE_CONNECT_TIMEOUT = 0.5      # PROVISIONAL
 DEFAULT_LIST_MODELS_TIMEOUT   = 5.0      # unchanged from before R.2
 
 
@@ -77,11 +85,11 @@ def after_answer_timeout() -> httpx.Timeout:
 
     The probes' short connect (`probe_connect_timeout()`, R.2) is for a server that may not be there. The HTTP
     client starts a name's second address one stagger after its first (anyio's `happy_eyeballs_delay`, 0.25 s), so
-    that budget, at its default, expires as the second attempt begins. Where `localhost` is `::1` first, the
-    daemon listens on 127.0.0.1 alone and a closed port is not refused at once (Windows: R.2's 2.45 s), both reads
-    ended `ConnectTimeout` on every turn and no record carried a digest, though the model had answered on the same
-    URL (the operator's question of 4 December; tests/test_digest_read_budget.py). The probes keep their budget:
-    its default is R.2's ratchet and a ruling of its own (BACKLOG DIGEST-B1)."""
+    at R.2's default of 0.25 s that budget expired as the second attempt began. Where `localhost` is `::1` first,
+    the daemon listens on 127.0.0.1 alone and a closed port is not refused at once (Windows: R.2's 2.45 s), both
+    reads ended `ConnectTimeout` on every turn and no record carried a digest, though the model had answered on
+    the same URL (the operator's question of 4 December; tests/test_digest_read_budget.py). The probes keep a
+    short budget of their own: its default is 0.5 s since DIGEST-B1 (a), twice the stagger (the constant, above)."""
     return httpx.Timeout(DEFAULT_LIST_MODELS_TIMEOUT)
 
 

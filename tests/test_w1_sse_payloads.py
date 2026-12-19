@@ -407,7 +407,18 @@ def _resolve(payload, event: str, fn, where: str, sources: dict | None = None):
     if isinstance(payload, ast.ListComp):
         shape, payload = "array", payload.elt
     if isinstance(payload, ast.Dict):
-        return (shape, *_dict_keys(payload, where))
+        # A `**x.to_dict()` spread is read as the event's answered class (CL-5: an extracted triple with its
+        # plausibility beside it), and its receiver is held to the same table as a bare `to_dict()` payload.
+        spreads = [v for k, v in zip(payload.keys, payload.values) if k is None and isinstance(v, ast.Call)
+                   and isinstance(v.func, ast.Attribute) and v.func.attr == "to_dict" and event in TO_DICT_PAYLOADS]
+        rest = ast.Dict(keys=[k for k, v in zip(payload.keys, payload.values) if not any(v is s for s in spreads)],
+                        values=[v for v in payload.values if not any(v is s for s in spreads)])
+        always, cond, unresolved = _dict_keys(rest, where)
+        for spread in spreads:
+            a, c, u = _class_to_dict_keys(*TO_DICT_PAYLOADS[event], sources)
+            always, cond = always | a, cond | c
+            unresolved += u + _receiver_problem(event, spread, where)
+        return shape, always, cond, unresolved
     if (isinstance(payload, ast.Call) and isinstance(payload.func, ast.Attribute)
             and payload.func.attr == "to_dict" and event in TO_DICT_PAYLOADS):
         a, c, u = _class_to_dict_keys(*TO_DICT_PAYLOADS[event], sources)
@@ -1052,3 +1063,18 @@ def test_p3c_a_closed_row_missing_a_declared_key_is_named():
     assert md2 != md and html2 != html, "the planting did not take"
     problems = reference_problems(md=md2, html=html2)
     assert any("turn_start is closed here but lists []" in p for p in problems), problems
+
+
+def test_a_to_dict_spread_is_read_as_its_class_and_its_receiver_is_held_to_the_table():
+    """CL-5: `{**e.to_dict(), "plausibility": ...}` is read as the event's answered class plus the key beside it.
+    Witness: the same spread from a receiver no table answers for is named, and a spread of any other call is
+    still unreadable."""
+    def resolve(text: str):
+        return _resolve(ast.parse(text, mode="eval").body, "triples_extracted", None, "planted")
+    shape, always, _cond, unresolved = resolve('[{**e.to_dict(), "plausibility": s} for e, s in pairs]')
+    assert shape == "array" and unresolved == []
+    assert always == {"subject", "relation", "object", "confidence", "plausibility"}, always
+    _s, _a, _c, unresolved = resolve('[{**t.to_dict(), "plausibility": s} for t, s in pairs]')
+    assert unresolved == ["planted: triples_extracted sends the to_dict() of an unanswered receiver t"], unresolved
+    _s, _a, _c, unresolved = resolve('[{**e.as_row(), "plausibility": s} for e, s in pairs]')
+    assert unresolved == ["planted: a spread of e.as_row()"], unresolved

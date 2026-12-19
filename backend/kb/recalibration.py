@@ -131,6 +131,54 @@ def unsigned_zero(x):
     return x + 0.0 if isinstance(x, float) else x
 
 
+# CL-4 — an association event's REAL fields, written with an unsigned zero as the recalibration's are (W0b).
+ASSOC_REAL_FIELDS = ("eligibility", "faded", "delta", "weight_before", "weight_after")
+
+
+def association_event_body(r) -> dict:
+    """The hashed body of one association event, from its row or the values about to be written: one rule for the
+    writer (backend/memory/association.py) and `verify_governance_records`. `refusal_detail` is outside it, as the
+    recalibration's is."""
+    return {"event_id": r["event_id"], "ts": r["ts"], "lineage_id": r["lineage_id"], "outcome_ref": r["outcome_ref"],
+            "source": r["source"], "target": r["target"],
+            **{f: unsigned_zero(float(r[f])) for f in ASSOC_REAL_FIELDS},
+            "envelope_version": r["envelope_version"],
+            "actor": {"id": r["actor_id"], "role": r["actor_role"], "source": r["actor_source"]},
+            "applied": bool(r["applied"]), "refusal_rule": r["refusal_rule"]}
+
+
+def association_event_hash(r) -> str:
+    return _canonical_hash(association_event_body(r))
+
+
+class ComponentRefused(Exception):
+    """CL-3 — a component act the instance would not or could not make: `rule` names it, `detail` says why."""
+
+    def __init__(self, rule: str, detail: str):
+        super().__init__(f"{rule}: {detail}")
+        self.rule = rule
+        self.detail = detail
+
+
+def component_row_problem(r) -> "str | None":
+    """CL-3 — what a component act's row no longer binds: `row` when its own hash does not recompute from its
+    fields, `artefact_bytes_differ` when its artefact's bytes do not hash to the `artefact_hash` that hash covers;
+    None when it binds both. One function, read by the governance verifier and by a restore, which copies a row's
+    bytes and must not copy bytes rewritten together with their hash (the verifier's M3)."""
+    from backend.kb.schema import learned_component_body, learned_component_hash
+    body = learned_component_body(
+        r["version"], r["kind"], r["ts"], r["actor_id"], r["actor_role"], r["actor_source"], r["reason"],
+        r["promotion"], r["scope"], artefact_hash=r["artefact_hash"], restores=r["restores"],
+        label_count=r["label_count"], label_digest=r["label_digest"], held_out_score=r["held_out_score"],
+        baseline_score=r["baseline_score"], null_score=r["null_score"], margin=r["margin"])
+    if learned_component_hash(body) != r["record_hash"]:
+        return "row"
+    if (r["artefact"] is None) != (r["artefact_hash"] is None) or (
+            r["artefact"] is not None and _sha256(r["artefact"]) != r["artefact_hash"]):
+        return "artefact_bytes_differ"
+    return None
+
+
 class EnvelopeViolation(Exception):
     """A recalibration was refused by policy.
 
@@ -374,6 +422,42 @@ CREATE TABLE IF NOT EXISTS recalibration_events (
 );
 CREATE INDEX IF NOT EXISTS idx_recal_belief ON recalibration_events(belief_id);
 CREATE INDEX IF NOT EXISTS idx_recal_ts ON recalibration_events(ts);
+-- CL-4: a turn's eligibility traces, keyed to its record (written only with
+-- the switch on, and never under frozen), and the ninth
+-- governance table: each move an outcome made on a traced edge, applied or
+-- refused, sealed like the other eight (backend/memory/association.py).
+CREATE TABLE IF NOT EXISTS association_traces (
+    lineage_id   TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    target       TEXT NOT NULL,
+    eligibility  REAL NOT NULL,
+    ts           REAL NOT NULL,
+    PRIMARY KEY (lineage_id, source, target)
+);
+CREATE TABLE IF NOT EXISTS association_events (
+    event_id          TEXT PRIMARY KEY,
+    ts                REAL NOT NULL,
+    lineage_id        TEXT NOT NULL,
+    outcome_ref       TEXT NOT NULL,
+    source            TEXT NOT NULL,
+    target            TEXT NOT NULL,
+    eligibility       REAL NOT NULL,
+    faded             REAL NOT NULL,
+    delta             REAL NOT NULL,
+    weight_before     REAL NOT NULL,
+    weight_after      REAL NOT NULL,
+    envelope_version  TEXT NOT NULL,
+    actor_id          TEXT NOT NULL,
+    actor_role        TEXT NOT NULL,
+    actor_source      TEXT NOT NULL,
+    applied           INTEGER NOT NULL,
+    refusal_rule      TEXT NOT NULL DEFAULT '',
+    refusal_detail    TEXT NOT NULL DEFAULT '',
+    record_hash       TEXT NOT NULL,
+    sealed_block      INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_assoc_lineage ON association_events(lineage_id);
+CREATE INDEX IF NOT EXISTS idx_assoc_edge ON association_events(source, target);
 """
 
 
@@ -424,6 +508,8 @@ class RecalibrationStore:
         self.conn.executescript(WORK_UNIT_EVENTS_DDL)   # W6 — additive; WorkUnitStore writes it, this store seals it
         from backend.kb.schema import RECORD_TOMBSTONES_DDL
         self.conn.executescript(RECORD_TOMBSTONES_DDL)  # W8 (D9) — LineageStore writes it, this store seals it
+        from backend.kb.schema import LEARNED_COMPONENTS_DDL
+        self.conn.executescript(LEARNED_COMPONENTS_DDL)  # CL-3 — additive; this store writes it and seals it
         self.conn.execute(
             "INSERT OR IGNORE INTO scope_meta (id, recordable_since) "
             "VALUES (1, ?)", (time.time(),))
@@ -516,6 +602,89 @@ class RecalibrationStore:
             envelope=Envelope.from_dict(json.loads(r["policy_json"])),
             record_hash=r["record_hash"], sealed_block=r["sealed_block"],
             scope=r["scope"])
+
+    # ---------- learned components (CL-3) ----------
+
+    def record_component(self, *, version: str, kind: str, reason: str, promotion: str,
+                         actor: "Actor | str | None" = None, scope: str = "default",
+                         artefact_text: "str | None" = None, artefact_hash: "str | None" = None,
+                         restores: "str | None" = None, label_count: "int | None" = None,
+                         label_digest: "str | None" = None, held_out_score: "float | None" = None,
+                         baseline_score: "float | None" = None, null_score: "float | None" = None,
+                         margin: "float | None" = None) -> dict:
+        """One component act, written: an install, a restore or an uninstall (run/specs/CL-3.md, Q4). The ONE
+        writer of `learned_components`, called by the confirm route's install alone; every check is the
+        caller's (backend/learn/components.py) but this one: a version is a name for a decision, and one that
+        exists is refused (`version_reused`), as an envelope's is. A confirmed act: it stands under the freeze."""
+        from backend.kb.schema import COMPONENT_KINDS, learned_component_body, learned_component_hash
+        if kind not in COMPONENT_KINDS:
+            raise ValueError(f"unknown component kind {kind!r}: {' | '.join(COMPONENT_KINDS)}")
+        who = _as_actor(actor)
+        # In force is the latest act, so an act is never dated before the newest one: on a clock that stood still,
+        # or stepped back, it is a microsecond after it (the verifier's M5), and the order is the order made.
+        newest = self.conn.execute("SELECT MAX(ts) AS newest FROM learned_components").fetchone()
+        newest = newest["newest"] if newest is not None else None
+        ts = time.time() if newest is None else max(time.time(), float(newest) + 1e-6)
+        scope = (scope or "default").strip() or "default"
+
+        def number(value):
+            return None if value is None else round(float(value), 6) + 0.0
+
+        fields = {"artefact_hash": artefact_hash, "restores": restores,
+                  "label_count": None if label_count is None else int(label_count),
+                  "label_digest": label_digest, "held_out_score": number(held_out_score),
+                  "baseline_score": number(baseline_score), "null_score": number(null_score),
+                  "margin": number(margin)}
+        body = learned_component_body(version, kind, ts, who.id, who.role, who.source, reason, promotion, scope,
+                                      **fields)
+        rec_hash = learned_component_hash(body)
+        try:
+            self.conn.execute(
+                "INSERT INTO learned_components (version, kind, ts, actor_id, actor_role, actor_source, reason, "
+                "artefact, artefact_hash, restores, label_count, label_digest, held_out_score, baseline_score, "
+                "null_score, margin, promotion, record_hash, scope) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (version, kind, ts, who.id, who.role, who.source, reason, artefact_text, fields["artefact_hash"],
+                 fields["restores"], fields["label_count"], fields["label_digest"], fields["held_out_score"],
+                 fields["baseline_score"], fields["null_score"], fields["margin"], promotion, rec_hash, scope))
+        except IntegrityError as e:
+            self.conn.rollback()
+            raise ComponentRefused(
+                "version_reused",
+                f"component version {version!r} already exists; a version names one decision") from e
+        self.conn.commit()
+        logger.info("learned component %s (%s) recorded by %s: %s", version, kind, who.id, reason)
+        return self.component(version)
+
+    @staticmethod
+    def _component_row(r: Row) -> dict:
+        return {name: r[name] for name in (
+            "version", "kind", "ts", "actor_id", "actor_role", "actor_source", "reason", "artefact",
+            "artefact_hash", "restores", "label_count", "label_digest", "held_out_score", "baseline_score",
+            "null_score", "margin", "promotion", "record_hash", "sealed_block", "scope")}
+
+    def component(self, version: str) -> "dict | None":
+        row = self.conn.execute("SELECT * FROM learned_components WHERE version = ?", (version,)).fetchone()
+        return self._component_row(row) if row else None
+
+    def component_history(self) -> list:
+        """Every component act, oldest first. `record_component` dates each act after the newest, so no two share
+        an instant; the version breaks a tie only in a row written by hand, in the order Python gives the names
+        (no database's collation decides it)."""
+        rows = [self._component_row(r) for r in self.conn.execute("SELECT * FROM learned_components")]
+        return sorted(rows, key=lambda row: (row["ts"], row["version"]))
+
+    def scorer_in_force(self) -> "dict | None":
+        """The scorer the latest act put in force: the newest row that is a scorer or an uninstall, when it is a
+        scorer. None when nothing was installed or the newest such act took everything out of force. A
+        projection is in force through the scorer that names it, and through nothing else."""
+        return self.kind_in_force("scorer")
+
+    def kind_in_force(self, kind: str) -> "dict | None":
+        """The act of `kind` the latest acts put in force (CL-5 generalised it): the newest row of that kind or an
+        uninstall, when it is of that kind. An uninstall ends every kind."""
+        acts = [row for row in self.component_history() if row["kind"] in (kind, "none")]
+        return acts[-1] if acts and acts[-1]["kind"] == kind else None
 
     # ---------- outcomes ----------
 
@@ -1021,6 +1190,12 @@ class RecalibrationStore:
             # W8 (D9) — so is a record's content disposed of.
             ("SELECT event_id AS k, record_hash FROM record_tombstones "
              "WHERE sealed_block IS NULL", "event_id"),
+            # CL-3 — and a learned component installed, restored or taken out.
+            ("SELECT version AS k, record_hash FROM learned_components "
+             "WHERE sealed_block IS NULL", "version"),
+            # CL-4 — and an outcome's move on a traced edge, applied or refused.
+            ("SELECT event_id AS k, record_hash FROM association_events "
+             "WHERE sealed_block IS NULL", "event_id"),
         ):
             out.extend((r["k"], r["record_hash"]) for r in self.conn.execute(sql))
         return out
@@ -1035,7 +1210,9 @@ class RecalibrationStore:
                            ("archival_events", "event_id"),
                            ("refused_requests", "event_id"),
                            ("work_unit_events", "event_id"),
-                           ("record_tombstones", "event_id")):
+                           ("record_tombstones", "event_id"),
+                           ("learned_components", "version"),
+                           ("association_events", "event_id")):
             cur = self.conn.executemany(
                 f"UPDATE {table} SET sealed_block = ? "
                 f"WHERE {col} = ? AND sealed_block IS NULL",
@@ -1219,6 +1396,10 @@ class RecalibrationStore:
                         break
             _check("recalibration_events", r["event_id"], body,
                    r["record_hash"], r["sealed_block"])
+        # CL-4 — each move on a traced edge, recomputed by the writer's own rule.
+        for r in self.conn.execute("SELECT * FROM association_events"):
+            _check("association_events", r["event_id"], association_event_body(r),
+                   r["record_hash"], r["sealed_block"])
         # AL — the archival ledger, recomputed by the writer's own rule
         # (backend/kb/schema.py) so the two cannot drift.
         from backend.kb.schema import archival_event_body, archival_event_hash
@@ -1315,6 +1496,26 @@ class RecalibrationStore:
                         seal_ok += 1
                     else:
                         seal_failures.append({"table": "record_tombstones", "key": r["event_id"],
+                                              "sealed_block": int(r["sealed_block"])})
+
+        # CL-3 — the component acts, by the same three layers, and one more thing a row binds: the artefact's
+        # bytes must still hash to the `artefact_hash` the row's own hash covers.
+        for r in self.conn.execute("SELECT * FROM learned_components"):
+            row_checked += 1
+            stored_hashes.add(r["record_hash"])
+            problem = component_row_problem(r)
+            if problem == "row":
+                row_failures.append({"table": "learned_components", "key": r["version"], "layer": "row"})
+            elif problem is not None:
+                row_failures.append({"table": "learned_components", "key": r["version"], "layer": "row",
+                                     "problem": problem})
+            if r["sealed_block"] is not None:
+                sealed += 1
+                if chain is not None:
+                    if r["record_hash"] in _sealed_hashes(int(r["sealed_block"])):
+                        seal_ok += 1
+                    else:
+                        seal_failures.append({"table": "learned_components", "key": r["version"],
                                               "sealed_block": int(r["sealed_block"])})
 
         # W6 — block to row: every sealed governance hash must still be held.

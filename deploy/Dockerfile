@@ -21,7 +21,7 @@
 # Without the secret the mount is empty and pip verifies against its own CAs.
 # The mount is 0444: BuildKit mounts a secret root's and 0400 by default, and
 # apt fetches as its unprivileged `_apt` user, which could not read the CA, so
-# `apt-get update` failed behind such a proxy (BACKLOG W6-B17). The secret is
+# `apt-get update` failed behind such a proxy (BACKLOG W6-B17, fixed by that mode). The secret is
 # a public certificate and stays out of every layer either way.
 #
 # The base is named by tag AND digest (W16 part 6a): the digest is the image

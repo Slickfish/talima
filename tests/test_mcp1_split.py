@@ -107,7 +107,14 @@ PINNED_CROSSING = {
 HANDLE_CARRIED = {"state", "user_message", "scope", "request_messages",
                   # W10b (D4): the id the record will carry, minted at the turn's start so an action the first
                   # half takes (a search) can name it; the second half hands it to `record_turn`
-                  "lineage_id"}
+                  "lineage_id",
+                  # CL-0 (G4): what the record's `context` block says of the two injection settings when one is
+                  # not at its default (the ids shown as unconfirmed, the rows given no slot); None at both
+                  # defaults, so the default handle carries nothing new
+                  "injection",
+                  # CL-3: the learned components that dealt this turn's retrieval order, which the record names;
+                  # None when none did, so the default handle carries nothing new
+                  "learned"}
 HANDLE_KEYS = {"retrieval_id", "created_at"}
 # The stream vessels (`assistant_chunks`, `reasoning_chunks`) are bound before
 # the call and filled during it; what the call BINDS is the reply and the
@@ -212,6 +219,9 @@ RECORD_CLAIMS = {
     # its own citation test put on the answer it was sent.
     "envelope_version":     (UNCHANGED, "W6: the recalibration envelope in force in the store at the record write; NULL under the default"),
     "forecast":             (UNCHANGED, "W6: NEXUS's forecast scored on NEXUS's citation flags over the answer it was sent; NULL when none ran"),
+    # CL-3 — NEXUS's own retrieval, in either scope: what dealt its order is read at the retrieve and written at
+    # the record; NULL when no learned component was applied
+    "learned_components":   (UNCHANGED, "CL-3: the learned components that dealt NEXUS's retrieval order for the turn; NULL when none was applied"),
 }
 
 
@@ -262,8 +272,9 @@ def test_every_record_field_is_classified_under_the_split():
     # identity_mechanism (undefined: MCP has no peer and its owner is
     # configuration), so undefined moved from 8 to 9. W6 added
     # envelope_version and forecast (unchanged: NEXUS's own reads at the
-    # write in either scope), so unchanged moved from 16 to 18.
-    assert counts == {UNCHANGED: 18, CHANGED: 7, UNDEFINED: 9}
+    # write in either scope), so unchanged moved from 16 to 18. CL-3 added
+    # learned_components (unchanged: NEXUS's own retrieval), 18 to 19.
+    assert counts == {UNCHANGED: 19, CHANGED: 7, UNDEFINED: 9}
     hp = hashed_when_present()
     print(f"   hashed only when non-default (the LS mechanism): {sorted(hp)}")
     assert {"scope", "request_hash", "work_unit_id", "accountable_identity", "boundary_asserted",

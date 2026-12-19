@@ -69,6 +69,17 @@ LEARNING_PAIRS: dict[tuple[str, str, str], str] = {
     ("trail_cursor", "cycle", "trails.scan_new"):      "TrailStore.scan_new — the cursor advance (deferred under frozen)",
 }
 
+# CL-4 — outcome-steered association, off by default: its three learning pairs. The global drivers run it off and
+# never reach them; tests/test_cl4_freeze.py drives them with the switch on, live and frozen.
+CL4_LEARNING_PAIRS: dict[tuple[str, str, str], str] = {
+    ("association_traces", "turn", "association.lay_traces"):
+        "AssociationStore.lay_traces — a turn's eligibility traces",
+    ("association_events", "route:outcome_confirm", "association.move"):
+        "AssociationStore.move — an outcome's moves on traced edges, applied or refused",
+    ("hebbian_edges", "route:outcome_confirm", "graph_store.save_edges"):
+        "HebbianGraphStore.save_edges — the edges an outcome moved",
+}
+
 _RECORD_TABLES = {"lineage_records", "lineage_injections", "scope_meta", "work_unit",
                   "triple_work_unit", "archive_blocks",
                   # W6 — the boundary ledger: a close or a reopen is the record's
@@ -231,7 +242,7 @@ def method_of(chain: tuple) -> str:
 def classify(pair: tuple[str, str, str]) -> str | None:
     """record | claim path | confirmed act | learning | None (unanswered)."""
     table, host, method = pair
-    if pair in LEARNING_PAIRS:
+    if pair in LEARNING_PAIRS or pair in CL4_LEARNING_PAIRS:
         return "learning"
     if table in _RECORD_TABLES:
         return "record"
@@ -291,6 +302,9 @@ def fixture_payloads(fx) -> dict[tuple[str, str], dict]:
         ("POST", "/governance/envelope/confirm"): {"json": {"version": "fz-fixture", "max_delta": 0.1,
                                                             "movable_classes": ["asserted"],
                                                             "reason": "FZ-2 fixture", "confirmed": True}},
+        # CL-3 — a component act that needs no fitted artefact: everything taken out of force. One row.
+        ("POST", "/governance/components/confirm"): {"json": {"version": "fz-out", "uninstall": True,
+                                                              "reason": "FZ-2 fixture", "confirmed": True}},
         ("POST", "/kb/dedup/confirm"):           {"json": {"subject_a": "sample isolation", "relation_a": "requires",
                                                            "object_a": "centrifuge at 3000g for 10 minutes",
                                                            "subject_b": "sample isolation", "relation_b": "requires",

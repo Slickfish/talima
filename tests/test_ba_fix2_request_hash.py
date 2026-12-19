@@ -59,7 +59,7 @@ DONE_KEYS_V2 = DONE_KEYS_V1
 # and `reasoning_chars` (null when the reply carried none), the declared
 # `answer_empty` state (its `answer_empty_reason` rides only when set), and the
 # extraction window declared (`extraction_input_chars`, `extraction_input_truncated`).
-DONE_CONTRACT_VERSION = 4       # W6 part 3: two declarations only when set; the always-present keys are V3's still
+DONE_CONTRACT_VERSION = 6       # W6 part 3 (4), CL-3 (5) and CL-5 (6): declarations only when set; the always-present keys are V3's still
 DONE_KEYS_C38 = {"answer_chars", "reasoning_chars", "answer_empty",
                  "extraction_input_chars", "extraction_input_truncated"}
 DONE_KEYS_V3 = DONE_KEYS_V2 | DONE_KEYS_C38
@@ -184,7 +184,7 @@ def test_done_gains_no_field(tmp_path, monkeypatch):
     _requests, dones = _turns(store, hippo, lineage, ["what does training improve?"])
     assert set(dones[0]) == DONE_KEYS_V3
     assert set(dones[0]["reinforcement"]) == REINFORCEMENT_KEYS_V2
-    assert dones[0]["contract_version"] == DONE_CONTRACT_VERSION == 4
+    assert dones[0]["contract_version"] == DONE_CONTRACT_VERSION == 6
     assert "request_hash" not in json.dumps(dones[0])
     store.close(); lineage.close()
 

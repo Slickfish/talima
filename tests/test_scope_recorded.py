@@ -616,6 +616,7 @@ ANSWERED_COLUMNS = {
         (31, "identity_mechanism",  "TEXT",    0, None,        0),   # W4 — how accountable_identity was established: asserted (NULL, the default) | proxy; sealed when non-default; W4
         (32, "envelope_version",    "TEXT",    0, None,        0),   # W6 — the recalibration envelope in force at the write; NULL under the compiled default and on every record before W6; sealed when present; W6
         (33, "forecast",            "TEXT",    0, None,        0),   # W6 — the citation forecast's turn-level score as canonical JSON; NULL when no forecast ran; sealed when present; W6
+        (34, "learned_components",  "TEXT",    0, None,        0),   # CL-3 — the learned components that dealt the turn's retrieval order, as canonical JSON {kind: version}; NULL when none was applied (nothing installed, the switch off, every earlier record); sealed when present; CL-3 (rule 3: the record names what learned)
     }),
     # W0b — the replay capture's companions, kept beside the record and
     # verified by it (or keyed by a hash it seals). Never in the record's hash.
@@ -700,9 +701,10 @@ def test_phase1_companion_a_column_on_lineage_records_fails_layer2_until_answere
     # `record_scope` to `capture_notes`, W4 from `capture_notes` to
     # `identity_mechanism`, W6 from `identity_mechanism` to `forecast`, taking
     # the name this companion used to plant, `envelope_version`, for a real
-    # column; the anchor moved with it each time).
-    patched = _lineage_mod.SCHEMA_SQL.replace("    forecast            TEXT\n",
-                                              "    forecast            TEXT,\n    confirmation_ref TEXT\n")
+    # column, and CL-3 from `forecast` to `learned_components`; the anchor
+    # moved with it each time).
+    patched = _lineage_mod.SCHEMA_SQL.replace("    learned_components  TEXT\n",
+                                              "    learned_components  TEXT,\n    confirmation_ref TEXT\n")
     assert patched != _lineage_mod.SCHEMA_SQL
     monkeypatch.setattr(_lineage_mod, "SCHEMA_SQL", patched)
     with pytest.raises(AssertionError) as e:

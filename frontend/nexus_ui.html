@@ -1287,6 +1287,25 @@ function renderSealState(verify) {
   return '<span class="seal-wait">awaiting seal</span> · content hash verified';
 }
 
+// CL-1 — what people have said of the claim, as the server counted it NOW,
+// not at the answer's time. Nothing is derived here. A claim nobody has
+// checked prints the words and never a number: a default would read as a
+// measurement.
+function renderEvidence(e) {
+  if (!e) return '';
+  if (e.state !== 'checked' || !e.confidence) {
+    return '<div class="w">now: <span class="pill gen">' +
+      _esc(e.state || 'never checked') + '</span></div>';
+  }
+  const direct = e.by_claim.confirmed + e.by_claim.refuted;
+  const how = direct ? '' : ' (by an answer that rested on it)';
+  return '<div class="w">now: confirmed ' + _esc(e.confirmations) +
+    ', refuted ' + _esc(e.refutations) + how +
+    ' · confidence ' + _num(e.confidence.mean) + ', ' +
+    _esc(Math.round(e.confidence.level * 100)) + '% between ' +
+    _num(e.confidence.low) + ' and ' + _num(e.confidence.high) + '</div>';
+}
+
 function renderBeliefRow(b) {
   if (!b.resolved) {
     // Never omitted. A record whose belief no longer resolves is still the
@@ -1313,6 +1332,7 @@ function renderBeliefRow(b) {
     '<span class="spo">' + _esc(b.subject) + ' ' + _esc(b.relation) + ' ' +
     _esc(b.object) + '</span>' +
     '<div class="w">' + weights + ' · <i>' + _esc(b.source) + '</i></div>' +
+    renderEvidence(b.evidence) +
     '</div>';
 }
 
@@ -1526,6 +1546,89 @@ async function confirmAssertion(card) {
   } catch (e) {
     card.textContent = '';
     card.appendChild(el('strong', null, '⚠ ' + e));
+  }
+}
+
+// CL-2 — a question the idle cycle queued: is this claim right? The card
+// shows the claim, how many answers rest on it and what people have said of
+// it (CL-1's line), three answers and a dismiss. NOTHING WAS WRITTEN TO OFFER
+// IT (Law 3): a click is the confirmation, and it posts the body the offer
+// carried for that answer, as it is. "Not sure" is an answer too: an act
+// that labels nothing, recorded so the question is not put again for a while.
+const LABEL_ANSWERS = [['right', 'Right', 'btn-confirm'],
+                       ['wrong', 'Wrong', 'btn-confirm'],
+                       ['not_sure', 'Not sure', 'btn-dismiss']];
+
+function renderLabelQuestion(data) {
+  const log = $('#chat-log');
+  if (!log || !data || !data.answers) return;
+
+  const card = document.createElement('div');
+  card.className = 'search-proposal label-question';
+  card.dataset.beliefId = String(data.belief_id);
+  card.appendChild(el('strong', null, '? Is this claim right?'));
+  card.appendChild(el('div', 'triple label-claim',
+    `${data.subject} | ${data.relation} | ${data.object}`));
+  const n = Number(data.rests_on) || 0;
+  card.appendChild(el('div', 'triple label-rests',
+    `${n} answer${n === 1 ? ' rests' : 's rest'} on it · source ${data.source || ''}`));
+  const known = el('div', 'triple label-evidence');
+  known.innerHTML = renderEvidence(data.evidence);     // escapes every value
+  card.appendChild(known);
+
+  const actions = el('div', 'proposal-actions');
+  LABEL_ANSWERS.forEach(([which, label, cls]) => {
+    const b = el('button', cls, label);
+    b.dataset.answer = which;
+    b.addEventListener('click', () => answerLabelQuestion(card, data, which));
+    actions.appendChild(b);
+  });
+  const no = el('button', 'btn-dismiss', 'Dismiss');
+  no.dataset.answer = 'dismiss';
+  no.addEventListener('click', () => card.remove());
+  actions.appendChild(no);
+  card.appendChild(actions);
+
+  log.appendChild(card);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function answerLabelQuestion(card, data, which) {
+  const body = data && data.answers && data.answers[which];
+  if (!body) return;
+  card.textContent = '';
+  card.appendChild(el('strong', null, '? recording…'));
+  const dismiss = () => {
+    const no = el('button', 'btn-dismiss', 'Dismiss');
+    no.addEventListener('click', () => card.remove());
+    card.appendChild(no);
+  };
+  try {
+    // The one route an answer goes to, whatever a payload says. No
+    // Authorization: the console's session cookie goes with the request.
+    const r = await fetch('/outcome/confirm', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    const out = await r.json();
+    card.textContent = '';
+    const ok = r.ok && !out.error;
+    const said = {right: 'right', wrong: 'wrong', not_sure: 'not sure'}[which];
+    const head = el('strong', null, ok ? `✓ recorded: ${said}` : '⚠ not recorded');
+    head.style.color = ok ? 'var(--accent3)' : 'var(--warn)';
+    card.appendChild(head);
+    // I-6 — what the route declined is shown, never swallowed.
+    card.appendChild(el('div', 'triple label-result', ok
+      ? (which === 'not_sure'
+          ? 'an answer that labels nothing; the claim is not asked about again for a while'
+          : `outcome ${out.event_id || ''}`)
+      : String(out.error || out.detail || `HTTP ${r.status}`)));
+    dismiss();
+  } catch (e) {
+    card.textContent = '';
+    card.appendChild(el('strong', null, '⚠ ' + e));
+    dismiss();
   }
 }
 
@@ -1802,6 +1905,8 @@ function handleFrame(frame, body) {
         renderSearchProposal(data.query, data.reasons);
       } else if (data && data.type === 'assertion') {
         renderAssertionProposal(data);
+      } else if (data && data.type === 'label_question') {
+        renderLabelQuestion(data);            // CL-2: the system asks
       } else if (data) {
         showKBAlert(data);
       }

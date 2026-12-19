@@ -355,3 +355,44 @@ def test_b7_the_build_tool_is_pinned_and_installed_at_its_pin():
     assert pins == {"pyinstaller": "6.22.3", "pyinstaller-hooks-contrib": "2026.9"}, pins
     for name, version in pins.items():
         assert metadata.version(name) == version, (name, metadata.version(name))
+
+
+# ---- B8: the bundle's version is the release's (BACKLOG W16-B40, the operator's) ----------------------------------
+#: The changelog's top section names the release it is ("## 1.2.0"; "## 1.0.0 (20 November 2026)"), or, between
+#: releases, the one it follows ("## Since 1.2.0"). Only the top section is read.
+TOP_SECTION = re.compile(r"^## .*$", re.M)
+RELEASE = re.compile(r"## (?:Since )?(\d+\.\d+\.\d+)\b")
+
+
+def bundle_version_problems(manifest: dict, changelog: str) -> list:
+    """The bundle's version against the changelog's top section: release v1.1.0 carried bundles named
+    `nexus-0.1.0-*` (W16-B40), because nothing held the manifest's version to the release's."""
+    top = TOP_SECTION.search(changelog)
+    named = RELEASE.match(top.group(0)) if top is not None else None
+    if named is None:
+        return ["B8: the changelog's top section names no release"]
+    if manifest.get("version") != named.group(1):
+        return [f"B8: the bundle's version is {manifest.get('version')!r}; the changelog's top section is "
+                f"{top.group(0)[3:]!r}"]
+    return []
+
+
+def test_b8_the_bundles_version_is_the_releases():
+    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert RELEASE.match(TOP_SECTION.search(changelog).group(0)), "non-vacuity: the top section names a release"
+    assert bundle_version_problems(_manifest(), changelog) == []
+
+
+def test_b8_witness_another_version_or_a_section_naming_no_release_is_named():
+    manifest = _manifest()
+    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    heading = TOP_SECTION.search(changelog).group(0)
+    top = RELEASE.match(heading).group(1)
+    major, minor, patch = (int(p) for p in top.split("."))
+    for version in (f"{major}.{minor}.{patch + 1}", "0.1.0", f"v{top}", f"{top}-dryrun"):
+        found = bundle_version_problems({**manifest, "version": version}, changelog)
+        assert len(found) == 1 and repr(version) in found[0], (version, found)
+    unnamed = changelog.replace(heading, "## Unreleased", 1)
+    assert bundle_version_problems(manifest, unnamed) == ["B8: the changelog's top section names no release"]
+    between = changelog.replace(heading, f"## Since {top}", 1)
+    assert bundle_version_problems({**manifest, "version": top}, between) == []

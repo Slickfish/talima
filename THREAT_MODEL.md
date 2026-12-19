@@ -134,9 +134,9 @@ table after the list follows it, row for row.
   returns store content (`/events/recent`, `/graph/snapshot`,
   `/memory/column`, `/curiosity/recent`, `/kb/index/pending`,
   `/kb/dedup/pending`, `/search/pending`, `/kb/trails`, `/cortex/stats`,
-  `/kairos/status`, `/chain/status`; W16), twenty-nine routes (A-2, W4, W6,
+  `/kairos/status`, `/chain/status`; W16), thirty gated reads (A-2, W4, W6,
   W8's proof, W9's credential and commitment receipt, W10b's action receipt,
-  W16's eleven and its key revocations); every other GET (`/kb/stats` and `/state/summary`, which
+  W16's eleven and its key revocations, and the learned components); every other GET (`/kb/stats` and `/state/summary`, which
   count; `/cortex/drift`; `/eval/recent`, which scores; the status, identity
   and API pages; the UI pages) is open. What is left is that sentence's second half: the reads that count, score or
   describe the instance answer anyone who reaches the port. Mitigated by the localhost bind;
@@ -158,13 +158,14 @@ table after the list follows it, row for row.
 - **No logins and no second factor of its own.** *Status: declared.* NEXUS authenticates no one, so it has no
   second factor to offer. The supported answer for any deployment beyond one machine is proxy mode behind an
   identity provider that enforces multi-factor authentication (`docs/DEPLOY.md`). An owner declared in token mode
-  is refused at start, so a hosted service edited into token mode does not start while its tester (`NEXUS_T1_OWNER`
-  and on) is set. As shipped every hosted service runs in proxy mode, and one whose tester is unset accepts no
+  is refused at start, and each hosted service carries a marker for the one mode it runs in
+  (`NEXUS_AUTH_MODE_REQUIRED=proxy`, W16-B33), so a hosted service edited into token mode does not start, its
+  tester (`NEXUS_T1_OWNER` and on) set or not. As shipped every hosted service runs in proxy mode, and one whose tester is unset accepts no
   request through its proxy but the health checks, and those only once `NEXUS_T1_HOSTS` (and on) declares the
   proxy's name: until then the name is refused (403, `host_not_allowed`), and after it every other request for
   want of an owner (403, owner not set).
-  Edited into token mode with its tester unset, one starts in token mode, bound to loopback inside its pod; an
-  edited file is yours (BACKLOG W16-B33).
+  A file edited into token mode with its marker taken out as well and its tester unset runs in token mode, bound
+  to loopback inside its pod: that is another deployment, and its editor's.
 - **The operator token rode the console's page.** *Status: closed.* Until v1.1.0 the console's page carried the
   operator token in its markup, so whatever could read the page held the token. The page carries none now: the
   console holds a session cookie (`HttpOnly`, `SameSite=Strict`) that script cannot read, and no page is given
@@ -313,7 +314,7 @@ any value but `token` and `proxy` is refused by name, having opened nothing.
   Request Headers, §3; W3C Secure Contexts, §3.1: `https`, `wss` and the
   loopback ranges `127.0.0.0/8` and `::1/128`), so over plain HTTP at another address the console's own writes
   carry `Origin` alone and are refused. That fails closed, and every
-  documented path is HTTPS or loopback (BACKLOG W4-D4). GET and HEAD are not
+  documented path is HTTPS or loopback (BACKLOG W4-D4, closed by this sentence). GET and HEAD are not
   checked: no GET route writes, and no response carries CORS headers, so a
   page from another site cannot read one. The rule does not cover a program
   on the person's own device that is not a browser. Behind Tailscale, which
@@ -366,7 +367,7 @@ around it. `docs/SECURITY_MAPPING.md` sets the same work beside the strategies o
 
 | Limitation | Status | What is built, or the answer | Its tests |
 |---|---|---|---|
-| Open reads in token mode | reduced | Every read that returns belief or store content needs the token or the console's session: twenty-nine gated reads, listed in `SECURITY.md` and derived from the router, eleven of them the reads that return store content (W16 part 4b), which the console reads with its session cookie. In proxy mode every path but `/health` and `/healthz` needs the proxy's identity | `tests/test_auth_coverage.py`, `tests/test_w16_store_content_reads.py` |
+| Open reads in token mode | reduced | Every read that returns belief or store content needs the token or the console's session: thirty gated reads, listed in `SECURITY.md` and derived from the router, eleven of them the reads that return store content (W16 part 4b), which the console reads with its session cookie. In proxy mode every path but `/health` and `/healthz` needs the proxy's identity | `tests/test_auth_coverage.py`, `tests/test_w16_store_content_reads.py` |
 | No TLS of its own | reduced | The bind rule (W16 part 3b): in token mode a bind that is not loopback is refused at start on a host, stating the rule; the image's own scope is the one exception, behind Caddy or an identity proxy. Under the hosted profile the identity proxy terminates HTTPS; under the `stub`, `ollama` and `api` profiles Caddy serves it (`docs/DEPLOY.md`) | `tests/test_w16_bind_rule.py`, `tests/test_w16_s5_containers_still_bind.py` |
 | One shared operator token, no per-user identity | reduced | One narrower role, the optional read-only token (W16 part 4c), refused on every route that could change state. One owner a process under proxy mode | `tests/test_w16_read_token.py`, `tests/test_w16_s4_no_right_lost.py` |
 | No logins and no second factor of its own | declared | Proxy mode behind an identity provider that enforces multi-factor authentication. Built around it: an owner declared in token mode is refused at start (W16 part 7d), and the shipped hosted profile is held to proxy mode with an owner each | `tests/test_w16_mfa.py`, `tests/test_w4_hosted.py` |

@@ -410,6 +410,35 @@ def _authed_init(self, *args, **kwargs):
 TestClient.__init__ = _authed_init
 
 
+# --- the store's driver: imported once, for the whole process (the CL gate, 19 December) ----------------------
+#
+# `backend.store.base` imported psycopg once, when conftest first imported the store (the writer loop above), and
+# decided there whether this process has a Postgres driver at all: `psycopg` and `psycopg.errors` both, or none. A
+# first import that fails where a later one succeeds (a library held for a moment while the import ran) leaves every
+# Postgres-path test of the session failing as "the driver is not installed" while the driver imports in the same
+# process, which is what the operator's Windows gate on 0e20e81 looked like from outside. Asked again here, the same
+# two imports in the same order: if they succeed now, the session stops by name rather than run on that state. If
+# they fail again, the session runs as it always has without a driver (some of those tests skip, and some fail, as
+# they did before this check); and if the driver imports only later, the per-test check below names the test where
+# it was first seen (`driver_disagreement`). The package is asked for first: a failed import of psycopg removes the
+# package and keeps the submodules that had loaded (`psycopg.errors` loads before the libpq wrapper), so asking for
+# `psycopg.errors` alone finds that leftover and retries nothing.
+import backend.store.base as _store_base  # noqa: E402
+
+if _store_base._psycopg is None:
+    try:
+        importlib.import_module("psycopg")
+        importlib.import_module("psycopg.errors")
+    except Exception:
+        pass
+    else:
+        raise RuntimeError(
+            "psycopg is installed and imports now, but it did not import when backend.store.base was imported "
+            "at the start of this session, so the store has no Postgres driver for the whole session and every "
+            "test that reaches Postgres would fail as if the driver were not installed. Nothing ran. Run the "
+            "suite again; if this recurs, the driver's first import is unreliable on this machine.")
+
+
 # ---------------------------------------------------------------------------
 # Packet R.4 — the suite does not talk to a model daemon it was not given
 # ---------------------------------------------------------------------------
@@ -708,6 +737,152 @@ def _redirects_restored_per_module(request):
         f"{request.module.__name__} left a writer redirect changed: {changes}. "
         f"Restore it (monkeypatch, or undo in the fixture's teardown): every "
         f"later module would otherwise write where it points.")
+
+
+# --- the store's driver path, as every test found it (the CL gate, 19 December) --------------------------------
+#
+# The operator's Windows gate on 0e20e81 failed 39 tests that pass alone (tests/test_w3b_secrets.py U6 to U8c,
+# tests/test_w3b_store_interface.py I-a). Each imports the store inside its body and asks it to reach the driver,
+# so each sees whatever the process holds when it runs, and the 39 are exactly the tests that fail when the
+# store's driver flag reads off (measured on Linux: forced off, these 39 fail and no other test of the sixteen
+# files that reach the Postgres path). These are the modules of that path: the object sys.modules holds for
+# each, and every name each binds. A test may change them for itself (monkeypatch undoes before this runs); it
+# may not leave them changed. Checked around every test, around every module for what a fixture wider than one
+# test does, and between modules for what nothing else sees (collection, a session fixture). A change is put
+# back, so no later test fails for it, and named at the end of the next test that runs (at the session's end
+# if none does). A module imported for the first time is not a change: importing is what the path is for. And
+# one state no binding change makes: the store's first import of the driver failed while the driver imports in
+# the process now (`driver_disagreement`), named once, at the end of the test where it is first seen.
+DRIVER_PATH_MODULES = ("backend", "backend.store", "backend.store.base", "backend.store.target",
+                       "backend.store.postgres_backend", "psycopg", "psycopg.conninfo", "psycopg.pq")
+_DRIVER_PATH_SCALARS = (bool, int, float, complex, str, bytes, type(None))
+
+
+def driver_path_snapshot() -> dict:
+    """Each watched module's object (None while not imported) and its bindings, held by reference."""
+    snap = {}
+    for name in DRIVER_PATH_MODULES:
+        module = _sys.modules.get(name)
+        snap[name] = (module, None if module is None else
+                      {k: v for k, v in vars(module).items() if not (k.startswith("__") and k.endswith("__"))})
+    return snap
+
+
+def _driver_path_same(a, b) -> bool:
+    return a is b or (type(a) is type(b) and type(a) in _DRIVER_PATH_SCALARS and a == b)
+
+
+def _driver_path_shown(value) -> str:
+    text = repr(value)
+    return text if len(text) <= 80 else text[:77] + "..."
+
+
+def driver_path_changes(before: dict, after: "dict | None" = None) -> list:
+    """What differs from `before`, by module and name: a module object removed or replaced in sys.modules, a
+    binding deleted or rebound, a name added that is not a submodule."""
+    import types
+    after = driver_path_snapshot() if after is None else after
+    out = []
+    for name, (module, names) in before.items():
+        now, now_names = after[name]
+        if module is None:
+            continue
+        if now is not module:
+            out.append(f"sys.modules[{name!r}] " + ("removed" if now is None else "replaced by another module object"))
+            continue
+        for key, value in names.items():
+            if key not in now_names:
+                out.append(f"{name}.{key} deleted")
+            elif not _driver_path_same(value, now_names[key]):
+                out.append(f"{name}.{key}: {_driver_path_shown(value)} -> {_driver_path_shown(now_names[key])}")
+        out += [f"{name}.{key} added: {_driver_path_shown(now_names[key])}"
+                for key in sorted(now_names.keys() - names.keys())
+                if not isinstance(now_names[key], types.ModuleType)]
+    return sorted(out)
+
+
+def driver_path_restore(before: dict) -> None:
+    """Put `before` back: each module object in sys.modules, then each binding, and no name it did not have
+    except a submodule imported since."""
+    import types
+    for name, (module, names) in before.items():
+        if module is None:
+            continue
+        if _sys.modules.get(name) is not module:
+            _sys.modules[name] = module
+        held = vars(module)
+        for key in [k for k in held if not (k.startswith("__") and k.endswith("__")) and k not in names
+                    and not isinstance(held[k], types.ModuleType)]:
+            del held[key]
+        for key, value in names.items():
+            if key not in held or not _driver_path_same(value, held[key]):
+                held[key] = value
+
+
+def driver_path_held(before: dict, who: str) -> "str | None":
+    """Restore `before`; return what `who` had changed, in words, or None."""
+    changes = driver_path_changes(before)
+    driver_path_restore(before)
+    return f"{who} left the store's driver path changed: {changes}." if changes else None
+
+
+_DRIVER_PATH_SEEN = {"state": driver_path_snapshot(), "after": "the session's start", "between": [],
+                     "disagreement_named": False}
+
+
+def driver_disagreement() -> "str | None":
+    """Once per session: the store's first import of psycopg failed (`backend.store.base` holds no driver, which no
+    rebinding of the flag can set, so a fixture that turns the flag off is never named here) while `psycopg` and
+    `psycopg.errors`, the two imports the store asks for, are both imported in this process now. Both: a failed
+    import of psycopg leaves `psycopg.errors` behind without the package, and that is no driver."""
+    import types
+    base = _sys.modules.get("backend.store.base")
+    if _DRIVER_PATH_SEEN["disagreement_named"] or getattr(base, "_psycopg", True) is not None \
+            or not all(isinstance(_sys.modules.get(m), types.ModuleType) for m in ("psycopg", "psycopg.errors")):
+        return None
+    _DRIVER_PATH_SEEN["disagreement_named"] = True
+    return ("The store has had no Postgres driver since the session started (its first import of psycopg failed), "
+            "and psycopg is imported in this process now: every test that reaches Postgres fails as if the driver "
+            "were not installed. Run the suite again; if this recurs, the driver's first import is unreliable on "
+            "this machine.")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _driver_path_named_by_the_end():
+    yield
+    left = [*_DRIVER_PATH_SEEN["between"], driver_disagreement()]
+    _DRIVER_PATH_SEEN["between"] = []
+    assert not any(left), " ".join(p for p in left if p) + " (Named at the session's end: no test ran after it.)"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _driver_path_unchanged_per_module(request):
+    """Between modules first (collection, a session fixture: carried until a test's end names it), then the
+    module's own window (a fixture wider than one test: named at its last test's end)."""
+    seen = _DRIVER_PATH_SEEN
+    between = driver_path_held(seen["state"], f"something between {seen['after']} and {request.module.__name__} "
+                                              f"(collection, or a fixture wider than a module)")
+    if between:
+        seen["between"].append(between)
+    before = driver_path_snapshot()
+    yield
+    try:
+        problem = driver_path_held(before, f"{request.module.__name__} (a fixture wider than one test)")
+        assert problem is None, f"{problem} Put back. Undo it where it was made (the fixture's teardown)."
+    finally:
+        seen["state"], seen["after"] = driver_path_snapshot(), f"the end of {request.module.__name__}"
+
+
+@pytest.fixture(autouse=True)
+def _driver_path_unchanged_per_test(request):
+    before = driver_path_snapshot()
+    yield
+    between, _DRIVER_PATH_SEEN["between"] = _DRIVER_PATH_SEEN["between"], []
+    left = [p for p in (*between, driver_path_held(before, request.node.nodeid)) if p]    # put back first
+    problems = [" ".join(left) + " Put back, so no later test sees it. Undo it where it was made (monkeypatch, "
+                "or the fixture's teardown)."] if left else []
+    problems += [p for p in (driver_disagreement(),) if p]
+    assert not problems, " ".join(problems)
 
 
 @pytest.fixture(autouse=True)

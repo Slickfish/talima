@@ -1,5 +1,5 @@
 #!/bin/sh
-# W4 part 0 (run/specs/W4.md D14; BACKLOG W3b-F8): the hosted store's roles
+# W4 part 0 (run/specs/W4.md D14; BACKLOG W3b-F8, fixed by it): the hosted store's roles
 # and databases, made once, when the `postgres` service's volume is first
 # initialised. The official image runs /docker-entrypoint-initdb.d/*.sh then,
 # as its superuser, and never again on an initialised volume: a volume keeps

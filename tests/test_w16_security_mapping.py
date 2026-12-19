@@ -16,7 +16,7 @@ WHAT IS HELD
         character and says the 48-hour window is the adopter's. The page says "supports".
     G4  No claim. In every page README reaches, in the notes and in the generated section, a sentence that holds
         "compliant", "compliance", "certified", "certification", "accredited" or their kin also denies it.
-    G5  The notes. The section `run/releases/v1.1.0.md` holds is, character for character, what the script
+    G5  The notes. The section `run/releases/v1.2.0.md` holds is, character for character, what the script
         writes from the page; `--check` says so with exit 0, and exit 1 with a diff when they differ.
     G6  The release. `release.yml`'s creating step runs the script into the release's notes before the release
         is created, and the dry run prints it; a page that is not the mapping is exit 2 with nothing on standard
@@ -51,7 +51,7 @@ from tests.test_w16_security_policy import POLICY
 from tests.test_w16_threat_model import TEST_PATH, tracked_tests
 
 PAGE = REPO / "docs" / "SECURITY_MAPPING.md"
-NOTES = REPO / "run" / "releases" / "v1.1.0.md"
+NOTES = REPO / "run" / "releases" / "v1.2.0.md"
 WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 SCRIPT = REPO / "scripts" / "security_notes.py"
 NONE = "none"
@@ -158,7 +158,7 @@ def public_documents() -> dict:
     docs["docs/SECURITY_MAPPING.md"] = page()
     docs["the generated section"] = sn.render(page())
     if NOTES.exists():
-        docs["run/releases/v1.1.0.md"] = NOTES.read_text(encoding="utf-8")
+        docs["run/releases/v1.2.0.md"] = NOTES.read_text(encoding="utf-8")
     return docs
 
 
@@ -225,13 +225,13 @@ def test_g4_no_page_claims_compliance_or_certification():
 
 
 def test_g5_the_notes_hold_the_section_the_script_writes(capsys):
-    if not tracked("run/releases/v1.1.0.md"):
+    if not tracked("run/releases/v1.2.0.md"):
         pytest.skip("this tree keeps no release notes (the public snapshot): the release workflow writes them")
     section = sn.render(page())
     held = sn.held_section(NOTES.read_text(encoding="utf-8"))
     assert held is not None, "the notes hold no Security hardening section"
     assert held == section, "the notes' section is not the mapping's: python scripts/security_notes.py --write " \
-                            "run/releases/v1.1.0.md"
+                            "run/releases/v1.2.0.md"
     assert sn.main(["--check", str(NOTES)]) == 0, capsys.readouterr()
     lines = [line for line in section.splitlines() if line.startswith("- ")]
     rows = sum(len(rows) for _n, rows in sn.read(page())[0])

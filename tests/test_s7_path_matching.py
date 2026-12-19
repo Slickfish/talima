@@ -192,6 +192,9 @@ CLASSIFIED: dict[tuple[str, str], str] = {
     ("tests/test_w16_base_image.py", "syntax=docker/dockerfile"): TEXT,  # W16's close — a frontend's name in a page, searched as text.
     ("tests/test_w16_host_rule.py", "run/"): POSIX_BY_CONTRACT,  # W16's close — a prefix of a key made by relative_to(REPO).as_posix().
     ("tests/test_w16_security_policy.py", "P5: docs/FIRST_RUN.md"): TEXT,  # W16 part 7b — the opening of a finding's message, compared as text.
+    ("tests/test_cl5_rig.py", "docs/CONTRACTS.md: "): TEXT,  # CL-5 R3 — the opening of a page rule's message, compared as text.
+    ("tests/test_cl3_rig.py", "docs/CONTRACTS.md"): POSIX_BY_CONTRACT,  # v1.2.0 R1 — a key of pages(), a page name PAGES writes in posix.
+    ("tests/test_cl5_rig.py", "docs/CONTRACTS.md"): POSIX_BY_CONTRACT,  # v1.2.0 R1 — a key of pages() and held_pages(), as PAGES writes it.
     ("tests/test_w16_backup_key.py", "scripts/backup.sh"): POSIX_BY_CONTRACT,               # W16 part 7b — a key made by relative_to(REPO).as_posix(), posix on every platform
     ("tests/test_w16_office_macros.py", "backend/kb/planted_opener.py"): TEXT,               # W16 part 7a — a planted source's key, searched in the guard's own message; never a file
     ("tests/test_w16_release_assets.py", "assets/"): TEXT,                                # W16 part 6d — an argument the release job's own `find assets` handed `gh`, read from the stand-in's log; bash's spelling, in tests that run on POSIX only

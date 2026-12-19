@@ -132,6 +132,7 @@ A body MAY hold further fields. Version 1 defines these; each is present only wh
 | `capture_notes` | string | Notes on what was captured, as canonical JSON text: why a captured field is absent and, for an intercepted exchange, the tool uses its response asked for |
 | `identity_mechanism` | string | `accountable_identity` was established by other than assertion (`proxy`) |
 | `envelope_version`, `forecast` | any | The governance policy in force, and a forecast made before the answer |
+| `learned_components` | object | A learned component took part in the answer: the scorer that dealt the order of what was retrieved (its version and, when it has one, its projection's), the plausibility model that scored the claims extracted from it (its version), or both |
 
 A verifier accepts a field it does not know: it is committed like any other. It holds the core fields' types
 (M-REC-2); the type of any other field is the producer's to keep.
@@ -843,3 +844,7 @@ the second producer's rotation and revocation, and five vectors. Section 15: wha
 
 A document of version 1 holds none of it and verifies as it did. A verifier of 1.1 given an identity of version 1
 finds no `revocations` and holds nothing more than version 1 does.
+
+Since 1.1 one row was added to section 4's table of further fields, `learned_components`. Section 4 already holds
+that a body may carry further fields and that a verifier accepts one it does not know, so no rule changed and no
+version is counted for it.

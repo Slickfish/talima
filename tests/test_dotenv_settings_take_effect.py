@@ -306,6 +306,41 @@ PROBES: dict[str, tuple[str, str]] = {
         "legacy",
         "__import__('backend.loop.prompt_render', fromlist=['x'])"
         ".prompt_render_mode()"),
+    # CL-0 — the two injection settings, each probed by the value the retriever reads.
+    "NEXUS_SELF_EXTRACTION_RENDER": (
+        "omit",
+        "__import__('backend.kb.injection', fromlist=['x']).self_extraction_render()"),
+    "NEXUS_INJECTION_MIN_WEIGHT": (
+        "0.25",
+        "str(__import__('backend.kb.injection', fromlist=['x']).injection_min_weight())"),
+    # CL-2 — the label questions' switch and the day's cap, each probed by the value the idle cycle reads.
+    "NEXUS_LABEL_QUESTIONS": (
+        "on",
+        "('on' if __import__('backend.learn.questions', fromlist=['x']).enabled() else 'off')"),
+    "NEXUS_LABEL_QUESTIONS_PER_DAY": (
+        "3",
+        "str(__import__('backend.learn.questions', fromlist=['x']).per_day())"),
+    "NEXUS_LABEL_QUESTIONS_ORDER": (
+        "random",
+        "__import__('backend.learn.questions', fromlist=['x']).order()"),
+    # CL-3 — the ranking switch and the idle fit's, each probed by the function the retriever and the cycle read.
+    "NEXUS_LEARNED_RANKING": (
+        "on",
+        "('on' if __import__('backend.kb.learned_order', fromlist=['x']).enabled() else 'off')"),
+    "NEXUS_LEARNED_FIT": (
+        "on",
+        "('on' if __import__('backend.learn.components', fromlist=['x']).fit_enabled() else 'off')"),
+    # CL-5 — the report's switch and the idle fit's, each probed by the function the reader and the cycle read.
+    "NEXUS_PLAUSIBILITY_REPORT": (
+        "on",
+        "('on' if __import__('backend.learn.plausibility', fromlist=['x']).enabled() else 'off')"),
+    "NEXUS_PLAUSIBILITY_FIT": (
+        "on",
+        "('on' if __import__('backend.learn.plausibility', fromlist=['x']).fit_enabled() else 'off')"),
+    # CL-4 — the switch, probed by the function the turn and the outcome route ask through the store.
+    "NEXUS_ASSOCIATION_OUTCOMES": (
+        "on",
+        "('on' if __import__('backend.memory.association', fromlist=['x']).enabled() else 'off')"),
     "NEXUS_CURIOSITY_PLACEMENT": (
         "turn",
         "__import__('backend.cortex.curiosity_placement', fromlist=['x'])"
@@ -625,6 +660,14 @@ OFF_VALUES = {
     "NEXUS_ANCHOR":                 "off",       # W9 — nothing leaves the machine: the shipped default
     "NEXUS_SIGN_REQUESTS":          "off",       # W10b — no signature header: the shipped default
     "NEXUS_INTERCEPT_INJECT":       "off",       # W10c — a pure recorder: nothing added, no engine loaded; the shipped default
+    "NEXUS_SELF_EXTRACTION_RENDER": "claim",     # CL-0 — the block as before: the shipped default
+    "NEXUS_INJECTION_MIN_WEIGHT":   "0",         # CL-0 — every retrieved row as before: the shipped default
+    "NEXUS_LABEL_QUESTIONS":        "off",       # CL-2 — the idle cycle asks nothing: the shipped default
+    "NEXUS_LEARNED_RANKING":        "off",       # CL-3 — no learned scorer is asked, whatever is installed: the shipped default
+    "NEXUS_LEARNED_FIT":            "off",       # CL-3 — the idle cycle fits nothing: the shipped default
+    "NEXUS_PLAUSIBILITY_REPORT":    "off",       # CL-5 — nothing is reported, whatever is installed: the shipped default
+    "NEXUS_PLAUSIBILITY_FIT":       "off",       # CL-5 — the idle cycle fits no plausibility candidate: the shipped default
+    "NEXUS_ASSOCIATION_OUTCOMES":   "off",       # CL-4 — today's update and outcome response, no trace: the shipped default
 }
 
 

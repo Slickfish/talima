@@ -394,6 +394,21 @@ def test_the_writer_refuses_bytes_that_do_not_hash_to_request_hash(env):
 # ---------------------------------------------------------------------------
 
 ENTROPY_SITE = ("backend/providers/replay_capture.py", "draw_seed")
+# CL-3 — the learned components' fits start from a generator seeded by the
+# fit's own `seed` argument: no entropy is drawn and no inference seed is
+# made, and the same examples and seed give the same artefact's bytes. Only
+# that form is answered for, in these two functions: `np.random.default_rng`
+# given the name `seed` and nothing else. An unseeded generator there, or a
+# seeded one anywhere else, is still named.
+SEEDED_FITS = {("backend/learn/fit.py", "fit_projection"): "the projection's start, from the fit's seed",
+               ("backend/learn/fit.py", "fit_scorer"): "the scorer's start, from the fit's seed",
+               ("backend/learn/plausibility.py", "fit"): "CL-5: the model's start and its corruptions, from the fit's "
+                                                         "seed"}
+
+
+def _seeded_fit(node, rel: str, fn) -> bool:
+    return ((rel, fn) in SEEDED_FITS and _dotted(node.func) == "np.random.default_rng" and not node.keywords
+            and len(node.args) == 1 and isinstance(node.args[0], ast.Name) and node.args[0].id == "seed")
 DRAW_CALLER = ("backend/providers/base.py", "_draw_seed")
 HOOK_SITE = ("backend/providers/replay_capture.py", "fixed_seed")
 SEED_KEYWORDS = ("seed", "inference_seed")
@@ -485,7 +500,7 @@ def seed_violations(source: str, rel: str) -> list[str]:
                 out.append(f"{where} literal .setdefault({node.args[0].value!r}, {ast.unparse(node.args[1])})")
             entropy = (name.startswith(("secrets.rand", "random.", "np.random.", "numpy.random."))
                        or name in ("os.urandom",) + BARE_DRAWS)
-            if entropy and (rel, fn) != ENTROPY_SITE:
+            if entropy and (rel, fn) != ENTROPY_SITE and not _seeded_fit(node, rel, fn):
                 out.append(f"{where} {name}() outside draw_seed")
             if name.split(".")[-1] == "draw_seed" and (rel, fn) != DRAW_CALLER:
                 out.append(f"{where} draw_seed() called from {fn} (only ReplyStream._draw_seed may)")
@@ -559,6 +574,29 @@ def test_companion_planted_seeds_are_named():
                      "_fixed_seed assigned outside fixed_seed", "['seed'] = SEED",
                      ".setdefault('seed', 99)"):
         assert any(fragment in v for v in named), (fragment, named)
+
+
+PLANTED_FIT = '''
+import numpy as np
+def fit_projection(examples, *, seed=0):
+    answered = np.random.default_rng(seed)
+    unseeded = np.random.default_rng()
+    by_literal = np.random.default_rng(7)
+    return answered, unseeded, by_literal
+def fit_elsewhere(examples, *, seed=0):
+    return np.random.default_rng(seed)
+'''
+
+
+def test_companion_only_a_fits_seeded_generator_is_answered_for():
+    """COMPANION (CL-3): in the answered-for fit function, a generator given the fit's `seed` passes and an
+    unseeded one or one given a literal is named; the same seeded form in a function the table does not name is
+    named. The planted file stands at the answered-for path, so the table's own key is what is tested."""
+    named = seed_violations(PLANTED_FIT, "backend/learn/fit.py")
+    print(f"\nW0b-8d ({sys.platform}) planted fit: {named}")
+    assert [v.split(" ", 1)[0].rsplit(":", 1)[1] for v in named] == ["5", "6", "9"], named   # line 4 is answered
+    assert all("np.random.default_rng() outside draw_seed" in v for v in named)
+    assert seed_violations(PLANTED_FIT, "backend/learn/elsewhere.py")[:1] != [], "another file is not answered for"
 
 
 HOOK_NAMES = ("draw_seed", "_fixed_seed", "randbits")

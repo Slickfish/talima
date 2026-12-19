@@ -64,7 +64,7 @@ from backend.eval.ragas import TurnEvaluator
 from backend.kb.deduplicator import DuplicateCandidate, SemanticDeduplicator
 from backend.kb.granularity import Granularity
 from backend.kb.recalibration import (
-    ACTOR_ROLES, ACTOR_SOURCES, Actor, DIRECTION_SIGN, Envelope,
+    ACTOR_ROLES, ACTOR_SOURCES, Actor, ComponentRefused, DIRECTION_SIGN, Envelope,
     EnvelopeViolation, RecalibrationStore, apply_outcome, provenance_for,
     recalibration_enabled)
 from backend.kb.retriever import TripleRetriever
@@ -435,6 +435,12 @@ class NexusServices:
     # S.2 — governed adaptation: envelopes, outcome events, recalibrations.
     # kb.db, sealed by KAIROS on the same path as lineage records.
     recalibration:   "RecalibrationStore | None" = None
+    # CL-3 — the reader of the learned scorer in force, which the retriever
+    # is handed and asks only behind NEXUS_LEARNED_RANKING. Nothing is
+    # installed by default, and then it reads nothing.
+    learned:         "object | None" = None
+    # CL-5 — the plausibility model's reader, for its three reports.
+    plausibility:    "object | None" = None
     # v3.1 Phase 1 — work units and the admission junction, on the
     # TripleStore's own kb.db connection (no new file, no new writer).
     work_units:      "WorkUnitStore | None" = None
@@ -647,6 +653,23 @@ def create_services(
     # hooks can reach deduplicator / last_dedup_candidates / drift state, and
     # default notify_ui to enqueueing onto pending_alerts.
     kairos.bind_services(services)
+    # CL-3 — the retriever is handed the reader of the installed scorer. It
+    # asks it one thing, and only when NEXUS_LEARNED_RANKING is on.
+    if recalibration is not None:
+        services.learned = _components.Ranker(recalibration, store.conn)
+        services.retriever.components = services.learned
+        # CL-5 — the plausibility report's reader: the loop reaches it on the
+        # retriever, the idle cycle and the dedup read on the services. It
+        # reports nothing unless NEXUS_PLAUSIBILITY_REPORT is on and a model is
+        # installed.
+        services.plausibility = _components.PlausibilityReader(recalibration, store.conn)
+        services.retriever.plausibility = services.plausibility
+        # CL-4 — outcome-steered association: the turn lays its traces through the retriever's
+        # handle and the outcome route moves the traced edges; both ask NEXUS_ASSOCIATION_OUTCOMES
+        # (off by default) and the freeze, and do nothing unless both allow it.
+        from backend.memory.association import AssociationStore
+        services.association = AssociationStore(recalibration, hippocampus, graph_store)
+        services.retriever.association = services.association
 
     async def _enqueue_alert(payload: dict) -> None:
         services.pending_alerts.append(payload)
@@ -680,6 +703,24 @@ class CommitRequest(BaseModel):
     never defaulted to true (the operator's decision 2)."""
     content: str
     confirmed: bool = False
+
+
+class ComponentConfirmReq(BaseModel):
+    """CL-3 — `POST /governance/components/confirm`: one component act. `version` names the act's row. Exactly
+    one of: `artefact` (the document a fit wrote, with `artefact_hash`, the sha256 the fit printed for it),
+    `candidate` (the idle fit's candidate of that version, held in memory), `restores` (an earlier scorer's
+    version, put back in force) or `uninstall`. `reason` is required and not defaulted; `confirmed` is Law 3's
+    flag, explicit."""
+    version: str
+    artefact: dict | None = None
+    artefact_hash: str = ""
+    candidate: bool = False
+    restores: str = ""
+    uninstall: bool = False
+    reason: str
+    actor_id: str = "operator"
+    scope: str = ""
+    confirmed: bool
 
 
 class RevokeKeyReq(BaseModel):
@@ -1032,6 +1073,12 @@ def _resolve_outcome_references(services: "NexusServices",
 from backend.kb.work_units import actor_fields   # v3.1 Phase 1b
 from backend.learning import learning_status     # FZ-2
 from backend.kb import as_of as _as_of            # AS-1 — as-of on transaction time
+from backend.kb import injection as _injection    # CL-0 — the two injection settings, as read now
+from backend.learn import evidence as _evidence   # CL-1 — what people have said of a claim, counted
+from backend.learn import labels as _ledger       # CL-0 — the label ledger, counted
+from backend.learn import questions as _questions # CL-2 — the label questions, as declared now
+from backend.learn import components as _components  # CL-3 — the learned components: install, in force, declared
+from backend.learn import fit as _fit             # CL-3 — an artefact's hash, for the idle fit's candidate
 from backend.kb import source_policy as _source_policy   # W5 — the reference policy
 
 MAX_SCOPE_CHARS = 256
@@ -1937,6 +1984,41 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # timed archival events and the supersede acts, derived on every
             # read. Read surface: GET /kb/as-of (gated).
             "as_of": _as_of.coverage(services.store.conn),
+            # CL-0 (run/specs/CL-0.md, G5) — the label ledger counted: what a
+            # person confirmed, by kind and by verdict, how many a fit may
+            # read and how many are held out. Read from the acts on every
+            # call; never by who gave a label (rule 7).
+            "labels": _ledger.counts(services.store.conn),
+            # CL-0 (G4) / I-6 — the two injection settings as they are read
+            # now, and whether each value was understood.
+            "injection": _injection.declaration(),
+            # CL-2 / I-6 — the label questions: the switch, the day's cap,
+            # the window, the order in force with the measurement it rests
+            # on, and what THIS process has offered (an offer is stored
+            # nowhere, so a restart forgets it, and the note says so).
+            "label_questions": {
+                **_questions.declaration(getattr(services.kairos, "label_asker", None), now=time.time()),
+                # Queued and not yet bridged to a console by a turn: while
+                # any waits, the idle cycle queues no more.
+                "waiting_in_the_queue": sum(1 for p in services.pending_alerts
+                                            if isinstance(p, dict) and p.get("type") == "label_question")},
+            # CL-3 / I-6 — the learned components: the switch, what is in
+            # force, what the retriever's reader did since start, the acts
+            # recorded and the idle fit's state. Nothing is installed by
+            # default, and nothing is applied unless the switch is on.
+            "learned_components": _components.declaration(
+                services.learned, services.recalibration, getattr(services.kairos, "learned_fitter", None)),
+            # CL-5 / I-6 — the plausibility report: the switches, the model in
+            # force and the population it was fitted on, the idle fit's state,
+            # and that it only flags.
+            "plausibility": _components.plausibility_declaration(
+                services.plausibility, services.recalibration,
+                getattr(services.kairos, "plausibility_fitter", None)),
+            # CL-4 / I-6 — outcome-steered association: the switch, the half-life and the counts of
+            # traces and of applied and refused moves, read on every call.
+            "association": (services.association.stats()
+                            if getattr(services, "association", None) is not None
+                            else {"mode": "unavailable", "reason": "no governance store"}),
             # W9 (D7) — anchoring: what leaves the machine, and how far behind
             # the stamps are. Off by default; an unknown setting reads off.
             "anchoring": _anchoring_stats(),
@@ -2272,7 +2354,12 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         """
         trace = provenance_for(services.store, services.recalibration,
                                belief_id=belief_id)
-        return JSONResponse(trace.to_dict())
+        # CL-1 — what people have said of the claim, counted from the confirmed
+        # acts on this read and stored nowhere: confirmations, refutations and
+        # a confidence, or `never checked` and no number. It moves no weight
+        # and no rank; the weights above are a different object.
+        return JSONResponse({**trace.to_dict(),
+                             "evidence": _evidence.evidence_for(services.store.conn, [belief_id])[belief_id].to_dict()})
 
     # ---- AR (advice recall): the backward read ----
     #
@@ -2530,12 +2617,18 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         # alias (the P2 pattern).
         now = time.time()
         resolved = []
+        # CL-1 — each row's counts, the claim's NOW and not at the answer's
+        # time: one derivation for the record's rows, read from the confirmed
+        # acts and stored nowhere.
+        counted = _evidence.evidence_for(
+            services.store.conn, [item["belief_id"] for item in rec.injected if item.get("belief_id") is not None])
         for item in rec.injected:
             bid = item.get("belief_id")
             t = services.store.get_by_id(bid) if bid is not None else None
             entry = dict(item)
             entry["resolved"] = t is not None
             if t is not None:
+                entry["evidence"] = {k: v for k, v in counted[int(bid)].to_dict().items() if k != "rule"}
                 entry.update({
                     "subject": t.subject, "relation": t.relation,
                     "object": t.object, "source": t.source,
@@ -2592,6 +2685,8 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         # W10b (D8) — the actions this turn triggered, by id, kind, target, class and state.
         payload["actions"] = [{k: a[k] for k in ("action_id", "kind", "target", "evidence_class", "state")}
                               for a in services.lineage.actions_for(lineage_id)]
+        # CL-1 — how each row's `evidence` is counted, said once.
+        payload["evidence_rule"] = _evidence.RULE
         payload["weight_vocabulary"] = {
             "weight_at_injection": "recorded at claim time; sealed; never recomputed",
             "current_prominence":  "current_weight() now; decays; retrieval rank",
@@ -2636,8 +2731,11 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
 
     @app.get("/kb/dedup/pending", dependencies=[Depends(require_token)])
     async def dedup_pending():
-        """Near-duplicate candidates flagged by KAIROS for user review."""
+        """Near-duplicate candidates flagged by KAIROS for user review. CL-5: with the plausibility report on and a
+        model installed, also the claims whose reverse it finds more plausible (`reversed`), a flag for a person."""
+        _reversed = services.plausibility.reversed() if services.plausibility is not None else None
         return JSONResponse({
+            **({"reversed": _reversed} if _reversed is not None else {}),
             "candidates": [vars(c) for c in services.last_dedup_candidates],
             "confirm": _confirm_block(
                 "/kb/dedup/confirm",
@@ -2927,6 +3025,105 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                              "ts": rec.ts, "record_hash": rec.record_hash,
                              "policy": envelope.to_dict()})
 
+    # ---- CL-3: the learned components (run/specs/CL-3.md, Q4) ----
+    def _component_act(row: dict) -> dict:
+        """One component act as the read lists it: everything but the artefact's bytes."""
+        return {"version": row["version"], "kind": row["kind"], "ts": row["ts"], "reason": row["reason"],
+                "actor": {"id": row["actor_id"], "role": row["actor_role"], "source": row["actor_source"]},
+                "artefact_hash": row["artefact_hash"], "restores": row["restores"],
+                "label_count": row["label_count"], "label_digest": row["label_digest"],
+                "held_out_score": row["held_out_score"], "baseline_score": row["baseline_score"],
+                "null_score": row["null_score"], "margin": row["margin"], "promotion": row["promotion"],
+                "record_hash": row["record_hash"], "sealed_block": row["sealed_block"], "scope": row["scope"]}
+
+    @governance.get("/components", dependencies=[Depends(require_token)])
+    async def governance_components(version: str = ""):
+        """CL-3 — the read half of the Law 3 pair: the learned components in force, every component act with its
+        figures (what the candidate read on the held-out labels, what it had to exceed, the null), and the route
+        that makes one. `?version=` gives one act with its artefact's document.
+
+        GATED, and PER-PERSON ROWS DECLARED: each act names the actor who made it, a governed act attributable
+        to its actor by construction (B-40). Nothing is installed by default, and what is installed orders
+        nothing unless NEXUS_LEARNED_RANKING is on: `enabled` and `in_force` are reported apart (I-6)."""
+        recal = services.recalibration
+        if version:
+            row = recal.component(version)
+            if row is None:
+                return JSONResponse({"error": "no such component act", "version": version}, status_code=404)
+            return JSONResponse({"act": {**_component_act(row),
+                                         "artefact": json.loads(row["artefact"]) if row["artefact"] else None},
+                                 "per_person": GOVERNANCE_PER_PERSON})
+        said = _components.declaration(services.learned, recal, getattr(services.kairos, "learned_fitter", None))
+        return JSONResponse({
+            "enabled": said["enabled"], "setting": said["setting"], "in_force": said["in_force"],
+            "promotion_margin": said["promotion_margin"], "fit": said["fit"],
+            "per_person": GOVERNANCE_PER_PERSON,
+            "acts": [_component_act(row) for row in recal.component_history()],
+            "confirm": _confirm_block(
+                _components.CONFIRM_ROUTE,
+                {"version": "s-2026-12", "artefact": {"kind": "scorer", "...": "the document scripts/cl_fit.py wrote"},
+                 "artefact_hash": "the sha256 the fit printed", "reason": "why it is installed",
+                 "actor_id": "operator", "confirmed": True},
+                "one of `artefact` with its `artefact_hash`, `candidate: true` (the idle fit's candidate of that "
+                "version), `restores: <an earlier scorer's version>` or `uninstall: true`. A projection is "
+                "installed before the scorer that names it. A scorer is installed only if the evaluation harness "
+                "reads it over what is in force by more than the margin on the held-out labels; a restore skips "
+                "that rule and its row says so. Installing changes no order until the ranking switch is on "
+                "(`setting`, above)"),
+        })
+
+    @governance.post("/components/confirm", dependencies=[Depends(require_token)])
+    async def governance_components_confirm(req: ComponentConfirmReq):
+        """CL-3 — one component act: install an artefact, put an earlier scorer back in force, or take everything
+        out of force. A confirmed act: it stands under the freeze switch (decision 2), and it is the only way an
+        artefact enters the store. Law 3: `confirmed` is explicit, and an unconfirmed request is recorded.
+
+        Refused by name (backend/learn/components.py). Recorded, as acts the instance would not make: an act of
+        the held-out set among those the artefact was fitted on (`held_out_leak`), labels that do not recompute
+        (`label_digest_mismatch`), one fitted on less than every training act or on a seed but 0
+        (`not_the_ledger_fit`), a version that exists (`version_reused`), a sent artefact this store does not
+        reproduce when it fits it again (`not_reproduced`), a scorer that does not exceed what is in force by the
+        margin (`not_promoted`). Declared only: a request or an artefact that was never valid, a reference nothing
+        resolves, a ledger that does not verify, a held-out set with no pair to grade on. The re-fit runs on a
+        worker thread; the idle fit's own candidate, fitted here from the training labels, is not fitted twice."""
+        route = _components.CONFIRM_ROUTE
+        refuse = _scope_too_long(req.scope)
+        if refuse is not None:
+            return refuse
+        actor, scope = Actor(id=req.actor_id), _clean_scope(req.scope)
+        if not req.confirmed:
+            return _law3_refusal(route, request=req.model_dump(), actor=actor, scope=scope)
+        recal = services.recalibration
+        artefact, artefact_hash = req.artefact, req.artefact_hash
+        try:
+            if req.candidate:
+                held = getattr(getattr(services.kairos, "learned_fitter", None), "candidate", None)
+                plaus = getattr(getattr(services.kairos, "plausibility_fitter", None), "candidate", None)
+                mine = [a for a in (((held.projection, held.scorer) if held is not None else ())
+                                    + ((plaus.artefact,) if plaus is not None else ()))
+                        if a is not None and a["version"] == req.version]
+                if artefact is not None or not mine:
+                    raise ComponentRefused(
+                        "no_candidate" if artefact is None else "bad_request",
+                        "the idle fit holds no candidate of that version" if artefact is None
+                        else "`candidate` installs the idle fit's own artefact: none is sent with it")
+                artefact, artefact_hash = mine[0], _fit.artefact_hash(mine[0])
+            row = await _components.install_async(
+                services.store.conn, recal, version=req.version, reason=req.reason, actor=actor, scope=scope,
+                artefact=artefact, artefact_hash=artefact_hash, restores=req.restores, uninstall=req.uninstall,
+                chain=services.archive_chain, fitted_here=bool(req.candidate))
+        except ComponentRefused as e:
+            payload = {"refused": e.rule, "detail": e.detail}
+            if e.rule in _components.RECORDED:
+                rec = recal.record_refusal(route=route, rule=e.rule, detail=e.detail, actor=actor, scope=scope,
+                                           request=req.model_dump())
+                if rec is not None:
+                    payload.update(event_id=rec["event_id"], recorded=True)
+            return JSONResponse(payload, status_code=_components.STATUS.get(e.rule, 409))
+        return JSONResponse({"installed": True, **_component_act(row),
+                             "in_force": services.learned.in_force() if services.learned is not None else None,
+                             "enabled": _components.learned_order.enabled()})
+
     # W16 part 5b — the refusals of a revocation that are recorded (AT's line: a well-formed request for a
     # governed act that the instance would not perform). The others were never valid, and are declared.
     REVOCATION_RECORDED = ("current_key", "not_earlier")
@@ -3092,9 +3289,16 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 actor=actor, workflow_ref=req.workflow_ref,
                 notes=req.notes, accepted=False, scope=scope,
                 refusal_reason=f"no beliefs resolved: {resolution}")
+            # CL-4 — an outcome refused here moves no traced edge: it is recorded as not
+            # accepted. With the switch on and a record named, the response says so.
+            _assoc = getattr(services, "association", None)
+            _not_moved = ({"association": _assoc.not_moved(str(req.references["lineage_id"]),
+                                                            "no_beliefs_resolved")}
+                          if _assoc is not None and _assoc.on() and "lineage_id" in (req.references or {})
+                          else {})
             return JSONResponse(
                 {"error": "no_beliefs_resolved", "detail": resolution,
-                 "event_id": ev.event_id, "recorded": True}, status_code=422)
+                 "event_id": ev.event_id, "recorded": True, **_not_moved}, status_code=422)
 
         # AR — a supersede is a reason on THIS act, not a new act kind. When
         # the notes begin `superseded_by:`, the response and the governance
@@ -3131,6 +3335,17 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             except EnvelopeViolation as e:
                 refused.append({"belief_id": bid, "rule": e.rule,
                                 "detail": e.detail})
+
+        # CL-4 — with NEXUS_ASSOCIATION_OUTCOMES=on, an outcome on a record moves the
+        # edges that record's turn traced, inside the envelope in force, each move a
+        # sealed row (backend/memory/association.py); frozen, nothing is written and
+        # each is counted. Off, nothing here runs and the response is today's.
+        association = None
+        _assoc = getattr(services, "association", None)
+        if _assoc is not None and _assoc.on() and "lineage_id" in (req.references or {}):
+            association = _assoc.move(lineage_id=str(req.references["lineage_id"]),
+                                      direction=req.direction, magnitude=float(req.magnitude),
+                                      outcome_ref=ev.event_id, actor=actor)
 
         # Z.2 — the outcome resolves the calibration rows it adjudicates.
         # `resolve()` had ZERO production callers before this: every stated
@@ -3181,6 +3396,8 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # AR — only on a supersede; a measured 0 is present, not absent.
             **({"recall_count": recall_count, "recall_route": recall_route}
                if recall_count is not None else {}),
+            # CL-4 — only with the switch on and a record named.
+            **({"association": association} if association is not None else {}),
         })
 
     @app.post("/kb/assert/confirm", dependencies=[Depends(require_token)])
@@ -3621,6 +3838,18 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     for a in req.attachments
                 ))
             services.kairos.session_started()
+            # CL-2 — this turn is about to bridge the queue, so the label
+            # questions that wait in it are SHOWN now: their time is now. An
+            # idle cycle keeps a waiting question's time while it waits, but a
+            # machine that slept runs no cycle, and the first thing after the
+            # wake is a turn; unstamped, the next cycle would queue the day's
+            # number again, or the same questions past their window. Nothing
+            # is read or written when none waits (the default: none ever does).
+            _shown = [p.get("belief_id") for p in services.pending_alerts
+                      if isinstance(p, dict) and p.get("type") == "label_question"
+                      and p.get("belief_id") is not None]
+            if _shown:
+                services.kairos.label_asker.still_waiting(_shown, time.time())
             try:
                 async for frame, state_after in run_turn(
                     working, req.message,

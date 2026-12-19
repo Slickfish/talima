@@ -102,6 +102,8 @@ PERMITTED_UNDER_FROZEN: dict[tuple[str, str, str], tuple[str, str]] = {
     ("refused_requests", "cycle", "recalibration.mark_sealed"):  ("record", "sealed_block backfill"),
     ("work_unit_events", "cycle", "recalibration.mark_sealed"):  ("record", "sealed_block backfill (W6: the boundary ledger)"),
     ("record_tombstones", "cycle", "recalibration.mark_sealed"): ("record", "sealed_block backfill (W8: the tombstone acts)"),
+    ("learned_components", "cycle", "recalibration.mark_sealed"): ("record", "sealed_block backfill (CL-3: the component acts)"),
+    ("association_events", "cycle", "recalibration.mark_sealed"): ("record", "sealed_block backfill (CL-4: the moves on traced edges)"),
     ("record_commitments", "cycle", "lineage.mark_bound"):  ("record", "W8 (D6): a seal binding a root no seal covered"),
     ("trail_cursor", "cycle", "trails._ensure_cursor"):          ("record", "the trail cursor's one-time initialisation; not advanced under frozen"),
     # routes — confirmed human acts (Law 3) and the semantic index backfill
@@ -114,6 +116,7 @@ PERMITTED_UNDER_FROZEN: dict[tuple[str, str, str], tuple[str, str]] = {
     ("outcome_events", "route:outcome_confirm", "recalibration.record_outcome"): ("confirmed act", "a recorded outcome"),
     ("recalibration_events", "route:outcome_confirm", "recalibration._insert_recalibration"): ("confirmed act", "the governed adjustment it authorised"),
     ("envelope_versions", "route:governance_envelope_confirm", "recalibration.record_envelope"): ("confirmed act", "a policy version"),
+    ("learned_components", "route:governance_components_confirm", "recalibration.record_component"): ("confirmed act", "CL-3: a learned component installed, restored or taken out of force; permitted under frozen (decision 2)"),
     ("archive_blocks", "route:governance_revocations_confirm", "chain.append"): ("record", "W16 part 5b: a confirmed key revocation, its one block appended at once"),
     ("triple_embeddings", "route:kb_index_confirm", "semantic_index.upsert"): ("confirmed act", "the Law 3 index backfill; an index of claims, not learning"),
     ("trail_cursor", "route:trails_backfill", "trails.backfill"): ("confirmed act", "the Law 3 trail backfill over history"),
@@ -436,7 +439,7 @@ def test_done_contract_version(tmp_path, monkeypatch):
     tr, fx, svc, client = _rig(tmp_path, monkeypatch, "live")
     done = done_frames(client.post("/chat", json={"message": "q"}, headers=H).text)[-1]
     tr.__exit__(None, None, None)
-    assert set(done) == DONE_KEYS_V3 and done["contract_version"] == DONE_CONTRACT_VERSION == 4
+    assert set(done) == DONE_KEYS_V3 and done["contract_version"] == DONE_CONTRACT_VERSION == 6
     assert set(done["reinforcement"]) == REINFORCEMENT_KEYS_V2
     claude = (ROOT / "docs" / "CONTRACTS.md").read_text(encoding="utf-8")
     block = claude.split("## SSE Events")[1].split("```")[1]

@@ -106,7 +106,7 @@ def test_frozen_turn_counts_writes_made_and_attempts_refused(tmp_path, monkeypat
     assert r["skipped"] == 2
     assert r["skipped"] == counter_after - counter_before, "the delta, not the absolute"
     assert r["injected"] == r["reinforced"] + r["skipped"] + r["suppressed"]
-    assert done["contract_version"] == 4 and done["learning"]["state"] == "frozen"
+    assert done["contract_version"] == 6 and done["learning"]["state"] == "frozen"
     after_rows = {t.id: (t.fire_count, t.last_fired) for t in store.all()}
     assert {k: after_rows[k] for k in before_rows} == before_rows, "no planted row moved"
     store.close()
@@ -126,7 +126,7 @@ def test_live_turn_counts_the_same_two_as_written(tmp_path, monkeypatch):
     assert _fire_skips() == counter_before, "live moved the skip counter"
     after = {t.id: t.fire_count for t in store.all()}
     assert all(after[k] == before[k] + 1 for k in before), (before, after)
-    assert done["contract_version"] == 4
+    assert done["contract_version"] == 6
     store.close()
 
 

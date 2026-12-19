@@ -203,6 +203,9 @@ write_files:
         NEXUS_API_TOKEN: ""
         LLM_BACKEND: stub
         NEXUS_AUTH_MODE: proxy
+        # W16-B33 — the marker: a tester's NEXUS runs in proxy mode alone. With NEXUS_AUTH_MODE edited to token it does not
+        # start, its tester set or not (exit 2, by name). Taking this line out as well makes another deployment: yours.
+        NEXUS_AUTH_MODE_REQUIRED: proxy
         NEXUS_IDENTITY_HEADER: ${NEXUS_IDENTITY_HEADER:-Tailscale-User-Login}
         NEXUS_STORE: postgres
         # W16 part 4d — each tester declares the names its identity proxy addresses it by (NEXUS_T1_HOSTS and on, below);
@@ -652,7 +655,7 @@ write_files:
     permissions: "0755"
     content: |
       #!/bin/sh
-      # W4 part 0 (run/specs/W4.md D14; BACKLOG W3b-F8): the hosted store's roles
+      # W4 part 0 (run/specs/W4.md D14; BACKLOG W3b-F8, fixed by it): the hosted store's roles
       # and databases, made once, when the `postgres` service's volume is first
       # initialised. The official image runs /docker-entrypoint-initdb.d/*.sh then,
       # as its superuser, and never again on an initialised volume: a volume keeps

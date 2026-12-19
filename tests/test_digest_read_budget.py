@@ -21,11 +21,11 @@ WHAT IS HELD
         stand-in carries no digest, by the reason the operator's records would carry; and planted readers G2's
         source does not write out: the probes' two budgets, a number, the client's own default, a budget built
         in place.
+    P1  The probes themselves (DIGEST-B1, option (a), the operator's ruling of 5 December). At the default budget
+        the startup probe and `health()` reach a server on a name's second address: the default is twice the
+        client's stagger, read from anyio itself (it was the stagger, R.2's 0.25 s, and P1 was a strict xfail
+        until the ruling). Witness: at the stagger itself both probes fail, as they did.
 WHAT IS NOT HELD
-    The probes themselves (DIGEST-B1). At R.2's default the startup probe and `health()` do not reach a server on
-    a name's second address either; the default is R.2's number, a ratchet in tests/test_startup_contract.py, and
-    the operator's to rule. P1 is a strict xfail on it, so a change of the default is made on purpose, and its
-    companion shows both probes reach the server at twice the stagger.
     Windows itself. The stand-in is Linux's: a listener whose accept queue is full drops the handshake, which
     is how a connect is left pending here. If a system answers such a connect at once, the stand-in shows
     nothing and G1 says so by skipping, never by passing.
@@ -149,11 +149,13 @@ def test_g1_the_digest_and_the_version_are_read_from_a_server_on_a_names_second_
 
 @LINUX_ONLY
 def test_g1_witness_on_the_probes_budget_the_same_read_carries_no_digest(two_addresses, monkeypatch):
-    """The read as it was: the after-answer budget put back to the probes'. The stand-in bites, and the reason is
-    the one a record seals for the absent digest."""
+    """The read as it was: the after-answer budget put back to the probes', and the probes' to what it was then
+    (the client's stagger, R.2's default until DIGEST-B1). The stand-in bites, and the reason is the one a record
+    seals for the absent digest."""
     import backend.providers.ollama as ollama_mod
     from backend.providers.base import list_models_timeout
     assert asyncio.run(_provider().served_model_digest(MODEL)) == (DIGEST, ""), "non-vacuity: the tracked read holds"
+    monkeypatch.setenv("NEXUS_PROBE_CONNECT_TIMEOUT", str(STAGGER))
     monkeypatch.setattr(ollama_mod, "after_answer_timeout", list_models_timeout)
     provider = _provider()
     digest = asyncio.run(provider.served_model_digest(MODEL))
@@ -259,18 +261,24 @@ def _probes() -> tuple:
 
 
 @LINUX_ONLY
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="DIGEST-B1: R.2's default connect budget equals the client's stagger, so the startup probe "
-                          "and health() never reach a server on a name's second address; the default is the "
-                          "operator's to rule")
-def test_p1_at_the_default_budget_the_probes_reach_a_server_on_a_names_second_address(two_addresses):
+def test_p1_at_the_default_budget_the_probes_reach_a_server_on_a_names_second_address(two_addresses, monkeypatch):
+    monkeypatch.delenv("NEXUS_PROBE_CONNECT_TIMEOUT", raising=False)
     healthy, listed = _probes()
     assert healthy is True and listed == [MODEL], (healthy, listed)
 
 
 @LINUX_ONLY
-def test_p1_companion_at_twice_the_stagger_the_probes_reach_it(two_addresses, monkeypatch):
-    """What the pin waits for: the same two probes, with the connect given twice the client's stagger."""
-    monkeypatch.setenv("NEXUS_PROBE_CONNECT_TIMEOUT", str(2 * STAGGER))
+def test_p1_witness_at_the_stagger_itself_the_probes_do_not_reach_it(two_addresses, monkeypatch):
+    """R.2's first default, which was the client's stagger: the budget ends as the second address is tried."""
+    monkeypatch.setenv("NEXUS_PROBE_CONNECT_TIMEOUT", str(STAGGER))
     healthy, listed = _probes()
-    assert healthy is True and listed == [MODEL], (healthy, listed)
+    assert healthy is False and listed != [MODEL], (healthy, listed)
+
+
+def test_p1_the_default_budget_is_at_least_twice_the_clients_stagger(monkeypatch):
+    """On every platform: the number, against the client's own (anyio's `happy_eyeballs_delay`), so a client whose
+    stagger grows fails here before an instance's probe does."""
+    from backend.providers import base
+    monkeypatch.delenv("NEXUS_PROBE_CONNECT_TIMEOUT", raising=False)
+    assert base.probe_connect_timeout() == base.DEFAULT_PROBE_CONNECT_TIMEOUT, "unset, the budget is the default"
+    assert base.DEFAULT_PROBE_CONNECT_TIMEOUT >= 2 * STAGGER, (base.DEFAULT_PROBE_CONNECT_TIMEOUT, STAGGER)

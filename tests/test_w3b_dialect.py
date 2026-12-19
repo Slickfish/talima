@@ -733,7 +733,15 @@ def test_s_the_pinned_counts_are_deliberate_numbers():
     # delta check), and the seven D5 tests of where a restore can be made.
     # D2: (35, 106) -> (35, 110), the drill's four D6 tests (the second delta check's restore findings).
     # D3: (35, 110) -> (35, 116), the drill's six D7 tests (the third delta check's).
-    assert (len(marked), sum(marked.values())) == (35, 116), marked
+    # CL-0: (35, 116) -> (36, 119), tests/test_cl0_harness.py's three H4 tests: the label count and the evaluation
+    # harness run as an operator runs them, on the SQLite file the fixture built, through the read-only open; the
+    # ledger and the harness's own function are tested on both stores in the same file and in test_cl0_labels.py.
+    # CL-1: (36, 119) -> (37, 120), tests/test_cl1_evidence.py S2: the counts read from scripts/backup.py's copy of
+    # the SQLite files, which is what a restore puts back; the derivation itself runs on both stores in that file.
+    # CL-3: (37, 120) -> (38, 122), tests/test_cl3_rig.py's two fit-script tests: scripts/cl_fit.py run as an
+    # operator runs it, on the SQLite file the fixture built, through the read-only open; the fit itself and the
+    # install run on both stores in tests/test_cl3_components.py and tests/test_cl3_routes.py.
+    assert (len(marked), sum(marked.values())) == (38, 122), marked
 
 
 def test_s_companion_a_a_module_touching_no_sqlite_name_is_named(tmp_path):

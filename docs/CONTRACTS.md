@@ -40,7 +40,7 @@ NEXUS_EMBED_MODEL=                # the embedding model at NEXUS_EMBED_URL
 NEXUS_EMBED_API_KEY=              # that endpoint's own key when it wants one; sent as Authorization: Bearer
 SEARXNG_URL=http://localhost:8888  # optional, Phase 10a/b
 NEXUS_STARTUP_PROBE=background     # sync | background | off  (Packet R.2)
-NEXUS_PROBE_CONNECT_TIMEOUT=0.25   # seconds (Packet R.2); since W3 also every provider's health() connect, which /healthz awaits; at 0.25 or under it reaches only the first address of a name that has two (localhost where it is ::1 first: name 127.0.0.1, or give 0.5)
+NEXUS_PROBE_CONNECT_TIMEOUT=0.5    # seconds (Packet R.2; 0.25 through v1.1.0, DIGEST-B1); since W3 also every provider's health() connect, which /healthz awaits; at 0.25 or under it reaches only the first address of a name that has two (localhost where it is ::1 first)
 NEXUS_RECALIBRATION=on             # on | off — kill switch (Packet S.2)
 NEXUS_GOVERNANCE_SEAL=prompt       # prompt | snapshot | off  (Packet S.2b)
 NEXUS_GOVERNANCE_SEAL_INTERVAL_MINUTES=0   # floor, 0 = every cycle (S.2b)
@@ -92,6 +92,16 @@ NEXUS_INTERCEPT_DATA_ROOT=                 # the interceptor's own folder (kb.db
 NEXUS_INTERCEPT_OWNER=                     # the accountable identity on every intercepted record, asserted never authenticated; unset = unattributed; behind the identity proxy the proxy's login is recorded instead
 NEXUS_INTERCEPT_INJECT=off                 # off | on — off is the shipped default and the rollback: a pure recorder, nothing added to a request, no memory engine loaded; on adds NEXUS's retrieval block as one delimited system block
 NEXUS_INTERCEPT_PROXY_HEADERS=             # behind the identity proxy: the proxy's own headers, named, to keep from the provider (comma-separated; each exact, or a prefix ending in *); unset = guessed from the identity header's first word; the identity header and the forwarding headers stay here either way
+NEXUS_SELF_EXTRACTION_RENDER=claim         # claim | association | omit — how a claim the model's own answer left in the store is shown: claim is the rollback, the block as before; association keeps its slot and shows it under its own header unless a person confirmed it; omit gives an unconfirmed one no slot (CL-0)
+NEXUS_INJECTION_MIN_WEIGHT=0               # 0 to 1 — 0 is the rollback, every retrieved row as before; above 0, a row whose weight at injection is under it fills no slot (CL-0)
+NEXUS_LABEL_QUESTIONS=off                  # off | on — off is the rollback: the idle cycle asks nothing and makes no call into the pass; on queues label questions for the console, each a `kb_pressure_alert` of type `label_question` (CL-2)
+NEXUS_LABEL_QUESTIONS_PER_DAY=5            # 0 to 50 — the most label questions offered in any 24 hours of the process; anything else is 5, and /cortex/stats.label_questions says so (CL-2)
+NEXUS_LABEL_QUESTIONS_ORDER=ranked         # ranked | random — the order label questions are asked in; ranked is what the pre-registered rig run gave and a larger replication did not reproduce, so the choice is the operator's; anything else is ranked, and /cortex/stats.label_questions says so (CL-2)
+NEXUS_LEARNED_RANKING=off                  # off | on — off is the rollback and the kill switch: no learned scorer is asked, whatever is installed; on, an installed scorer deals retrieval's rows inside a tier and an evidence class, and the turn's record names it (CL-3)
+NEXUS_LEARNED_FIT=off                      # off | on — off is the rollback: the idle cycle fits nothing; on, it fits a candidate in memory when the training labels have moved, and writes nothing (CL-3)
+NEXUS_PLAUSIBILITY_REPORT=off              # off | on — off is the rollback: no plausibility score, offer or reversed list, whatever is installed; on, an installed model reports beside extraction and the dedup review, and the record names it (CL-5)
+NEXUS_PLAUSIBILITY_FIT=off                 # off | on — off is the rollback: the idle cycle fits nothing; on, it fits a plausibility candidate in memory when the training labels have moved, and writes nothing (CL-5)
+NEXUS_ASSOCIATION_OUTCOMES=off             # off | on — off is the rollback: today's Hebbian update and today's outcome response; on, a turn lays eligibility traces keyed to its record and moves no edge by co-activity, and a confirmed outcome on that record moves the traced edges inside the envelope, each move a sealed row; frozen, nothing is written (CL-4)
 ```
 
 **Four settings were removed from that block, not wired.** `DB_PATH`,
@@ -126,6 +136,7 @@ rag_injected          {source, n_results, results}
 prediction_generated  {expected_nodes, n_predicted}
 token                 {t}
 triples_extracted     [{subject, relation, object, confidence}, …]
+                       # + plausibility, on each item only with NEXUS_PLAUSIBILITY_REPORT on and a model in force (CL-5)
 prediction_error      {high_surprise, confirmed, missed, magnitude}
 hebbian_update        {strengthened, weakened, formed, pruned, surprise_strengthened,
                        confirmed_strengthened, missed_weakened, pairing, protection}
@@ -160,18 +171,23 @@ done                  {turn, tokens, lineage_id, reinforcement, work_unit_id,
                        extraction_input_truncated, extraction_gate}
                        # + unit_already_closed | unit_closed_at_time_of_turn | boundary_not_applied | unit_reopened | unit_not_closed | flags | answer_empty_reason, only when set
                        # + citation_forecast, only when the citation forecast ran (AF.1)
+                       # + learned_components, only when a learned component took part in the turn: the
+                       #   scorer that dealt its retrieval order and its projection (CL-3), and the plausibility
+                       #   model that scored a claim extracted from it (CL-5), by version, as the record names them
                        # learning = {state, since, since_source, display} on EVERY turn (FZ-2);
                        # reinforcement = {mode, citation_test, injected, cited, reinforced,
                        #   skipped, suppressed}: reinforced counts writes MADE (0 under frozen),
                        #   skipped the attempts the freeze refused (B-43)
                        # extraction_gate = what the ingest gate refused this turn and why (K.2, BA fix 6)
-                       # contract_version = 4: done is a versioned contract, pinned three ways
+                       # contract_version = 6: done is a versioned contract, pinned three ways
                        # (tests/test_ba_fix2_request_hash.py, this note, INTEGRATION_REFERENCE);
                        # 1 = learning (FZ-2), 2 = reinforcement.skipped (B-43),
                        # 3 = the reply separated (C-38): answer_chars, reasoning_chars (null when
                        #   the reply carried none), answer_empty (+ answer_empty_reason when set),
                        #   extraction_input_chars and extraction_input_truncated (the window declared),
-                       # 4 = the unit's reversal (W6): unit_reopened and unit_not_closed, only when set
+                       # 4 = the unit's reversal (W6): unit_reopened and unit_not_closed, only when set,
+                       # 5 = what learned (CL-3): learned_components, only when set,
+                       # 6 = what learned may name the plausibility model (CL-5): learned_components.plausibility
 ```
 
 **The block's grammar** (read by `tests/test_w1_sse_payloads.py`, W1). An
@@ -215,6 +231,10 @@ boundary wrong and passes while being wrong.
   *would* be stored, including `shaped: false` when the sentence cannot be
   turned into a triple — an operator learning their claim is unstorable is
   more useful than silence.
+- `label_question` — the idle cycle asks a person whether one claim is right (CL-2; off by default). The
+  payload carries the claim, how many answers rest on it, what people have said of it, and the three request
+  bodies for `POST /outcome/confirm` (`right`, `wrong`, `not_sure`). An offer writes nothing: a click is the
+  confirmation (Law 3)
 
 **20 of the 22 declared SSE events are bound by a frontend handler. Two are
 not: `rag_injected` and `model_pull_proposal`.**
@@ -267,8 +287,10 @@ consistent pair: when the archive's head moved across the two copies (a seal lan
 the copy of kb.db lacks), it copies both again, up to five times, and otherwise fails by name (exit 6) and
 leaves no folder, so a store restored from it verifies; a row a seal had not yet marked reads unsealed there and
 is sealed again. **Not seen**: an act inserted, deleted or rewritten before its first seal in a way that
-leaves the row and the references consistent; and, on the lineage record, the
-same rewrite with its seal cleared (`verify_sealed_lineage` reads row to block only; BACKLOG W6-B6, for W8). A reopen of a unit that is not closed is declared (`unit_not_closed`) and writes nothing; `done` is
+leaves the row and the references consistent. On the lineage record, a sealed record rewritten with a recomputed
+hash and its seal cleared is seen since W8 by the whole-store read alone: `GET /lineage/verify` names the block and
+the hash it sealed that no row holds (`sealed_without_row`; its fourth layer reads block to row; BACKLOG W6-B6,
+closed by W8), and names no record; `GET /lineage/{id}/verify` reads that record as intact. A reopen of a unit that is not closed is declared (`unit_not_closed`) and writes nothing; `done` is
 contract version 4 for the two declarations. `GET /work-units/events` is the read: gated, declared per-person in
 all three places, and deliberately **not** on the governance router: a surface there is an authority surface,
 where the just-culture guard allows an aggregate by person, and "units closed, by whom" is an aggregate of work by
@@ -347,7 +369,7 @@ record's leaf in its seal's lineage root is `record_hash || commitment_root`. **
 (sealed before W8, or as a bare hash) is bound by the next seal** (`binding_seal`, the header's `binding` root, at
 most `BINDING_BATCH` a seal), and only to a root its values and 32-byte salts rebuild (`root_rebuilds`): the binding
 claims that this instance bound these commitments to that hash at that block's time, never that the record held
-these values when first sealed. `GET /lineage/{id}/proof` (gated: fourteen gated reads then, sixteen with W9's two) returns a proof that
+these values when first sealed. `GET /lineage/{id}/proof` (gated) returns a proof that
 `proofs.verify_proof` checks from itself alone (it imports `hashlib`, `json` and the tree only, for W9's
 standalone verifier); `verify_sealed_lineage` gains a fourth layer that reads every sealed record's proof, counts
 the bound and the unbound, names a stored root that does not rebuild, and reads block to row every lineage hash,
@@ -398,7 +420,7 @@ a chain document `revocation_not_sealed` and `revocation_unstated` (an identity 
 checked against verifies nothing). It is a confirmed act and stands under the freeze switch. Not built: an entry
 point in the MCP process or the interceptor.
 
-**`talima-verify --strict` (W16 part 5c; BACKLOG W11d-B3).** The verifier accepts two older forms that stores from
+**`talima-verify --strict` (W16 part 5c; BACKLOG W11d-B3, closed by it).** The verifier accepts two older forms that stores from
 before version 1 hold and no conforming producer writes (Appendix A of the specification). Under `--strict` it
 refuses both, by the failure of the rule each breaks: a layout-1 block is `block_malformed`, and a record sealed
 as its bare hash is `leaf_mismatch` under a proof, with its binding or without, and `leaf_malformed` where a chain
@@ -417,7 +439,7 @@ old key's range, holding only for whoever received and checked its credential be
 dating it before the restore (Ruling 7). Every block
 appended is signed over `NEXUS-BLOCK-V1\x00 || index || block_hash`, in columns outside the hash (every earlier
 block recomputes unchanged; a signing failure appends the block unsigned and is counted). `GET
-/lineage/{id}/credential?disclose=` (gated; sixteen gated reads) issues one: the named fields with their values
+/lineage/{id}/credential?disclose=` (gated) issues one: the named fields with their values
 and salts, every other field as its W8 commitment only, the proof, the block's header and signature (a block
 with no signature of its own is signed at issue by the current key and says so), the keys, the scope declaration and the decision fields; the
 record hash rides the proof's leaf (W8), so the lineage id is named only when disclosed: its random bits hide the
@@ -458,8 +480,7 @@ from outside themselves but names pinned one by one, read no private attribute a
 time, the console driven through every route, a search turn and two anchoring cycles reaches outside the process
 only by an answered (host, function) pair, every httpx request and audited socket or process attributed by
 stack. Neither sees a path no driver reaches, nor a connection a C library opens without an audit event. Each action
-is a leaf of its sealing block's `action` root; `GET /actions/{id}` (gated, declared per-person; seventeen gated
-reads) is its receipt and `nexus-verify --action` checks it offline. Its accountable identity enters the hash as a
+is a leaf of its sealing block's `action` root; `GET /actions/{id}` (gated, declared per-person) is its receipt and `nexus-verify --action` checks it offline. Its accountable identity enters the hash as a
 salted commitment, disclosed only by that gated receipt. An MCP client reports what it did with
 `nexus_record_action` (contract 5; the instructions ask for it): stored `client_reported`, never counted as
 runtime, and the coverage block says NEXUS sees only the actions it is told. `NEXUS_SIGN_REQUESTS=off` by
@@ -571,7 +592,8 @@ exposes as `app.state.governance_router` — the object, never a path
 string), gated with the token dependency, and declared per-person; a
 person-field aggregate is allowed there and forbidden everywhere else,
 and no route path appears in the rule (the guard's own source is checked
-for both by AST). The set derives to exactly those two today, printed.
+for both by AST). The set derives to exactly three today, printed: those two and the learned components' read
+(CL-3), whose acts each name the actor who made them.
 Three companions plant the rule's edges — a work aggregate off the
 router, gated and declared; an undeclared route on the router; a declared
 but open route on the router — and each is named. **The edge the rule
@@ -686,6 +708,187 @@ memory engine (NEXUS's retrieval block added as one delimited system block), loa
 refuses a configuration in which injection is not on, and left out of the standalone reach by rule. The project's suite calls no provider: a stub upstream speaking both protocols is its
 truth, and `scripts/intercept_smoke.py` is the check an operator runs with their own key.
 
+**The label ledger, the held-out set and the two injection settings (CL-0).** A label is what a confirmed act says
+about one claim: an accepted outcome that is confirming or contradicting, for each claim it resolved; a supersede; an
+assertion; an archival, which is counted and is neither verdict. `backend/learn/labels.py` reads them from the rows
+the store already keeps, on every call, and stores nothing; `verify_labels()` names an act with no claim, a claim
+row with no accepted act, a claim the act did not name, a label on a claim the store does not hold, and an act
+whose row no longer recomputes. Each label says whether the act named the claim (`claim`) or a record that rested
+on it (`record`): the second is weaker, and a count says which it counted. One act in five is held out by a fixed
+rule (the first eight bytes of `sha256("cl-split-1:" + act id)`, as a big-endian number, `% 5 == 0`).
+`held_out_labels()` is called by the evaluation harness alone and no fit reads a held-out act; the counts, a
+claim's evidence, the renders and the question ranking read every label, the held-out ones too. The harness is
+`scripts/cl_evaluate.py` (a component's pairwise order accuracy beside the null, prominence order, with the label
+counts, and `not computed` where there is no pair). `/cortex/stats.labels` is the ledger counted: `total`,
+`by_kind`, `by_label`, `by_claim`, `by_record`, `usable`, `training`, `held_out`, `acts`, `claims`, `split`,
+`minimum` and `under_minimum`; never by who gave a label. `/cortex/stats.injection` is the two settings as read
+now (`self_extraction`, `min_weight`), each with `in_force` and `understood`: a value that is not understood is the
+default, and is said. The lineage record's `context` block gains keys only when one of the two settings is not at
+its default: `self_extraction` (`association` or `omit`), `unconfirmed` (the ids shown under
+`[UNCONFIRMED — extracted from earlier answers, confirmed by no one]`, under `association`), `min_weight`, and
+`withheld` (`unconfirmed` and `under_floor`: candidates given no slot, by rule). At both defaults the block is as
+before and no label is read. The cited flag is not changed by either setting: a row shown as unconfirmed can still
+be marked cited. `scripts/cl_label_count.py --db <kb.db>` is the operator's read-only count of an instance's labels;
+it says first when the usable labels are under 100.
+
+**Per-claim evidence counts (CL-1).** `GET /belief/{id}/provenance` carries `evidence`, and each resolved row of
+`GET /lineage/{id}` carries `evidence`, with `evidence_rule` once on that payload: `state` (`checked` or
+`never checked`), `confirmations`, `refutations`, `by_claim` and `by_record` (each with `confirmed` and `refuted`),
+`weight` (what those labels weigh: 1 for a label by claim, 1/k for a label by record, k the claims that act
+labelled), `archivals`, `last_label_at` and `confidence`: `mean`, `low`, `high` and `level`, the mean and the
+equal-tailed 90% interval of Beta(1 + confirmed weight, 1 + refuted weight). A claim with no label about it carries
+`confidence: null` and the console prints "never checked": no default number stands in for a measurement, and an
+archival alone checks nothing. The counts are read from the label ledger on every call and stored nowhere, so they
+are the same after a restore; they are the claim's now, not at the answer's time, and the console's row says so.
+They move no weight and no rank.
+
+**Label questions (CL-2; off by default).** With `NEXUS_LABEL_QUESTIONS=on` the idle cycle asks a person about the
+claims where one answer would matter most: `value = rests_on * uncertainty`, the number of records that injected
+the claim times the width of its 90% interval (0.90 for a claim never checked), highest first, ties by claim id.
+Not asked about: an archived claim, a substrate row, a claim no record rests on, a claim a person named in an
+accepted outcome in the last 7 days whatever they said of it, and a claim this process offered in the last 7
+days. Each question is queued as `kb_pressure_alert {type: label_question, action: proposed, domain: kb, endpoint,
+belief_id, subject, relation, object, source, rests_on, evidence, order, answers}`; `answers` holds the request
+body for each of `right` (`direction: confirming`), `wrong` (`contradicting`) and `not_sure` (`neutral`), each with
+`event_type: label_question`, `references: {belief_ids: [id]}`, `magnitude: 0` and `confirmed: true`, to be
+posted to `POST /outcome/confirm` as it is. **An offer writes nothing**; an answer is that route's act, with its
+actor fields, and `not_sure` is an accepted act that labels nothing and is remembered as an answer. At most
+`NEXUS_LABEL_QUESTIONS_PER_DAY` questions are offered in any 24 hours of the process. What was offered and not
+answered is remembered by the process alone, so a restart may ask again; an answer is remembered by the store.
+Under `NEXUS_LEARNING=frozen` the questions are still asked and an answer is still recorded: asking is a read and
+an answer is a confirmed act, and neither unfreezes anything.
+The cycle result (`/kairos/status`, `POST /kairos/cycle`) carries `label_questions`: `null` when the pass did not
+run (the switch is off, the cycle aborted, or the pass failed, and then `label_questions_error` says what), a
+count otherwise. `/cortex/stats.label_questions` carries the switch, the cap, the window, the order in force with
+what a rig measured of it, and what this process has offered; `waiting_in_the_queue` is how many questions are
+queued and not yet shown, and while any waits the cycle queues no more: the cap and the window are about what a
+person is shown, so a month with nobody at the console brings the day's few at the next turn, each once.
+**The order is a setting, `NEXUS_LABEL_QUESTIONS_ORDER` (`ranked` | `random`), and the rig's evidence for either
+is weak.** `ranked`, the default, is what the pre-registered run gave by its rule (`scripts/cl_question_rig.py`:
+40 seeded worlds, a fixed held-out exam, 20 questions; mean held-out score 0.659 against 0.6005 from a start of
+0.5981, a difference of +0.0585 with standard error 0.0194, over the 37 worlds whose exam could be scored). A
+replication of 160 further worlds, run afterwards and registered nowhere, did not reproduce it: +0.0052 with
+standard error 0.0102 over 155 worlds, which by the same rule alone ships the random order; over all 192 scored
+worlds the difference is +0.0155 with standard error 0.0091. So the rig does not show that the ranked order's
+labels are worth more by the margin, and does not show that they are worth less; the order is the operator's to
+choose. These are a rig's figures, of worlds where a few claims carry most answers; no instance was measured. No
+actor is read by the ranking.
+
+**A learned ranker beside the frozen model (CL-3; nothing is installed by default, and what is installed orders
+nothing by default).** Two small components are fitted on the confirmed labels a fit may read, by gradient
+descent, on the CPU (`backend/learn/fit.py`): a projection of four rows over a claim's 768-coordinate vector,
+fitted with a pairwise contrastive loss (the claims of confirmed answers are the positives, the claims of
+corrected ones the negatives), and a usefulness scorer over the projected coordinates and two things a claim's
+row holds from its admission, its stored weight and its age. No count the ranker's own output feeds is read
+(not the records that rest on a claim, not its fire count), and no label of the claim itself; the stored weight
+is the highest any admission gave the claim, re-extraction from an answer included, so the loop feeds it as it
+feeds the prominence null, which reads it too. **Each is an
+artefact**: one canonical JSON document of numbers, ids and closed names (never a claim's text), naming the acts
+it was fitted on, their count and digest; its identity is the sha256 of its bytes. **A fit writes nothing.**
+`scripts/cl_fit.py --db <kb.db> --out <file>` opens the store read-only and writes the two artefacts to a file;
+with `NEXUS_LEARNED_FIT=on` the idle cycle fits a candidate in a worker thread when the training labels have
+moved, yields to a turn, and holds one candidate in memory. **Installing is a confirmed act and the only way an
+artefact enters a store**: `POST /governance/components/confirm` (the read is `GET /governance/components`: gated,
+and declared per-person, since each act names the actor who made it, as asserted). It is permitted under the
+freeze switch. It is refused by name when the bytes do not hash to what the request says, **when it is not the
+ledger's fit** (an artefact is fitted on every training act the ledger holds, with seed 0: the store decides, so
+that no subset of the acts or seed is chosen by its grade on the held-out labels), when an act the
+artefact was fitted on is held out or is no act of the ledger, when its labels do not recompute, when the ledger
+does not verify, when a scorer names a projection that is not installed, when the version exists, **when this
+store does not reproduce it** (a sent artefact is fitted again on the labels of the acts it names, with its seed,
+on a worker thread, and installed only when the bytes are the same: what an artefact says of the acts it was
+fitted on is checked by fitting it, not taken from it; the idle fit's own candidate is not fitted twice), and when
+**the promotion rule** fails: on the held-out labels, by the evaluation harness's own function, a scorer must read more
+than 0.02 over the scorer in force, or over the prominence null when none is. A refusal the instance would not
+make is recorded. Each act is a row of `learned_components`, sealed with the other governance records; an
+uninstall and a restore of an earlier scorer are acts too (a restore skips the promotion rule and says so, and
+copies only a row whose own hash, and its projection's, still recompute); each act is dated after the newest, so
+the latest is in force on any clock.
+**`NEXUS_LEARNED_RANKING=off`, the default, is the kill switch**: off, the retriever makes no call into the
+component, whatever is installed. On, a row is dealt by usefulness only inside its run, the consecutive rows
+around it that are scored claims of its own tier and evidence class; two rows of different groups keep
+retrieval's order whatever the scores, so a model's paraphrase cannot pass a person's assertion, and `weight_at_injection` stays each row's prominence. **The record names what
+learned**: `learned_components` (`{scorer, projection}`, the versions, and since CL-5 `plausibility`) is in a
+record's hashed body only when a component took part in the turn, a scorer dealing its retrieval or a plausibility
+model scoring a claim extracted from it; `done` and `/lineage/{id}` carry the same, and
+`/cortex/stats.learned_components` says the switch, what is in force and the idle fit's state. The interceptor's
+retrieval is handed no component. No actor is read by a fit. **What the rig showed** (pre-registered in the spec
+before the rig existed, and run once on the build: `scripts/cl_rank_rig.py`, 60 worlds of 400 claims with
+vectors, 1,200 records, 240 records and 160 claims reviewed through the real route, one act in five held out):
+over the 60 worlds the scorer with its projection read 0.7057 on the held-out labels against 0.5999 for the
+prominence null, +0.1058 with standard error 0.0095 (the mean less two standard errors +0.0868, over the 0.02 the
+rule asks), higher in 57 worlds and lower in 3. Beside it: CL-1's counts 0.6379; the scorer with no projection
+0.5999, the null exactly, since the stored weight and the age order claims as prominence does; a scorer that knew
+each claim's truth 0.8246, the exam's own ceiling. **What it does not show**: the worlds' vectors carry the truth
+in 16 coordinates by construction, and an instance's vary all 768; on draws that vary all 768, 400 labelled claims
+read below the stored weight alone (0.586 against 0.614) and 1,500 above it (0.718 against 0.629). And the split
+is by act, not by claim: 82.7% of the held-out claims carried a training label too, and on the held-out claims no
+training label names the gain is +0.0477 with standard error 0.0233 over 57 worlds, a bound of +0.0011 under the
+margin (`scripts/cl_rank_rig.py --unseen`, computed after the run, beside it and deciding nothing; the registered
+verdict stands as registered). On an
+instance, the promotion rule at install, on its own held-out labels, is what decides; nothing is installed by
+default.
+
+**A plausibility report from confirmed claims only (CL-5; nothing is installed by default, and nothing is reported
+by default).** A small TransE model is fitted on the claims people confirmed or corrected and on nothing else
+(`backend/learn/plausibility.py`): each entity a 16-number vector, each relation a translation, a claim scored by
+how near its subject plus its relation lands to its object. Under 100 confirmed claims nothing is fitted. The
+artefact holds no claim text: an entity or a relation is keyed by the claim it first stood in and its role, and
+resolved to its name by reading that claim's row when the model is used. It is CL-3's third artefact kind,
+installed through `POST /governance/components/confirm` under the same rules (the ledger's fit, the re-fit, the
+promotion rule against the plausibility model in force or the prominence null) and named by the record's
+`learned_components.plausibility`. **It reports and decides nothing**, behind `NEXUS_PLAUSIBILITY_REPORT=on`: each
+`triples_extracted` item carries `plausibility`; the idle cycle offers its 20 nearest near-duplicate pairs to the
+existing review (`GET /kb/dedup/pending`, `source: plausibility`, archived only through `POST /kb/dedup/confirm`);
+and the same read lists under `reversed` the claims whose reverse scores higher by more than the training margin,
+the 20 with the largest gap. It never refuses a
+claim and never moves a weight. `NEXUS_PLAUSIBILITY_FIT=on` fits a candidate on the idle cycle, in memory. **What
+the rig showed** (pre-registered, run once: `scripts/cl_plausibility_rig.py`, 40 worlds of 600 claims whose truth
+is a type structure, 360 reviewed, one act in five held out): the model read 0.9933 on the held-out labels against
+0.3668 for the prominence null, +0.6266 with standard error 0.0130 (the mean less two standard errors +0.6006),
+higher in all 40 worlds. Beside it: the null read 0.3668 where 0.5 was expected; the near-duplicate offer listed
+none of the 189 planted case-variant pairs; the reversed list found 198 of the 200 planted reverses. **What it does
+not show**: an instance's confirmed claims may hold no structure such a model can learn, and a store whose
+confirmed claims hold the model's own mistakes teaches it those; on an instance the promotion rule at install
+decides, and nothing is installed by default.
+
+**Outcome-steered association (CL-4; off by default; built switched off and proven on the rig only).** The
+three-factor rule, for an edge's stored weight: co-activity changes it only when an outcome follows (propagation
+still marks each edge it fires, its fire count and decay clock; the idle cycle's decay and demotion still run; and
+each retrieved claim still folds in, below). With
+`NEXUS_ASSOCIATION_OUTCOMES=on` (off by default; off is today's Hebbian update and today's outcome response, byte for
+byte) the turn does not call the update: it lays one eligibility trace per pair the update would have strengthened
+(`Hebbian.eligible_pairs`, the same pairing, held equal to it by a test), keyed to the turn's record, and moves no
+edge by co-activity; the claim path is unchanged: each retrieved claim still folds into the graph as its own edge,
+keeping the higher of the edge's weight and the claim's stored weight, so a contradicting move that takes a retrieved
+claim's edge below the claim's own weight is undone, as far as that weight, the next time the claim is retrieved;
+one that leaves the edge at or above that weight stands, as a confirming move does. A later confirmed outcome on that record (`POST /outcome/confirm`
+with `references.lineage_id`, confirming or contradicting) moves each traced edge by `sign x |magnitude| x e`, `e` the
+trace's eligibility halved every seven days (a named constant, fitted to nothing; nothing past eight half-lives),
+inside S.2's envelope by S.2's own rules and names: `association` among `movable_classes`, `max_delta`,
+`cumulative_max` over the edge's applied total, the weight clamped to the envelope's floor and ceiling. A confirming
+move forms a missing edge; a contradicting one on a missing edge is refused (`no_edge`); neutral, or an outcome naming
+claims only, moves nothing; an outcome that resolves no claim (its `belief_ids`, or without them the claims its
+record cites) is refused before any move (`no_beliefs_resolved`, recorded as not accepted), and with a `lineage_id`
+its 422 carries `association` with `moved: 0` and `not_moved`.
+Each move, applied or refused, is a row of `association_events`, the ninth governance table, sealed and recomputed
+like the other eight, and the moved edges are persisted when they move; the response to an outcome naming a
+`lineage_id` carries `association` (`traced`, `moved`, `refused`, `skipped_frozen`) and `/cortex/stats.association`
+the counts. Under the shipped `v0-immovable`
+every move is refused and recorded. **Frozen, nothing is written**: both writers (`AssociationStore.lay_traces`,
+`AssociationStore.move`) ask the freeze first and count what they did not write, and their pairs are the freeze
+guard's. Guards: only those two methods write the two tables; both ask the freeze before executing; the turn and the
+route call them only under the switch; every sealed table of the governance schema is in the seal and the verifier.
+**The rig** (pre-registered, run once on the build `a0dbdbf`: three asserted claims and planted outcomes through the
+app's own routes): in three turns the update moved no edge; under the shipped envelope all 10 moves were refused and
+recorded; under a permitting one a confirming outcome moved exactly its record's 10 traced edges by the rule and
+nothing else moved, and a contradicting one moved the one traced edge that existed and refused 9 (`no_edge`); under
+`max_delta` 0.1 and `cumulative_max` 0.05 nothing passed either (17 refused, the largest applied total 0.04); frozen,
+nothing was written and every attempt was counted. `association.MEASURED` holds the figures and
+`tests/test_cl4_rig.py` re-runs the rig to the digit. **What it does not show**: that an outcome makes the graph
+better; the rig proves the mechanism with planted outcomes and measures against no null. The consolidation recurrence
+fix and the unfreeze procedure stay their own items, and nothing here unfreezes an instance.
+
 ## Not built yet
 
 What this release does not do, each named in plain words, with no id of the development record. A statement in a
@@ -709,3 +912,12 @@ AS-2, Phase 4) where they say what a contract does not yet cover.
 - **A chain document served by the console**: the console and the hosted server have no route that gives their
   chain as the one document `docs/TALIMA_SPEC.md` (section 11) defines. The interceptor writes its own
   (`talima-intercept chain`), and `backend/memory/credentials.py` makes one from any store.
+- **Continuous learning**: NEXUS does not learn from confirmed outcomes on its own. A confirmed outcome is
+  recorded and, under the shipped envelope, moves no weight; nothing is fitted unless an operator runs a fit or
+  turns the idle fit on, and no learned component is installed or applied by default. What is built is what
+  such learning would need first: a ledger of confirmed labels read from the acts the store already keeps, a
+  fifth of them held out by a fixed rule, a harness that grades a component against prominence order and says
+  `not computed` where it has nothing to measure, switched off, a way for the system to ask a person about the
+  claims where one answer would matter most, and a ranker that can be fitted on those labels, installed by a
+  confirmed act when it reads over what is in force on the held-out labels, and applied behind a switch that is
+  off.

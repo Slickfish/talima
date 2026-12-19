@@ -65,6 +65,11 @@ LAW3_READ_SURFACES = {
     # holds; its template names a key at the END of its period, which
     # withdraws nothing, and carries no reason, so it is refused as it stands.
     "/governance/revocations": "/governance/revocations/confirm",
+    # CL-3 — a learned component installed, restored or taken out of force.
+    # The read surface lists what is in force and every act with its figures;
+    # its template names an artefact that is no artefact, so it is refused as
+    # it stands.
+    "/governance/components": "/governance/components/confirm",
 }
 
 

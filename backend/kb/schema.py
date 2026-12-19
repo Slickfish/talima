@@ -219,6 +219,66 @@ def refusal_hash(body: dict) -> str:
     return archival_event_hash(body)      # the same canonical construction
 
 
+# CL-3 — the learned components (run/specs/CL-3.md, Q4). One row per confirmed act: a projection or a scorer
+# installed (`artefact` is its canonical bytes, as text, and `artefact_hash` their sha256), an earlier scorer put
+# back in force (`restores` names it; its bytes are copied, so a row verifies alone), or everything taken out of
+# force (`kind` none, no artefact). A version names one decision and is never reused. The scores are the
+# evaluation harness's at the act: what the candidate read on the held-out labels, what it had to exceed, the
+# prominence null. Append-only; written by RecalibrationStore.record_component alone, from the confirm route, and
+# sealed by riding that store's enumeration (unsealed / mark_sealed / verify), as the other act ledgers do.
+# No claim's text is in a row: an artefact is numbers, ids and closed names (backend/learn/fit.py).
+COMPONENT_KINDS = ("projection", "scorer", "plausibility", "none")   # CL-5 added plausibility
+LEARNED_COMPONENTS_DDL = """
+CREATE TABLE IF NOT EXISTS learned_components (
+    version        TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL,              -- projection | scorer | none
+    ts             REAL NOT NULL,
+    actor_id       TEXT NOT NULL,
+    actor_role     TEXT NOT NULL,
+    actor_source   TEXT NOT NULL,
+    reason         TEXT NOT NULL,
+    artefact       TEXT,
+    artefact_hash  TEXT,
+    restores       TEXT,
+    label_count    INTEGER,
+    label_digest   TEXT,
+    held_out_score REAL,
+    baseline_score REAL,
+    null_score     REAL,
+    margin         REAL,
+    promotion      TEXT NOT NULL,
+    record_hash    TEXT NOT NULL,
+    sealed_block   INTEGER,
+    scope          TEXT NOT NULL DEFAULT 'default'
+);
+"""
+_COMPONENT_OPTIONAL = ("artefact_hash", "restores", "label_count", "label_digest", "held_out_score",
+                       "baseline_score", "null_score", "margin")
+
+
+def learned_component_body(version: str, kind: str, ts: float, actor_id: str, actor_role: str, actor_source: str,
+                           reason: str, promotion: str, scope: str = "default", **optional) -> dict:
+    """The hashed body of one component act: ONE rule for writer and verifier. The artefact's bytes are bound
+    through `artefact_hash`; a field that says nothing (NULL) is not in the body, and the scope only when it is
+    not the default, as everywhere."""
+    unknown = sorted(set(optional) - set(_COMPONENT_OPTIONAL))
+    if unknown:
+        raise TypeError(f"not a field of a component act: {unknown[0]}")
+    body = {"version": version, "kind": kind, "ts": ts,
+            "actor": {"id": actor_id, "role": actor_role, "source": actor_source},
+            "reason": reason, "promotion": promotion}
+    for name in _COMPONENT_OPTIONAL:
+        if optional.get(name) is not None:
+            body[name] = optional[name]
+    if scope != "default":
+        body["scope"] = scope
+    return body
+
+
+def learned_component_hash(body: dict) -> str:
+    return archival_event_hash(body)      # the same canonical construction
+
+
 # W6 — the work-unit boundary ledger. Append-only: one row per act (`close`,
 # `reopen`), written by WorkUnitStore in the same transaction as the unit
 # row's own change, and sealed by riding RecalibrationStore's enumeration

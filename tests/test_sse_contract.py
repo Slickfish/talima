@@ -265,7 +265,10 @@ def test_alert_subtypes_declared_and_produced_are_reported_separately():
                         "cortex_drift", "web_search",
                         # S.4 — the seventh. Detection shipped in O.2b with no
                         # offer, so the feature existed and was undiscoverable.
-                        "assertion"}
+                        "assertion",
+                        # CL-2 — the eighth: the idle cycle asks a person
+                        # whether one claim is right (off by default).
+                        "label_question"}
     assert produced <= declared, (
         f"a subtype is produced that docs/CONTRACTS.md does not declare: "
         f"{sorted(produced - declared)}")
@@ -296,6 +299,6 @@ def test_alert_subtypes_do_not_share_one_delivery_path():
     kairos_src = (BACKEND / "memory" / "kairos.py").read_text(encoding="utf-8")
     assert '"type":      "web_search"' in loop_src, (
         "web_search is emitted directly in the loop, not via the bridge")
-    for bridged in ("semantic_duplicates", "cortex_drift"):
+    for bridged in ("semantic_duplicates", "cortex_drift", "label_question"):   # the third since CL-2
         assert f'"{bridged}"' in kairos_src
     assert "kb_pressure_alert" in BRIDGE_EVENTS

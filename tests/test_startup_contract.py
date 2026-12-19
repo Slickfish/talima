@@ -365,14 +365,17 @@ def test_the_probe_targets_the_endpoint_it_targets_today(monkeypatch):
 
 def test_the_probe_timeout_is_the_one_it_is_today(monkeypatch):
     """RATCHET, moved by R.2. A flat 5.0s covered connect and read with one
-    number; the Windows cost R.0 measured is spent entirely in connect."""
+    number; the Windows cost R.0 measured is spent entirely in connect. Moved
+    again by DIGEST-B1 (a), the operator's ruling of 5 December: 0.25 s was
+    the HTTP client's stagger between a name's addresses, so the probe never
+    reached a server on a name's second address; 0.5 s is twice it."""
     import httpx
 
     call = _record_probe_request(monkeypatch)
     timeout = call["timeout"]
     assert isinstance(timeout, httpx.Timeout), (
         f"the probe went back to a flat timeout: {timeout!r}")
-    assert timeout.connect == 0.25, f"connect budget is now {timeout.connect!r}"
+    assert timeout.connect == 0.5, f"connect budget is now {timeout.connect!r}"
     assert timeout.read == 5.0, (
         f"the READ budget changed to {timeout.read!r} — R.2 shortened connect "
         f"only; a daemon paging a 9GB model into VRAM still needs seconds")
@@ -393,7 +396,7 @@ def test_an_unparseable_connect_budget_falls_back_rather_than_raising(
         monkeypatch):
     """A malformed tuning knob must not stop the app from starting."""
     monkeypatch.setenv("NEXUS_PROBE_CONNECT_TIMEOUT", "soon")
-    assert _record_probe_request(monkeypatch)["timeout"].connect == 0.25
+    assert _record_probe_request(monkeypatch)["timeout"].connect == 0.5
 
 
 # ---------------------------------------------------------------------------

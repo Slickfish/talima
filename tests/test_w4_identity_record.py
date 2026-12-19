@@ -462,7 +462,7 @@ def test_r2_a_store_made_by_the_base_ddl_gains_the_column_and_every_row_verifies
     fresh = _store(tmp_path, "fresh")
     print(f"\nR2 ({sys.platform}) base store: {len(before)} columns; after today's open {len(after)}, last {after[-1]!r}")
     # W6 added two columns after W4's; a base store gains all three, in the DDL's order
-    assert after == before + ["identity_mechanism", "envelope_version", "forecast"], \
+    assert after == before + ["identity_mechanism", "envelope_version", "forecast", "learned_components"], \
         "the column is gained, after every earlier column"
     assert after == [c.name for c in fresh.conn.columns("lineage_records")], "the order a fresh store has"
     fresh.close()
@@ -502,7 +502,8 @@ def test_r2b_a_store_from_before_w0b_migrates_to_the_ddl_column_order(tmp_path):
     cols = [c.name for c in src.conn.columns("lineage_records")]
     print(f"\nR2b ({sys.platform}) pre-run fixture after today's open: {len(cols)} columns, last {cols[-1]!r}; "
           f"fresh: {len(fresh_cols)}")
-    assert cols == fresh_cols and cols[-3:] == ["identity_mechanism", "envelope_version", "forecast"]   # W6's two follow W4's
+    assert cols == fresh_cols and cols[-4:] == ["identity_mechanism", "envelope_version", "forecast",
+                                                "learned_components"]   # W6's two follow W4's, and CL-3's one follows them
     report = copy_rows({"lineage_records": src.conn}, fresh.conn, ["lineage_records"])
     assert report.tables["lineage_records"] == MANIFEST["lineage"]["count"] == 5
     ids = [r["lineage_id"] for r in fresh.conn.execute("SELECT lineage_id FROM lineage_records ORDER BY lineage_id")]
@@ -703,7 +704,7 @@ def test_r6_the_column_is_answered_for_at_cid_31():
     entries = [e for e in ANSWERED_COLUMNS["lineage_records"] if e[1] == "identity_mechanism"]
     print(f"\nR6 ({sys.platform}) answered-for: {entries}")
     assert entries == [(31, "identity_mechanism", "TEXT", 0, None, 0)]
-    assert max(e[0] for e in ANSWERED_COLUMNS["lineage_records"]) == 33      # 31 was the last at W4; W6 added 32 and 33
+    assert max(e[0] for e in ANSWERED_COLUMNS["lineage_records"]) == 34      # 31 was the last at W4; W6 added 32 and 33, CL-3 34
     check_table_layer2("lineage_records")
     from tests.test_scope_recorded import W4_REASON
     src = (ROOT / "tests" / "test_scope_recorded.py").read_text(encoding="utf-8").splitlines()

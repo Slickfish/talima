@@ -163,7 +163,7 @@ starts beside it and says on `/healthz.model_server` whether Ollama answers
 yet. The Ollama container is dual-homed for that pull (declared); the NEXUS
 container is not. No script checks a real model through the stack yet:
 `scripts/real_model_smoke.py`, which earlier pages named, was never written
-(BACKLOG W3b-E1). Until it is, the check is one turn through the console on
+(BACKLOG W3b-E1, closed by saying so). Until it is, the check is one turn through the console on
 the host (`docs/FIRST_RUN.md`, step 12) with `verify_deploy.py`'s checks. CI has
 no GPU and never runs this profile (it validates the compose file under it).
 
@@ -203,7 +203,11 @@ NEXUS authenticates nobody. Under `hosted` each NEXUS runs in proxy mode
 (`NEXUS_AUTH_MODE=proxy`, THREAT_MODEL.md): an identity proxy in front
 authenticates the person and sends their login in one header, and NEXUS
 accepts a request only from a loopback peer that carries the header once,
-and only for its own owner. So each tester has a pod of their own:
+and only for its own owner. Each of these services carries a marker for the
+one mode it runs in, `NEXUS_AUTH_MODE_REQUIRED=proxy` (the compose file's own
+line, not a `.env` setting): with its mode edited to token it does not start
+(exit 2, by name, nothing opened), its tester set or not. So each tester has
+a pod of their own:
 
 - `hosted-tN` is tester N's relay, a small Caddy (`deploy/Caddyfile.relay`)
   that owns the pod's network namespace. It is on `internal`, where the
@@ -255,7 +259,7 @@ to a request whose URL is "potentially trustworthy" (W3C Fetch Metadata
 Request Headers, §3; W3C Secure Contexts, §3.1: `https`, `wss` and the
 loopback ranges), so over plain HTTP at another address the console's own
 writes would be refused (it fails closed; `SECURITY.md`, proxy mode;
-BACKLOG W4-D4).
+BACKLOG W4-D4, closed by this sentence).
 
 **Require a second factor there.** NEXUS has no logins and no second
 factor of its own, so multi-factor authentication is enforced where the
@@ -402,7 +406,7 @@ search candidates, graph order and sums.
 - `start.py`'s check of the archive chain before it launches reads SQLite
   files, so on Postgres it is skipped and its line says so ("the archive
   chain check reads SQLite files and does not apply to a hosted store"); `/chain/status` and `/lineage/verify` check the
-  hosted store once it serves (BACKLOG W3b-F9).
+  hosted store once it serves (BACKLOG W3b-F9, closed by this line).
 - `-0.0` keeps its sign on Postgres; SQLite stores it as `0.0`. A recomputed
   hash does not move (a stored zero verifies under either sign).
 - `INSERT OR IGNORE` becomes `ON CONFLICT DO NOTHING`, which is narrower:

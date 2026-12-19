@@ -118,6 +118,11 @@ PER_PERSON_ROWS: dict[str, str] = {
     "/governance/envelope": (
         "the policy history names the actor who installed each version, as "
         "asserted; gated since B-40 (was an open read)"),
+    # CL-3 — a third authority surface: each component act (an install, a
+    # restore, an uninstall) names the actor who made it, as asserted.
+    "/governance/components": (
+        "each learned-component act names the actor who installed, restored or "
+        "took out the component, as asserted; a governed act, gated"),
     # W6 — the work-unit boundary ledger. A close and a reopen carry the
     # actor and the accountable identity the request asserted: per-act
     # rows. Gated, and NOT on the governance router, so it is no authority

@@ -49,6 +49,9 @@ UNCHANGED_UNDER_MCP = (
     # envelope in force in the store, and the score of the forecast NEXUS
     # committed at retrieve against its own citation flags.
     "envelope_version", "forecast",
+    # CL-3 — the learned components that dealt NEXUS's own retrieval, read at
+    # the retrieve and written at the record, in either scope.
+    "learned_components",
 )
 
 # W10c (run/specs/W10c.md S5) — what `intercepted` declares: one model exchange relayed by the interceptor
@@ -78,6 +81,7 @@ UNDEFINED_UNDER_INTERCEPTED = {
     "attribution_flags":   "empty — no work unit is attributed",
     "envelope_version":    "NULL — the interceptor's store holds no recalibration policy",
     "forecast":            "NULL — no citation forecast is made",
+    "learned_components":  "NULL — the interceptor's retrieval is handed no learned component",
 }
 UNCHANGED_UNDER_INTERCEPTED = (
     "lineage_id", "ts", "record_hash", "sealed_block", "record_scope", "accountable_identity",

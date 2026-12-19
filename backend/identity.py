@@ -15,6 +15,10 @@ factory (`backend.server.create_app` reads it and keeps the result on
 
 Any other value is refused by name before anything is opened (`start.py`:
 exit 2, nothing launched; the console's factory: the reason on stderr, exit 2).
+A deployment may declare the one mode it runs in, `NEXUS_AUTH_MODE_REQUIRED`
+(W16-B33: the hosted compose services carry `proxy`, each one tester's, so a
+service edited into token mode does not start, its tester set or not); any
+other mode in force is refused the same way, as is a value that names no mode.
 MCP has no HTTP app and no peer: nothing under `backend/mcp/` reads these
 settings or imports this module (tests/test_w4_identity.py, I15).
 
@@ -113,6 +117,8 @@ import re
 from dataclasses import dataclass
 
 MODE_SETTING = "NEXUS_AUTH_MODE"
+# W16-B33 (a), the operator's ruling of 5 December — the marker a deployment carries for the one mode it runs in.
+REQUIRED_SETTING = "NEXUS_AUTH_MODE_REQUIRED"
 HEADER_SETTING = "NEXUS_IDENTITY_HEADER"
 OWNER_SETTING = "NEXUS_OWNER_IDENTITY"
 TOKEN, PROXY = "token", "proxy"
@@ -205,6 +211,11 @@ class BadIdentityHeader(AuthConfigError):
     request could ever carry it."""
 
 
+class AuthModeNotAllowed(AuthConfigError):
+    """`NEXUS_AUTH_MODE_REQUIRED` names a mode and another is in force, or it names no mode NEXUS has (W16-B33).
+    The hosted compose services carry `proxy`: one edited into token mode does not start, whoever its tester is."""
+
+
 class OwnerWithoutProxy(AuthConfigError):
     """`NEXUS_OWNER_IDENTITY` is set and the mode is token (W16 part 7d). An owner's login is checked in proxy mode
     only, so these settings name an owner and would admit whoever holds the token or the console's session."""
@@ -261,12 +272,38 @@ def _header_name(environ) -> str:
 def auth_config_reason(environ=None) -> "str | None":
     """Why the factory would refuse these settings, else None: a mode NEXUS
     does not know (named, with the two that exist), in proxy mode an
-    identity header no request could carry, in token mode an owner (W16
-    part 7d: `owner_reason`), or a `NEXUS_ALLOWED_HOSTS` that
+    identity header no request could carry, a mode the deployment's marker
+    does not allow (W16-B33: `required_mode_reason`), in token mode an owner
+    (W16 part 7d: `owner_reason`), or a `NEXUS_ALLOWED_HOSTS` that
     is not a closed list of host[:port] values (W16 part 4d). One text for
     start.py's checks, the interceptor's and the factory's exception."""
     environ = os.environ if environ is None else environ
-    return _gate_reason(environ) or owner_reason(environ) or allowed_hosts_reason(environ)
+    return (_gate_reason(environ) or required_mode_reason(environ) or owner_reason(environ)
+            or allowed_hosts_reason(environ))
+
+
+def required_mode_reason(environ=None) -> "str | None":
+    """Why the mode in force is refused by the deployment's marker, else None (W16-B33, option (a)).
+    `NEXUS_AUTH_MODE_REQUIRED` unset or empty requires nothing. Set, it names the one mode this deployment runs in,
+    trimmed, in any case: a value that names no mode is refused, and so is any other mode in force. The hosted
+    compose services carry `proxy`: each answers one tester, signed in by the identity proxy, so token mode there
+    would answer whoever its relay lets through, its tester set or not. Read before the owner rule: a service the
+    marker refuses is told its mode is not its to choose, never to unset its owner. The text names both settings
+    and no owner."""
+    environ = os.environ if environ is None else environ
+    required = (environ.get(REQUIRED_SETTING) or "").strip().lower()
+    if not required:
+        return None
+    if required not in KNOWN_MODES:
+        return (f"{REQUIRED_SETTING}={environ.get(REQUIRED_SETTING)!r} names no auth mode NEXUS knows "
+                f"({', '.join(KNOWN_MODES)}): it declares the one mode a deployment runs in")
+    mode = auth_mode_name(environ)
+    if mode != required:
+        return (f"{REQUIRED_SETTING} is {required} and {MODE_SETTING} is {mode}: this deployment declares that it "
+                f"runs in {required} mode alone (the hosted compose services do: each answers one tester, signed in "
+                f"by the identity proxy), so it does not start in {mode} mode. Set {MODE_SETTING}={required} "
+                f"(docs/DEPLOY.md)")
+    return None
 
 
 def owner_reason(environ=None) -> "str | None":
@@ -296,13 +333,17 @@ def _gate_reason(environ) -> "str | None":
 
 def identity_config(environ=None) -> IdentityConfig:
     """The settings, read now (the factory's call, never an import's).
-    Raises `UnknownAuthMode`, `BadIdentityHeader`, `OwnerWithoutProxy` or `BadAllowedHosts` by name."""
+    Raises `UnknownAuthMode`, `BadIdentityHeader`, `AuthModeNotAllowed`, `OwnerWithoutProxy` or `BadAllowedHosts`
+    by name."""
     environ = os.environ if environ is None else environ
     reason = _gate_reason(environ)
     if reason is not None and auth_mode_name(environ) not in KNOWN_MODES:
         raise UnknownAuthMode(reason)
     if reason is not None:
         raise BadIdentityHeader(reason)
+    not_allowed = required_mode_reason(environ)
+    if not_allowed is not None:
+        raise AuthModeNotAllowed(not_allowed)
     owned = owner_reason(environ)
     if owned is not None:
         raise OwnerWithoutProxy(owned)
@@ -696,7 +737,8 @@ __all__ = ["AuthConfigError", "BadAllowedHosts", "BadIdentityHeader", "CROSS_SIT
            "HOST_REFUSED", "HostGate", "IdentityConfig", "IdentityGate", "KNOWN_MODES", "OWN_NAMES",
            "allowed_hosts", "allowed_hosts_reason", "host_refused",
            "MODE_SETTING", "NOTES", "NO_ESTABLISHED", "NO_IDENTITY", "NOT_LOOPBACK", "NOT_OWNER", "OPEN_PATHS",
-           "OWNER_NOT_SET", "OWNER_SETTING", "OwnerWithoutProxy", "owner_reason", "PROXY", "REWRITTEN", "Refusal", "RequestHeaders", "SAFE_METHODS",
+           "OWNER_NOT_SET", "OWNER_SETTING", "OwnerWithoutProxy", "owner_reason", "AuthModeNotAllowed",
+           "REQUIRED_SETTING", "required_mode_reason", "PROXY", "REWRITTEN", "Refusal", "RequestHeaders", "SAFE_METHODS",
            "SCOPE_KEY", "TOKEN", "UnknownAuthMode", "auth_config_reason", "auth_mode_name", "decide",
            "identity_config", "identity_on_scope", "is_cross_site", "is_local_console_client",
            "is_loopback_address", "is_loopback_peer", "read_request_headers", "RELAYED_HEADERS", "RELAYED_PREFIX"]

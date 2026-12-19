@@ -23,6 +23,12 @@ class AssembledContext:
     # derivation can rebuild that section from the record alone. Empty under
     # the legacy render, which records its block by hash only.
     rendered_activation: tuple = ()
+    # CL-0 (G4) — what the record's `context` block says of the two injection
+    # settings when one is not at its default; None at both defaults.
+    injection: "dict | None" = None
+    # CL-3 — the learned components that dealt this retrieval's order
+    # (`{kind: version}`), for the record to name; None when none did.
+    learned: "dict | None" = None
 
     def has_dynamic_content(self) -> bool:
         return bool(self.block)

@@ -298,7 +298,14 @@ CREATE TABLE IF NOT EXISTS lineage_records (
     -- forecast: the citation forecast's turn-level score, as
     -- canonical JSON. NULL when no forecast ran for the turn.
     envelope_version    TEXT,
-    forecast            TEXT
+    forecast            TEXT,
+    -- CL-3: the learned components that dealt this turn's retrieval order,
+    -- as canonical JSON (`{"scorer": version}`, with `"projection": version`
+    -- when the scorer names one). NULL when none was applied: every turn
+    -- with nothing installed or the switch off, and every earlier record.
+    -- Hashed into the record only when present, the LS rule, so every
+    -- earlier record recomputes unchanged.
+    learned_components  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_lineage_ts ON lineage_records(ts);
 
@@ -429,6 +436,25 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+LEARNED_KINDS = ("scorer", "projection", "plausibility")     # CL-5 added plausibility
+
+
+def learned_components_value(value) -> "dict | None":
+    """CL-3 — what `record_turn` stores for `learned_components`: None for nothing applied (None or empty); the
+    dict of kind to version otherwise. A value that names no component is refused: a scorer or a plausibility
+    model (CL-5) is named, a projection only beside a scorer, and a version is a name of 1 to 64 characters."""
+    if value is None or value == {}:
+        return None
+    ok = (isinstance(value, dict) and set(value) <= set(LEARNED_KINDS)
+          and ("scorer" in value or "plausibility" in value)
+          and ("projection" not in value or "scorer" in value)
+          and all(isinstance(v, str) and 0 < len(v) <= 64 for v in value.values()))
+    if not ok:
+        raise ValueError(f"learned_components names no component: {value!r} (a scorer's version, with its "
+                         f"projection's when it has one, or a plausibility model's)")
+    return {kind: value[kind] for kind in sorted(value)}
+
+
 def forecast_from_text(text):
     """W6 — the record's forecast as its column holds it: None for NULL; the
     dict when the text is exactly the writer's form of it (sorted keys,
@@ -480,6 +506,7 @@ _TOMBSTONE_DROP = {   # field -> (the statement that drops it, the value it leav
     "identity_mechanism": ("UPDATE lineage_records SET identity_mechanism = ? WHERE lineage_id = ?", None),
     "envelope_version": ("UPDATE lineage_records SET envelope_version = ? WHERE lineage_id = ?", None),
     "forecast": ("UPDATE lineage_records SET forecast = ? WHERE lineage_id = ?", None),
+    "learned_components": ("UPDATE lineage_records SET learned_components = ? WHERE lineage_id = ?", None),
 }
 
 
@@ -580,6 +607,10 @@ def _hash_payload_from_row(row: Row) -> dict:
         # hash and is named.
         "envelope_version":   opt("envelope_version"),
         "forecast":           forecast_from_text(opt("forecast")),
+        # CL-3 — the same shape and the same reader: the dict when the text is
+        # exactly the writer's form, otherwise the text itself, which no
+        # record was hashed over and is named.
+        "learned_components": forecast_from_text(opt("learned_components")),
     }
 
 
@@ -651,6 +682,10 @@ class LineageRecord:
     # when present): k, predicted, coverage, scorable, reason, precision,
     # null_precision. None = no forecast ran for the turn.
     forecast:           dict | None = None
+    # CL-3 — the learned components that dealt this turn's retrieval order
+    # (hashed when present): {"scorer": version} and, when the scorer names
+    # one, {"projection": version}. None = no learned component was applied.
+    learned_components: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -675,6 +710,7 @@ class LineageRecord:
             "identity_mechanism": self.identity_mechanism or IDENTITY_ASSERTED,
             "envelope_version":   self.envelope_version,        # W6 — None: no policy installed, or before W6
             "forecast":           self.forecast,                # W6 — None: no forecast ran
+            "learned_components": self.learned_components,      # CL-3 — None: no learned component was applied
             "boundary_asserted":  self.boundary_asserted,
             "boundary_asserted_by": self.boundary_asserted_by,
             "attribution_flags":  list(self.attribution_flags),
@@ -794,6 +830,11 @@ class LineageStore:
             self.conn.execute("ALTER TABLE lineage_records ADD COLUMN envelope_version TEXT")
         if "forecast" not in cols:
             self.conn.execute("ALTER TABLE lineage_records ADD COLUMN forecast TEXT")
+        # CL-3 — one column, additive and nullable, after W6's and in the
+        # DDL's order (the store copy compares column order); hashed into
+        # new records only when present. NULL on every earlier record.
+        if "learned_components" not in cols:
+            self.conn.execute("ALTER TABLE lineage_records ADD COLUMN learned_components TEXT")
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS scope_meta ("
             "id INTEGER PRIMARY KEY CHECK (id = 1), "
@@ -919,6 +960,12 @@ class LineageStore:
             body["envelope_version"] = payload["envelope_version"]
         if payload.get("forecast") is not None:
             body["forecast"] = payload["forecast"]
+        # CL-3 — what learned, by the same rule: absent means NULL and nothing
+        # else, so every record written with no component applied recomputes
+        # byte for byte, and a value written into a sealed record's NULL
+        # column is named, whatever it is.
+        if payload.get("learned_components") is not None:
+            body["learned_components"] = payload["learned_components"]
         return body
 
     @staticmethod
@@ -962,6 +1009,7 @@ class LineageStore:
         identity_mechanism: str | None = None,
         envelope_version: str | None = None,
         forecast: dict | None = None,
+        learned_components: dict | None = None,
         lineage_id: str | None = None,
         response_bytes: bytes | None = None,
         in_transaction=None,
@@ -999,6 +1047,10 @@ class LineageStore:
         # rebuilds.
         ev = envelope_version
         fc = json.loads(json.dumps(forecast, sort_keys=True)) if forecast is not None else None
+        # CL-3 — the components that dealt the retrieval's order, by kind. An
+        # empty one says nothing and is stored as NULL; anything that names
+        # no component is refused here, before a row is written.
+        lc = learned_components_value(learned_components)
         # C-38 — the reply separated. `response_text` is the content stream
         # as delivered (response_hash, continuity); `answer_text` is the
         # stated answer and `reasoning_text` the reasoning, each hashed and
@@ -1070,6 +1122,7 @@ class LineageStore:
             "identity_mechanism": im,
             "envelope_version":   ev,
             "forecast":           fc,
+            "learned_components": lc,
         }
         record_hash = self.compute_record_hash(payload)
         # W0b part 5 — the record, its companions and its index rows commit
@@ -1099,9 +1152,9 @@ class LineageStore:
                 " answer_hash, reasoning_hash, answer_chars, reasoning_chars, answer_empty_reason, "
                 " record_scope, inference_seed, model_digest, inference_config_hash, "
                 " environment_hash, capture_notes, identity_mechanism, "
-                " envelope_version, forecast) "
+                " envelope_version, forecast, learned_components) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?, ?, ?, ?, ?, ?)",
+                "?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (payload["lineage_id"], payload["ts"], payload["query_hash"],
                  json.dumps(payload["injected"], sort_keys=True),
                  json.dumps(payload["contradictions"], sort_keys=True),
@@ -1117,7 +1170,8 @@ class LineageStore:
                  (answer_empty_reason or None), rs,
                  seed, payload["model_digest"], config_hash, env_hash, notes_json,
                  payload["identity_mechanism"],
-                 ev, (json.dumps(fc, sort_keys=True, separators=(",", ":")) if fc is not None else None)),
+                 ev, (json.dumps(fc, sort_keys=True, separators=(",", ":")) if fc is not None else None),
+                 (json.dumps(lc, sort_keys=True, separators=(",", ":")) if lc is not None else None)),
             )
             # AR — the backward index, written in the same transaction as the
             # record it derives from, so the two cannot disagree by a crash
@@ -1199,6 +1253,7 @@ class LineageStore:
             capture_notes=(json.loads(notes_json) if notes_json else None),
             identity_mechanism=payload["identity_mechanism"],
             envelope_version=payload["envelope_version"], forecast=payload["forecast"],
+            learned_components=payload["learned_components"],
         )
 
     # ---------- W0b: the replay capture's read side ----------
@@ -1763,6 +1818,11 @@ class LineageStore:
             f"SELECT COUNT(*) AS n FROM {RECALL_INDEX_TABLE} WHERE belief_id = ?",
             (int(belief_id),)).fetchone()["n"])
 
+    def injection_counts(self) -> dict:
+        """claim id -> how many records injected it: the recall's count, for every claim in one read (CL-2)."""
+        return {int(r["belief_id"]): int(r["n"]) for r in self.conn.execute(
+            f"SELECT belief_id, COUNT(*) AS n FROM {RECALL_INDEX_TABLE} GROUP BY belief_id")}
+
     def records_resting_on(self, belief_ids) -> int:
         """Distinct records that injected at least one of `belief_ids`."""
         ids = sorted({int(b) for b in belief_ids})
@@ -2053,6 +2113,8 @@ class LineageStore:
             envelope_version   = (row["envelope_version"]
                                   if "envelope_version" in row.keys() else None),
             forecast           = forecast_from_text(row["forecast"] if "forecast" in row.keys() else None),
+            learned_components = forecast_from_text(row["learned_components"]
+                                                    if "learned_components" in row.keys() else None),
         )
 
 
@@ -2178,7 +2240,7 @@ def verify_sealed_lineage(
     # stranger would; the block-to-row read is the one W6 gave the governance
     # tables: every hash a block's lineage seal holds must still be some
     # record's, so a record rewritten with a recomputed hash and its seal
-    # cleared is named (BACKLOG W6-B6), and so is a sealed record deleted.
+    # cleared is named (BACKLOG W6-B6, closed by W8), and so is a sealed record deleted.
     from backend.memory import proofs as _proofs
     proof_failures: list[dict] = []
     proof_checked = 0

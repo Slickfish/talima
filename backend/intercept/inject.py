@@ -91,6 +91,11 @@ class Injector:
             raise ConfigRefused(f"inject_refused: {INJECT_SETTING}=on searches the knowledge store in the "
                                 "interceptor's own folder, and NEXUS_STORE=postgres names the console's")
         self.services = create_services(**paths_under(config.data_root), lock_mode="intercept")
+        # CL-3 — no learned component deals the interceptor's retrieval: it has no route that installs one, no
+        # learning layer runs here whatever the switches say, and its record has nowhere a harness could read
+        # what dealt the order. The retriever is handed none.
+        self.services.retriever.components = None
+        self.services.retriever.plausibility = None       # CL-5 — no plausibility report there either
         self.owner = config.owner
 
     async def apply(self, protocol: str, body: bytes) -> "tuple[bytes, dict | None, list, str | None]":

@@ -940,16 +940,18 @@ model server's URL names a host with two addresses and the first does not
 answer at once. That is `localhost` on Windows: it is `::1` first, Ollama
 listens on `127.0.0.1` alone, and Windows does not refuse a closed port at
 once. The digest was read on the probes' connect budget
-(`NEXUS_PROBE_CONNECT_TIMEOUT`, 0.25 s), which ends as the HTTP client turns
-to the second address. From v1.1.0 the digest and the version are read on a
+(`NEXUS_PROBE_CONNECT_TIMEOUT`, then 0.25 s), which ended as the HTTP client
+turned to the second address. From v1.1.0 the digest and the version are read on a
 budget of their own, after the answer. A digest cannot be added to a record
 afterwards.
 
-The probes still use the short budget. On such a host `/healthz` →
-`model_probe` reads `failed` and the provider reads unhealthy while the model
-answers. Either line in `.env` ends that: `OLLAMA_URL=http://127.0.0.1:11434`
-(the address, which also spares every new connection a quarter of a second
-there), or `NEXUS_PROBE_CONNECT_TIMEOUT=0.5`.
+The probes use a short budget of their own. Through v1.1.0 it was 0.25 s, so
+on such a host `/healthz` → `model_probe` read `failed` and the provider read
+unhealthy while the model answered; after v1.1.0 the default is 0.5 s, twice
+the client's stagger, which reaches the second address. On v1.1.0 either line
+in `.env` ends it: `OLLAMA_URL=http://127.0.0.1:11434` (the address, which
+also spares every new connection a quarter of a second there), or
+`NEXUS_PROBE_CONNECT_TIMEOUT=0.5`.
 
 **Where to look.** `GET /lineage/{id}` → `replay_capture` (the options and the
 environment resolved, and whether the request is kept, with its size).

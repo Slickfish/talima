@@ -19,14 +19,26 @@ WHAT IS HELD
         by the launch (`start.py --serve`: exit 2, nothing served, nothing opened in the data root). The same
         environment as shipped, in proxy mode, starts.
     M3  The shipped token-mode servers declare no owner, so the rule refuses none of them.
-    M4  The interceptor reads the same rule.
+    M4  The interceptor reads the same rule, and the marker's (M10).
+    M10 The hosted services' marker (W16-B33, option (a); run/specs/W16-B33.md). `NEXUS_AUTH_MODE_REQUIRED` unset or
+        empty requires nothing; set to a mode NEXUS knows, any other mode in force is refused at start
+        (`auth_config_reason`, `identity_config` raising `AuthModeNotAllowed`), the text naming both settings and no
+        owner; a value that names no mode is refused by name. It is read before the owner rule. Each shipped hosted
+        service carries `proxy` (derived, zero fails), and with its tester unset and its mode put to token is
+        refused three ways: the reason, the console's factory, the launch (exit 2, nothing opened). Every shipped
+        server's own environment is accepted as shipped.
+    M11 No page says a hosted service edited into token mode starts: a sentence of such an edit says it does not
+        start, or is refused, or names the marker.
     Witnesses: a planted token-mode compose service that declares an owner is named by M3's reading; M2's
         non-vacuity is the proxy-mode start in the same test; the refusal's text is searched for the owner's
-        value.
+        value. M10's: a planted proxy-mode service with no marker, and a planted token-mode service that carries
+        `proxy`, are each named; the launch with the marker taken out serves (what the pages declare). M11's: the
+        sentence THREAT_MODEL.md held until W16-B33, and the same in other words.
 WHAT IS NOT HELD
     A second factor: that is the identity provider's, and `docs/DEPLOY.md` says an exposed deployment needs one.
-    A hosted service edited into token mode with its owner taken out as well: it starts, in token mode, bound to
-    loopback inside its pod. `tests/test_w4_hosted.py` holds the shipped file to proxy mode with an owner each.
+    A hosted service edited into token mode with its tester unset AND its marker taken out: it starts, in token
+    mode, bound to loopback inside its pod. That is another deployment, and its editor's; the pages say so.
+    `tests/test_w4_hosted.py` holds the shipped file to proxy mode with an owner each.
 """
 from __future__ import annotations
 
@@ -39,12 +51,13 @@ import pytest
 
 from tests import _proc
 from tests._tracked import REPO, tracked
-from tests.test_w16_s5_containers_still_bind import compose_files, environment, servers
+from tests.test_w16_s5_containers_still_bind import compose_files, environment, resolved, servers
 from tests.test_w3_serve_stub import _Child, _env, _free_port
 
 START = REPO / "start.py"
 OWNER = "tester-one@example.test"
 MODE, OWNER_SETTING = "NEXUS_AUTH_MODE", "NEXUS_OWNER_IDENTITY"
+REQUIRED = "NEXUS_AUTH_MODE_REQUIRED"
 
 
 def hosted() -> list:
@@ -95,7 +108,10 @@ def test_m2_each_hosted_service_put_into_token_mode_is_refused_by_the_reason_and
     for path, name, env in found:
         as_deployed = {**env, OWNER_SETTING: OWNER}
         assert auth_config_reason(as_deployed) is None, f"{path}:{name} is refused as shipped: non-vacuity"
-        in_token_mode = {**as_deployed, MODE: "token"}
+        assert auth_config_reason({**as_deployed, MODE: "token"}) is not None, f"{path}:{name} starts in token mode"
+        # The owner rule by itself, the marker aside (M10 holds the marker, which is read first): with the marker
+        # taken out, a tester's service put into token mode is still refused, by the owner rule.
+        in_token_mode = {k: v for k, v in {**as_deployed, MODE: "token"}.items() if k != REQUIRED}
         reason = auth_config_reason(in_token_mode)
         assert reason is not None and OWNER_SETTING in reason, f"{path}:{name} starts in token mode with its owner set"
         with environment({**in_token_mode, "NEXUS_API_TOKEN": "w16-mfa-token", "PATH": os.environ.get("PATH", "")}):
@@ -164,6 +180,8 @@ REFUSED_BY_THE_LAUNCHER = {
     "an owner in token mode": {MODE: "token", OWNER_SETTING: OWNER},
     "a host list with a wildcard": {"NEXUS_ALLOWED_HOSTS": "*.example.test"},
     "a mode that names none": {MODE: "tokn"},
+    "a mode the marker does not allow": {MODE: "token", REQUIRED: "proxy"},
+    "a marker that names no mode": {MODE: "proxy", REQUIRED: "prxy"},
 }
 
 
@@ -178,7 +196,7 @@ def test_m5_the_default_launch_advises_on_the_setting_it_refused_and_no_other(wh
     import start
     from backend.identity import auth_config_reason
     settings = REFUSED_BY_THE_LAUNCHER[what]
-    for key in (MODE, OWNER_SETTING, "NEXUS_IDENTITY_HEADER", "NEXUS_ALLOWED_HOSTS"):
+    for key in (MODE, OWNER_SETTING, REQUIRED, "NEXUS_IDENTITY_HEADER", "NEXUS_ALLOWED_HOSTS"):
         monkeypatch.delenv(key, raising=False)
     for key, value in settings.items():
         monkeypatch.setenv(key, value)
@@ -222,6 +240,11 @@ def test_m4_the_interceptor_reads_the_same_rule(tmp_path):
     assert said == f"owner_without_proxy: {identity.auth_config_reason(settings)}", said
     assert OWNER not in said
     assert iconfig.load({**settings, MODE: "proxy"}).identity.mode == "proxy", "non-vacuity: proxy mode loads"
+    marked = {**settings, OWNER_SETTING: "", REQUIRED: "proxy"}                  # the marker's rule (M10), by its name
+    with pytest.raises(iconfig.ConfigRefused) as refused:
+        iconfig.load(marked)
+    assert str(refused.value) == f"auth_mode_not_allowed: {identity.auth_config_reason(marked)}", str(refused.value)
+    assert REQUIRED in str(refused.value)
 
 
 # ---------------------------------------------------------------- M6: what the pages say of the hosted profile
@@ -288,7 +311,7 @@ STARTS_IN_TOKEN_MODE = re.compile(r"\b(?:starts?|runs?|comes?\s+up|launch(?:es)?
 #: says the shipped file starts so (the mutant that survived D1's first run).
 EDITED_INTO = re.compile(r"\bedit(?:ed|s|ing)?\s+(?:\w+\s+){0,3}?(?:into|to)\s+token\b", re.I)
 SHIPPED_PAGES = ("THREAT_MODEL.md", "SECURITY.md", "CLAUDE.md", "CHANGELOG.md", "docs/SECURITY_MAPPING.md",
-                 "docs/DEPLOY.md", "run/releases/v1.1.0.md")
+                 "docs/DEPLOY.md", "run/releases/v1.2.0.md")
 
 
 def unedited_token_mode_problems(pages: dict) -> list:
@@ -461,3 +484,174 @@ def test_m9_witness_the_answer_without_the_host_rule_is_named():
     bullet = {"a page": "- One NEXUS per tester. Each answers one login. A request with another gets 403. With no owner set,\n"
                         "  every request gets 403 owner not set.\n"}
     assert len(answer_problems(bullet)) == 1, answer_problems(bullet)
+
+
+# ---------------------------------------------------------------- M10: the hosted services' marker (W16-B33, option a)
+
+@pytest.mark.parametrize("settings, refused", [
+    ({MODE: "token", REQUIRED: "proxy"}, True),
+    ({REQUIRED: "proxy"}, True),                                     # the mode unset is token
+    ({MODE: " Token ", REQUIRED: " Proxy\t"}, True),
+    ({MODE: "proxy", REQUIRED: "token"}, True),                      # the marker names the one mode, either way
+    ({MODE: "token", REQUIRED: "proxy", OWNER_SETTING: OWNER}, True),
+    ({MODE: "proxy", REQUIRED: "proxy"}, False),
+    ({MODE: "proxy", REQUIRED: "PROXY", OWNER_SETTING: OWNER}, False),
+    ({MODE: "token", REQUIRED: "token"}, False),
+    ({MODE: "token", REQUIRED: ""}, False),
+    ({MODE: "token", REQUIRED: " \t "}, False),
+    ({MODE: "token"}, False),
+], ids=["token-under-proxy", "unset-under-proxy", "spelt-loosely", "proxy-under-token", "token-and-an-owner",
+        "proxy-under-proxy", "proxy-and-an-owner", "token-under-token", "an-empty-marker", "a-marker-of-spaces",
+        "no-marker"])
+def test_m10_a_required_mode_refuses_every_other_mode_at_start(settings, refused):
+    from backend.identity import AuthModeNotAllowed, auth_config_reason, identity_config
+    reason = auth_config_reason(settings)
+    if not refused:
+        assert reason is None, reason
+        assert identity_config(settings).mode in ("token", "proxy")
+        return
+    assert reason is not None, "a mode the marker does not allow was accepted"
+    assert MODE in reason and REQUIRED in reason, reason
+    assert OWNER not in reason and OWNER.split("@")[0] not in reason, "the refusal echoes the owner's value"
+    with pytest.raises(AuthModeNotAllowed) as raised:                # read before the owner rule: its own name
+        identity_config(settings)
+    assert str(raised.value) == reason
+
+
+@pytest.mark.parametrize("value", ["prxy", "proxy,token", "hosted", "1", "none"])
+def test_m10_a_marker_that_names_no_mode_is_refused_by_name(value):
+    from backend.identity import AuthModeNotAllowed, auth_config_reason, identity_config
+    for mode in ("proxy", "token"):
+        settings = {MODE: mode, REQUIRED: value}
+        reason = auth_config_reason(settings)
+        assert reason is not None and REQUIRED in reason and "proxy" in reason and "token" in reason, (mode, reason)
+        with pytest.raises(AuthModeNotAllowed):
+            identity_config(settings)
+
+
+def marker_problems(found: list) -> list:
+    """Every shipped server the marker's rule reads wrongly: one in proxy mode that carries no `proxy` marker (the
+    hosted profile's, each one tester's), and one whose own environment, as shipped, is refused."""
+    from backend.identity import auth_config_reason
+    out = []
+    for path, name, env in found:
+        if (env.get(MODE) or "").strip().lower() == "proxy" and (env.get(REQUIRED) or "").strip().lower() != "proxy":
+            out.append(f"{path}:{name} is in proxy mode and carries no marker: edited into token mode it would start")
+        reason = auth_config_reason({k: resolved(v) for k, v in env.items()})     # compose's defaults, as it gives them
+        if reason is not None:
+            out.append(f"{path}:{name} would not start as shipped: {reason[:80]}")
+    return out
+
+
+def test_m10_each_hosted_service_carries_the_marker_and_every_shipped_server_starts_as_shipped():
+    found = servers(compose_files())
+    marked = [f"{f}:{n}" for f, n, e in found if (e.get(REQUIRED) or "").strip()]
+    print(f"\nM10 population: {len(found)} shipped server(s); carrying the marker: {marked}")
+    assert len(hosted()) >= 1 and len(token_mode()) >= 1, "a population of zero"
+    assert marker_problems(found) == []
+    assert sorted(marked) == sorted(f"{f}:{n}" for f, n, _e in hosted()), "the marker is the hosted services' alone"
+
+
+@pytest.mark.parametrize("plant, said", [
+    ("      NEXUS_AUTH_MODE: proxy\n", "is in proxy mode and carries no marker"),
+    ("      NEXUS_HOST: 0.0.0.0\n      NEXUS_AUTH_MODE_REQUIRED: proxy\n", "would not start as shipped"),
+], ids=["a-proxy-mode-service-with-no-marker", "a-token-mode-service-that-carries-proxy"])
+def test_m10_witness_a_service_the_marker_reads_wrongly_is_named(tmp_path, plant, said):
+    planted = tmp_path / "docker-compose.planted.yml"
+    planted.write_text("services:\n  nexus-planted:\n    image: ghcr.io/slickfish/talima:latest\n    environment:\n"
+                       + plant, encoding="utf-8")
+    found = servers([planted])
+    assert len(found) == 1, found
+    problems = marker_problems(found)
+    with pytest.raises(AssertionError):
+        assert problems == [], problems
+    assert any(said in p for p in problems), problems
+
+
+def test_m10_each_hosted_service_in_token_mode_with_its_tester_unset_is_refused_by_the_reason_and_the_factory(capsys):
+    """W16-B33: the case the owner rule does not reach. The tester is unset, so no owner is declared, and the mode
+    is put to token: before the marker this started, bound to loopback inside its pod."""
+    from backend.identity import EXIT_AUTH_CONFIG, auth_config_reason
+    from backend.server import create_app
+    found = hosted()
+    assert found, "a population of zero: the hosted profile's servers were not found"
+    for path, name, env in found:
+        unset = {**env, OWNER_SETTING: ""}
+        assert auth_config_reason(unset) is None, f"{path}:{name} is refused as shipped: non-vacuity"
+        in_token_mode = {**unset, MODE: "token"}
+        reason = auth_config_reason(in_token_mode)
+        assert reason is not None and REQUIRED in reason and MODE in reason, f"{path}:{name} starts in token mode"
+        with environment({**in_token_mode, "NEXUS_API_TOKEN": "w16-mfa-token", "PATH": os.environ.get("PATH", "")}):
+            with pytest.raises(SystemExit) as left:                  # the factory, called as uvicorn calls it
+                create_app()
+        said = capsys.readouterr().err
+        assert left.value.code == EXIT_AUTH_CONFIG and reason in said and "Nothing was opened" in said, said
+
+
+def test_m10_the_launch_refuses_a_hosted_service_in_token_mode_with_its_tester_unset(tmp_path):
+    """The launch, on a real socket, with the first hosted service's own settings and no owner: in token mode it is
+    refused (exit 2, nothing opened); in proxy mode it serves; and with the marker taken out it serves in token
+    mode, which is what the pages declare of an editor who removes both (run/specs/W16-B33.md F3)."""
+    path, name, env = hosted()[0]
+    keep = (MODE, REQUIRED, "NEXUS_IDENTITY_HEADER", "NEXUS_HOST", "NEXUS_ALLOWED_HOSTS")
+    settings = {k: v for k, v in env.items() if k in keep}
+    assert settings.get(REQUIRED), "non-vacuity: the shipped service carries the marker"
+    settings.update({OWNER_SETTING: "", "LLM_BACKEND": "stub"})
+    cases = {"token": {**settings, MODE: "token"}, "proxy": {**settings, MODE: "proxy"},
+             "token-unmarked": {**{k: v for k, v in settings.items() if k != REQUIRED}, MODE: "token"}}
+    outcomes = {}
+    for case, its in cases.items():
+        root, port = tmp_path / case / "root", _free_port()
+        (tmp_path / case).mkdir()
+        child = _Child([sys.executable, str(START), "--serve", "--port", str(port), "--data-root", str(root)], cwd=REPO,
+                       env=_env(tmp_path / case, **its))
+        state = child.wait_until(port, timeout=120)
+        code = child.stop()
+        outcomes[case] = (state, code, child.output(), root)
+    state, code, out, root = outcomes["token"]
+    print(f"\nM10 ({path}:{name}) token mode: {state}, exit {code}; proxy mode: {outcomes['proxy'][0]}; "
+          f"token mode with the marker taken out: {outcomes['token-unmarked'][0]}")
+    assert state == "exited" and code == 2, f"the launch served a hosted service in token mode: {state}, exit {code}\n{out[-1500:]}"
+    assert REQUIRED in out and "nothing was launched" in out, out[-1500:]
+    assert not root.exists(), f"a refused launch made the data root: {sorted(p.name for p in root.iterdir())}"
+    assert outcomes["proxy"][0] == "serving", f"non-vacuity: proxy mode did not serve\n{outcomes['proxy'][2][-1500:]}"
+    assert outcomes["token-unmarked"][0] == "serving", \
+        f"the marker is what refuses: without it the same settings serve\n{outcomes['token-unmarked'][2][-1500:]}"
+
+
+# ---------------------------------------------------------------- M11: no page says the edit starts (W16-B33)
+
+#: Since the marker, a hosted service edited into token mode does not start, its tester set or not. A sentence of
+#: such an edit says so (it does not start, is refused), or names the marker (what taking it out means).
+EDIT_ANSWERED = re.compile(r"\b(?:does|do|did|will)\s+not\s+start\b|\bnot\s+start\b|\brefus(?:es|ed|al)\b|"
+                           r"NEXUS_AUTH_MODE_REQUIRED|\bmarker\b", re.I)
+
+
+def edited_start_problems(pages: dict) -> list:
+    out = []
+    for rel, text in sorted(pages.items()):
+        for s in re.split(r"(?<=[.!?])\s+", " ".join(text.replace("`", "").split())):
+            if EDITED_INTO.search(s) and not EDIT_ANSWERED.search(s):
+                out.append(f"{rel}: {s[:140]!r}")
+    return out
+
+
+def test_m11_no_page_says_a_hosted_service_edited_into_token_mode_starts():
+    pages = {rel: read_page(rel) for rel in SHIPPED_PAGES if held(rel)}
+    speaking = sorted(rel for rel, text in pages.items() if EDITED_INTO.search(" ".join(text.replace("`", "").split())))
+    print(f"\nM11 population: {len(pages)} pages; speaking of the edit: {speaking}")
+    assert {"THREAT_MODEL.md", "docs/SECURITY_MAPPING.md"} <= set(speaking), "non-vacuity"
+    assert edited_start_problems(pages) == []
+
+
+@pytest.mark.parametrize("sentence", [
+    # THREAT_MODEL.md's own, until W16-B33 (a)
+    "Edited into token mode with its tester unset, one starts in token mode, bound to loopback inside its pod; an "
+    "edited file is yours (BACKLOG W16-B33).",
+    "A hosted service whose mode is edited to token comes up when its tester is unset.",
+])
+def test_m11_witness_a_sentence_that_says_the_edit_starts_is_named(sentence):
+    found = edited_start_problems({"a page": sentence})
+    with pytest.raises(AssertionError):
+        assert found == [], found
+    assert len(found) == 1, found

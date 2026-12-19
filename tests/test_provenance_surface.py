@@ -165,7 +165,7 @@ def _extract_js() -> str:
     that let four defects ship (pack §15.4).
     """
     body = FRONTEND.read_text(encoding="utf-8")
-    names = ["_esc", "_num", "renderSealState", "renderBeliefRow"]
+    names = ["_esc", "_num", "renderSealState", "renderEvidence", "renderBeliefRow"]   # CL-1: the counts' line
     out = []
     for name in names:
         m = re.search(r"^function " + name + r"\(.*?^\}", body, re.S | re.M)
