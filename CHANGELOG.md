@@ -72,6 +72,22 @@
   replication on 160 more worlds did not reproduce it (+0.0052, standard error 0.0102, over 155 worlds), so the
   rig does not show that either order gathers better labels (`scripts/cl_question_rig.py`); it is a rig, not an
   instance.
+- **orjson's four advisories are answered, not fixed.** The image and the desktop bundles carry orjson 3.13.0 because
+  chromadb requires it; it has four advisories and no fixed release, all in its `loads` and `dumps`. chromadb and
+  FastAPI import it where NEXUS runs, and nothing NEXUS runs calls either function: chromadb calls them only in its
+  server, which NEXUS never starts, and in its HTTP client, which NEXUS never configures. Measured on the built image
+  over the console, the MCP server and the interceptor, and held by `tests/test_oj_orjson.py` and a guard that fails
+  any test in which orjson's `loads` or `dumps` is called. The release's audit accepts the four with these answers
+  (`deploy/advisories_answered.json`), and refuses them again if a fixed release is published. orjson is removed only
+  by removing chromadb, or by an unreviewed import shim, neither taken for v1.2.0. The same applies to v1.1.0, with
+  one difference: when v1.1.0 was built, langsmith and langgraph-sdk required orjson too, so removing chromadb would
+  not have removed orjson from it; langsmith calls orjson only when it traces, and langgraph-sdk only in its client
+  for a LangGraph server, neither of which NEXUS uses, and v1.1.0 driven over the same three paths called it nowhere.
+  No separate advisory is published.
+- **A version's second dry run.** A release tag whose suffix begins with `dryrun` is a dry run, so `v1.2.0-dryrun2`
+  builds everything and publishes nothing. Until now only a suffix of exactly `dryrun` was, and `v1.2.0-dryrun2`,
+  dispatched on its own tag from the public repository, would have been released. A tag on an earlier commit runs
+  that commit's workflow.
 
 ## 1.1.0
 

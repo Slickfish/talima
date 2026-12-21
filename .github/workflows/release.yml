@@ -3,9 +3,10 @@
 # bundles (Windows and macOS, built twice and smoked as bundle.yml builds
 # them) as the assets of a GitHub release for the tag.
 #
-# A tag whose name ends in `-dryrun` (v1.2.3-dryrun) runs every build and
-# pushes and releases NOTHING: no registry login, no push, no release (the
-# builds' artifacts stay with the run). That is how the
+# A tag whose suffix begins with `dryrun` (v1.2.3-dryrun, or v1.2.3-dryrun2
+# for a version's second dry run) runs every build and pushes and releases
+# NOTHING: no registry login, no push, no release (the builds' artifacts stay
+# with the run). That is how the
 # workflow is exercised without a release existing afterwards; the dry run's
 # summary says so.
 #
@@ -52,7 +53,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "An existing tag to release again (v1.2.3, or v1.2.3-dryrun to push and release nothing)"
+        description: "An existing tag to release again (v1.2.3, or v1.2.3-dryrun or v1.2.3-dryrun2 to push and release nothing)"
         required: true
         type: string
 
@@ -109,10 +110,10 @@ jobs:
             echo "::error::refused: $GITHUB_REPOSITORY has no tag $tag"
             exit 1
           fi
-          if [[ "$tag" == *-dryrun ]]; then dryrun=true; else dryrun=false; fi
+          if [[ "$tag" == *-dryrun* ]]; then dryrun=true; else dryrun=false; fi
           if [[ "$dryrun" == false ]]; then
             if [[ "$REPO_PRIVATE" != false ]]; then
-              echo "::error::refused: $GITHUB_REPOSITORY is not a public repository, and every file of a release is attested, which GitHub offers a public repository only. Release from the public repository; a tag that ends in -dryrun builds everything here and publishes nothing"
+              echo "::error::refused: $GITHUB_REPOSITORY is not a public repository, and every file of a release is attested, which GitHub offers a public repository only. Release from the public repository; a tag whose suffix begins with dryrun builds everything here and publishes nothing"
               exit 1
             fi
             if [[ "$GITHUB_REF" != "refs/tags/$tag" ]]; then

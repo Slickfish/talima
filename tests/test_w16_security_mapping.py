@@ -529,7 +529,7 @@ MAPPING_STATUSES = {
     ('Patch applications', "The release's audit, and what the image ships"): 'built',
     ('Patch applications', "The image's pip"): 'built',
     ('Patch applications', 'A dependency changes only for an advisory'): 'built',
-    ('Patch applications', 'Four advisories ship answered, not fixed'): 'declared',
+    ('Patch applications', 'Eight advisories ship answered, not fixed'): 'declared',   # was Four (Ruling 17)
     ('Patch applications', "The SBOM's reach"): 'declared',
     ('Office macros', 'No document is opened'): 'declared',
     ('User application hardening', 'The security headers'): 'built',

@@ -355,12 +355,13 @@ def test_a2_the_audit_of_4_december_is_accepted_with_the_answers_and_refused_wit
     reported = {(d["name"], v["id"]) for d in recorded["dependencies"] for v in d.get("vulns") or []}
     print(f"\nA2 the recorded audit: {len(recorded['dependencies'])} distributions, advisories {sorted(reported)}")
     assert {name for name, _ in reported} == {"chromadb"} and len(reported) == 4, "the audit after part 6b's upgrade"
-    code, said = decide(script, recorded, frozen=frozen, answered=answers())
+    held = [a for a in answers() if a["package"] == "chromadb"]     # that audit's; orjson's came later (Ruling 17)
+    code, said = decide(script, recorded, frozen=frozen, answered=held)
     assert code == 0 and said.count("answered") >= 4 and "no longer reported" not in said, said
     code, said = decide(script, recorded, frozen=frozen, answered=[])
     assert code == 1 and "chromadb 1.5.9" in said, said
-    for entry in answers():
-        code, said = decide(script, recorded, frozen=frozen, answered=[a for a in answers() if a["ids"] != entry["ids"]])
+    for entry in held:
+        code, said = decide(script, recorded, frozen=frozen, answered=[a for a in held if a["ids"] != entry["ids"]])
         assert code == 1, f"without the answer for {entry['ids'][0]} the release is refused"
 
 

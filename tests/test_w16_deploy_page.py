@@ -14,8 +14,9 @@ WHAT IS HELD
     H2  Anchoring. The page writes the setting and its value as `backend/memory/anchor.py` reads them, and says
         it is off by default, which is the reader's own default with nothing set.
     H3  A release's tag. By the tags the release's check accepts (`tests/test_release_tag.py`, ACCEPTED): a
-        suffix `-dryrun` is a dry run and any other suffix a full release; the page says both, with a release
-        candidate as its example, and says that a fault in the workflow is fixed by a new commit and a new tag.
+        suffix that begins with `dryrun` is a dry run (`-dryrun`, and since Ruling 18 `-dryrun2`) and any other
+        suffix a full release; the page says both, with a version's second dry run and a release candidate as its
+        examples, and says that a fault in the workflow is fixed by a new commit and a new tag.
     H4  The drill. The page sends its reader to the runbook's restore drill, and the runbook has it.
     H5  A tripwire, and no more: no tracked backend module imports a library named here that encrypts a file or
         a database, so the page's "NEXUS encrypts nothing at rest" is not said of a tree that does.
@@ -119,6 +120,11 @@ def tag_problems(page: str) -> list:
         out.append("H3: the page does not say that a release-candidate tag is a full release")
     if any(re.search(r"\bis a dry run\b|\bnot a release\b|\bpublishes nothing\b", s) for s in candidate):
         out.append("H3: the page says a release-candidate tag publishes nothing")
+    second = [s for s in re.split(r"(?<=[.!?])\s+", flat) if re.search(r"-dryrun\d", s)]
+    if not any(re.search(r"\bis a dry run\b|\bpublishes nothing\b", s) for s in second):
+        out.append("H3: the page does not say that a version's second dry-run tag (v1.2.0-dryrun2) is a dry run")
+    if any("full release" in s for s in second):
+        out.append("H3: the page says a version's second dry-run tag is a full release")
     if not re.search(r"new commit and (?:release )?a new tag", flat):
         out.append("H3: the page does not say a fault in the workflow is fixed by a new commit and a new tag")
     return out
@@ -193,9 +199,11 @@ def test_h2_the_page_writes_the_anchoring_setting_as_the_reader_reads_it(monkeyp
 def test_h3_the_page_says_what_a_suffixed_tag_does_as_the_releases_check_decides_it():
     suffixed = {tag: dryrun for _what, _given, tag, dryrun in ACCEPTED if "-" in tag}
     print(f"\nH3 population: the suffixed tags the check accepts: {suffixed}")
-    assert suffixed and {d for t, d in suffixed.items() if t.endswith("-dryrun")} == {"true"}, suffixed
-    assert {d for t, d in suffixed.items() if not t.endswith("-dryrun")} == {"false"}, \
-        f"a suffix other than -dryrun is no longer a full release: {suffixed}"
+    dry = {t for t in suffixed if t.split("-", 1)[1].startswith("dryrun")}
+    assert dry and {suffixed[t] for t in dry} == {"true"}, suffixed
+    assert {d for t, d in suffixed.items() if t not in dry} == {"false"}, \
+        f"a suffix that does not begin with dryrun is no longer a full release: {suffixed}"
+    assert any(re.fullmatch(r"v[\d.]+-dryrun\d+", t) for t in dry), "non-vacuity: a version's second dry run"
     assert any(re.fullmatch(r"v[\d.]+-rc\d+", t) for t in suffixed), "non-vacuity: a release candidate among them"
     check(tag_problems(read(PAGE)), "H3")
 
@@ -263,6 +271,9 @@ PAGE_PLANTS = {
         "does not say anchoring is off by default"),
     "a release candidate said to publish nothing": (
         tag_problems, lambda p: _swap(p, "is a full release", "is a dry run"), "is a full release"),
+    "a version's second dry run said to be a full release": (
+        tag_problems, lambda p: re.sub(r"(`v1\.2\.0-dryrun2`[^.]*?)publishes nothing", r"\1is a full release", p),
+        "is a dry run"),
     "no word on a fault in the workflow": (
         tag_problems, lambda p: _swap(p, "new commit and a new tag", "fix"), "a new commit and a new tag"),
     "a page with no drill": (

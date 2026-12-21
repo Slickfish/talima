@@ -44,6 +44,50 @@
       "why": "The advisory is the server's missing authorisation check between tenants' collections. NEXUS runs no Chroma server and exposes none of Chroma's HTTP API. It opens chromadb.PersistentClient on a local folder in one module (backend/vector/chroma.py) and makes its two collections with a fixed name and a literal metadata. The only caller of the embedded store is the NEXUS process itself.",
       "held_by": "tests/test_w16_release_audit.py::test_a3_no_chroma_server_runs",
       "answered": "2026-12-04"
+    },
+    {
+      "package": "orjson",
+      "ids": [
+        "CVE-2026-111186",
+        "GHSA-gxwc-9pfr-x84p",
+        "PYSEC-2026-4404"
+      ],
+      "why": "The advisory is a heap overflow in orjson.dumps: a list's strings can overrun the space kept for its numbers. orjson stays because chromadb requires it unconditionally and imports it whenever chromadb is imported; FastAPI imports it when it is installed. It is removed only by removing chromadb, or by an unreviewed import shim, neither taken for v1.2.0. NEXUS's code never imports it, and neither importer calls loads or dumps in the console, the MCP server or the interceptor: measured on the built image over every test and the three processes, and held for every test by tests/conftest.py (Ruling 17). chromadb calls it in two parts only. chromadb's server parses request bodies with orjson.loads, and is never started: NEXUS opens chromadb's local PersistentClient and runs no Chroma server (held by tests/test_w16_release_audit.py's A3). chromadb's HTTP client writes requests with orjson.dumps and reads replies with orjson.loads, and is never configured: NEXUS's client uses it only if the operator sets chromadb's own CHROMA_API_IMPL setting, which NEXUS neither sets nor documents.",
+      "held_by": "tests/test_oj_orjson.py::test_oj1_orjson_is_never_called_where_untrusted_input_enters",
+      "answered": "2026-12-20"
+    },
+    {
+      "package": "orjson",
+      "ids": [
+        "CVE-2026-111189",
+        "GHSA-xx49-6mph-j9xm",
+        "PYSEC-2026-4405"
+      ],
+      "why": "The advisory is a read of freed memory in orjson.loads, given a memoryview that has been released. orjson stays because chromadb requires it unconditionally and imports it whenever chromadb is imported; FastAPI imports it when it is installed. It is removed only by removing chromadb, or by an unreviewed import shim, neither taken for v1.2.0. NEXUS's code never imports it, and neither importer calls loads or dumps in the console, the MCP server or the interceptor: measured on the built image over every test and the three processes, and held for every test by tests/conftest.py (Ruling 17). chromadb calls it in two parts only. chromadb's server parses request bodies with orjson.loads, and is never started: NEXUS opens chromadb's local PersistentClient and runs no Chroma server (held by tests/test_w16_release_audit.py's A3). chromadb's HTTP client writes requests with orjson.dumps and reads replies with orjson.loads, and is never configured: NEXUS's client uses it only if the operator sets chromadb's own CHROMA_API_IMPL setting, which NEXUS neither sets nor documents.",
+      "held_by": "tests/test_oj_orjson.py::test_oj1_orjson_is_never_called_where_untrusted_input_enters",
+      "answered": "2026-12-20"
+    },
+    {
+      "package": "orjson",
+      "ids": [
+        "CVE-2026-111182",
+        "GHSA-8w9h-qcf8-jg86",
+        "PYSEC-2026-4403"
+      ],
+      "why": "The advisory is in orjson.loads: a key whose hash collides with another key's is given the wrong value. orjson stays because chromadb requires it unconditionally and imports it whenever chromadb is imported; FastAPI imports it when it is installed. It is removed only by removing chromadb, or by an unreviewed import shim, neither taken for v1.2.0. NEXUS's code never imports it, and neither importer calls loads or dumps in the console, the MCP server or the interceptor: measured on the built image over every test and the three processes, and held for every test by tests/conftest.py (Ruling 17). chromadb calls it in two parts only. chromadb's server parses request bodies with orjson.loads, and is never started: NEXUS opens chromadb's local PersistentClient and runs no Chroma server (held by tests/test_w16_release_audit.py's A3). chromadb's HTTP client writes requests with orjson.dumps and reads replies with orjson.loads, and is never configured: NEXUS's client uses it only if the operator sets chromadb's own CHROMA_API_IMPL setting, which NEXUS neither sets nor documents.",
+      "held_by": "tests/test_oj_orjson.py::test_oj1_orjson_is_never_called_where_untrusted_input_enters",
+      "answered": "2026-12-20"
+    },
+    {
+      "package": "orjson",
+      "ids": [
+        "CVE-2026-120506",
+        "GHSA-x24x-6cph-g679",
+        "PYSEC-2026-4406"
+      ],
+      "why": "The advisory is a heap overflow in orjson.dumps: nested arrays can push a closing bracket past the buffer. orjson stays because chromadb requires it unconditionally and imports it whenever chromadb is imported; FastAPI imports it when it is installed. It is removed only by removing chromadb, or by an unreviewed import shim, neither taken for v1.2.0. NEXUS's code never imports it, and neither importer calls loads or dumps in the console, the MCP server or the interceptor: measured on the built image over every test and the three processes, and held for every test by tests/conftest.py (Ruling 17). chromadb calls it in two parts only. chromadb's server parses request bodies with orjson.loads, and is never started: NEXUS opens chromadb's local PersistentClient and runs no Chroma server (held by tests/test_w16_release_audit.py's A3). chromadb's HTTP client writes requests with orjson.dumps and reads replies with orjson.loads, and is never configured: NEXUS's client uses it only if the operator sets chromadb's own CHROMA_API_IMPL setting, which NEXUS neither sets nor documents.",
+      "held_by": "tests/test_oj_orjson.py::test_oj1_orjson_is_never_called_where_untrusted_input_enters",
+      "answered": "2026-12-20"
     }
   ]
 }

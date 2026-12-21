@@ -616,9 +616,11 @@ The release is refused when the audit reports an advisory that
 `deploy/advisories_answered.json` does not answer for, when an answered
 advisory has a fixed version published, or when a distribution of the image
 was not audited (`scripts/release_audit.py`). An answer names the advisory,
-why NEXUS is not exposed, and the test that holds the reason. Four are
-answered on 4 December 2026, all chromadb's and all in Chroma's HTTP
-server, which NEXUS never starts: it opens the embedded client only. The
+why NEXUS is not exposed, and the test that holds the reason. Eight are
+answered. Four, on 4 December 2026, are chromadb's and all in Chroma's HTTP
+server, which NEXUS never starts: it opens the embedded client only. Four,
+on 20 December 2026, are orjson's and all in its `loads` and `dumps`:
+chromadb and FastAPI import orjson, and nothing NEXUS runs calls it. The
 two tools are installed from `deploy/release-tools.txt`, every dependency
 pinned and held to its hash.
 
@@ -639,12 +641,13 @@ input is the same tag, or
 The workflow that runs is then the tag's own copy and the provenance names
 the commit that was built; and outside GitHub Enterprise Cloud artifact
 attestations are made for public repositories only. Anything else is
-refused by name before a build starts. A `*-dryrun` tag may be dispatched
-from any branch of any repository: it builds, lists, audits and writes the
-SBOM, and it signs, attests and publishes nothing. Only that suffix makes a
-dry run: a tag with any other suffix, a release candidate such as
-`v1.2.0-rc1` among them, is a full release, and nothing in the workflow
-treats it differently from `v1.2.0`.
+refused by name before a build starts. A tag whose suffix begins with
+`dryrun`, `v1.2.0-dryrun` or a version's second dry run `v1.2.0-dryrun2`,
+may be dispatched from any branch of any repository: it builds, lists,
+audits and writes the SBOM, and it signs, attests and publishes nothing.
+Only such a suffix makes a dry run: a tag with any other suffix, a release
+candidate such as `v1.2.0-rc1` among them, is a full release, and nothing
+in the workflow treats it differently from `v1.2.0`.
 
 Two things to know before dispatching. If the image job fails after it
 pushed the release's tag (at the signature or at the provenance), the
@@ -730,7 +733,8 @@ dispatch runs a workflow's full coverage.
 - `release.yml`: dispatched with an existing `v*` tag, the image to GHCR
   and the bundles and the `nexus-verify` binaries (Linux, Windows, macOS;
   W9's standalone verifier, each run once before upload) as release assets;
-  a `*-dryrun` tag builds everything, pushes no image and creates no
+  a tag whose suffix begins with `dryrun` (`v1.2.0-dryrun`,
+  `v1.2.0-dryrun2`) builds everything, pushes no image and creates no
   release (the builds' artifacts stay with the run). Its first job
   checks the tag before anything is built: the input is trimmed of ASCII
   white space, and a tag that is not `v1.2.3` or `v1.2.3-` and lower-case

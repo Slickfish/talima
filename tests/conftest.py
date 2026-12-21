@@ -346,6 +346,160 @@ def _guard_kwarg(cls, default, param, *, store: bool = False):
 import importlib  # noqa: E402
 import sys as _sys  # noqa: E402
 
+# --- orjson: imported where NEXUS runs, never called (Ruling 17, accepted 20 December) ---------------------------
+#
+# The v1.2.0 dry run's audit refused four advisories in orjson 3.13.0, two in `loads` and two in `dumps`, none
+# fixed. chromadb requires orjson unconditionally and imports it whenever chromadb is imported, and FastAPI imports it
+# when it is installed (for ORJSONResponse, which NEXUS does not use); it is removed only by removing chromadb, or by
+# an unreviewed import shim, neither taken for v1.2.0. So it is in sys.modules in the console's and the MCP server's
+# processes, and neither importer calls it on any path the suite or the three processes drive (measured on the built
+# image). deploy/advisories_answered.json answers the four on that, and this holds it. `loads` and `dumps`, on the
+# package and on its extension module, are wrapped here before this file imports anything else. A call is let
+# through, recorded with its caller, and fails the test it was made in; a call made outside a test fails the next
+# test to end, or the session's end after the last; an xfail mark makes neither an expected failure
+# (`pytest_runtest_makereport`, below). A module that binds orjson or one of the two functions, outside the two
+# importers' packages, fails the first test to end after it is imported, whatever its distribution requires (the
+# operator's ruling): a new importer is a new caller, whether or not a test reaches its call. langsmith up to 0.16.10
+# and langgraph-sdk up to 0.4.15 bind it, where langsmith 0.16.11 and langgraph-sdk 0.4.16 and later require
+# meteorjson instead, so a venv holding an earlier release of either fails here until both are upgraded. The suite's
+# own files are exempt, and so is orjson itself. `orjson_live` is the guard's own check that it is on, which OJ1 makes
+# before and after the paths it drives; it calls neither function, which a profiler in OJ1's companion counts.
+ORJSON_IMPORTERS = ("chromadb", "fastapi")                 # by package: the modules of these two distributions
+ORJSON_FUNCTIONS = ("loads", "dumps")
+_ORJSON = {"calls": [], "checked": set(), "named": set(), "shipped": [], "wrappers": []}
+_ORJSON_PROBE = __import__("threading").local()          # on only inside `orjson_live`, in its thread
+
+
+def _orjson_recorded(where: str, shipped):
+    def recorded(*args, **kwargs):
+        import traceback
+        stack = traceback.extract_stack()[:-1]
+        entry = f"{where} called from " + " <- ".join(
+            f"{'/'.join(pathlib.Path(f.filename).parts[-2:])}:{f.lineno} ({f.name})" for f in reversed(stack[-4:]))
+        _ORJSON["calls"].append(entry)
+        if getattr(_ORJSON_PROBE, "on", False):             # the guard's own check (`orjson_live`): never forwarded
+            return entry
+        return shipped(*args, **kwargs)
+    recorded.__wrapped__ = shipped
+    recorded.__name__ = recorded.__qualname__ = getattr(shipped, "__name__", where)
+    return recorded
+
+
+def orjson_install() -> bool:
+    """Wrap orjson's `loads` and `dumps` on the package and on its extension module, once; False where orjson is not
+    installed (nothing to hold)."""
+    try:
+        package = importlib.import_module("orjson")
+    except ImportError:
+        return False
+    for module in (package, _sys.modules.get("orjson.orjson")):
+        for name in ORJSON_FUNCTIONS:
+            shipped = getattr(module, name, None)
+            if shipped is None or hasattr(shipped, "__wrapped__"):
+                continue
+            _ORJSON["shipped"].append(shipped)
+            _ORJSON["wrappers"].append(_orjson_recorded(f"{module.__name__}.{name}", shipped))
+            setattr(module, name, _ORJSON["wrappers"][-1])
+    return True
+
+
+def _orjson_suite_file(module) -> bool:
+    where = getattr(module, "__file__", None)
+    try:
+        return bool(where) and pathlib.Path(where).resolve().is_relative_to(REPO_ROOT / "tests")
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def orjson_calls() -> list:
+    """The calls recorded since the running test began (each, with its caller)."""
+    return list(_ORJSON["calls"])
+
+
+def orjson_live() -> list:
+    """The guard's own check that it is on (M2), for OJ1, which never reaches orjson (the delta check's must-fix 2):
+    `dumps` then `loads`, on the package and on the extension module, read as any caller reads them at the call; one
+    that is not a wrapper this guard installed is not called, and one that is, is called in its probe mode, where it
+    records as for any call and returns its record instead of forwarding. The names whose call was recorded, in
+    order, with exactly those records taken back. A guard switched off, or one that records nothing, returns fewer
+    than four."""
+    package = _sys.modules.get("orjson")
+    if package is None:
+        return []
+    live = []
+    _ORJSON_PROBE.on = True
+    try:
+        for module in (package, _sys.modules.get("orjson.orjson")):
+            for name in ("dumps", "loads"):
+                fn = getattr(module, name, None) if module is not None else None
+                if not any(fn is w for w in _ORJSON["wrappers"]):
+                    continue                                # not the guard's own: never called here
+                entry, calls = fn(0), _ORJSON["calls"]
+                at = next((i for i, c in enumerate(calls) if c is entry), None)
+                if at is not None:
+                    del calls[at]
+                    live.append(entry.split(" called from ")[0])
+    finally:
+        _ORJSON_PROBE.on = False
+    return live
+
+
+def orjson_holders(names=None, exempt=ORJSON_IMPORTERS) -> list:
+    """`module.name` for every binding of orjson's package, its extension module, or `loads`/`dumps` (as shipped or as
+    wrapped here) in the modules named (by default every module imported), outside the packages `exempt` (the two
+    importers; `()` exempts neither), orjson itself and the suite's own files."""
+    package = _sys.modules.get("orjson")
+    if package is None:
+        return []
+    held = [package, _sys.modules.get("orjson.orjson"), *_ORJSON["shipped"]]
+    held += [getattr(m, n, None) for m in held[:2] for n in ORJSON_FUNCTIONS]
+    targets = {id(t) for t in held if t is not None}
+    found = []
+    for modname in sorted(_sys.modules if names is None else names):
+        module, top = _sys.modules.get(modname), modname.split(".")[0]
+        if module is None or top in (*exempt, "orjson") or _orjson_suite_file(module):
+            continue
+        try:
+            bound = [f"{modname}.{k}" for k, v in list(vars(module).items()) if id(v) in targets]
+        except Exception:                                   # not a module's namespace: nothing it binds is read here
+            continue
+        found += bound
+    return found
+
+
+class OrjsonGuardFailure(AssertionError):
+    """What the guard raises (`orjson_problems`); `pytest_runtest_makereport` below keeps it a failure."""
+
+
+def _orjson_guard_failure(error) -> bool:
+    """Whether `error`, or an exception an exception group carries at any depth, is the guard's."""
+    if isinstance(error, OrjsonGuardFailure):
+        return True
+    return isinstance(error, BaseExceptionGroup) and any(_orjson_guard_failure(e) for e in error.exceptions)
+
+
+def orjson_problems(who: str, before: list, *, every_module: bool = False) -> "str | None":
+    """What `who` (a test, or the session's end) leaves: the calls made before it began (`before`) and during it, and
+    every binding in a module imported since the last check (`every_module`: in every module, once more); then
+    forgotten, so each is named once."""
+    during, _ORJSON["calls"] = _ORJSON["calls"], []
+    new = [n for n in list(_sys.modules) if n not in _ORJSON["checked"]]
+    _ORJSON["checked"].update(new)
+    holders = [h for h in orjson_holders(None if every_module else new) if h not in _ORJSON["named"]]
+    _ORJSON["named"].update(holders)
+    lines = [f"made before it began (collection, or a fixture wider than one test): {c}" for c in before]
+    lines += [f"made in it: {c}" for c in during]
+    lines += [f"bound as {h}, in a module of neither of orjson's two importers ({' nor '.join(ORJSON_IMPORTERS)})"
+              for h in holders]
+    if not lines:
+        return None
+    return (f"{who}: orjson was called or bound where the four answered advisories say it is not (Ruling 17, "
+            f"deploy/advisories_answered.json). Remove the call or the import, or answer the advisories again:\n  "
+            + "\n  ".join(lines))
+
+
+orjson_install()
+
 _sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from _writers import derive_writers  # noqa: E402
 from _worktree import compare as _wt_compare, describe as _wt_describe, porcelain as _wt_porcelain  # noqa: E402
@@ -980,3 +1134,34 @@ def release_chroma_systems_created_since(before: set) -> int:
             except Exception:                           # a stop that fails must not fail the test
                 pass
     return released
+
+
+@pytest.fixture(autouse=True)
+def _orjson_never_called(request):
+    """Ruling 17: a test in which orjson's `loads` or `dumps` is called, or after which a module other than its two
+    importers binds it, fails by name (`orjson_problems`)."""
+    before, _ORJSON["calls"] = _ORJSON["calls"], []
+    yield
+    problem = orjson_problems(request.node.nodeid, before)
+    if problem is not None:
+        raise OrjsonGuardFailure(problem)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _orjson_named_by_the_end():
+    yield
+    problem = orjson_problems("the session's end", [], every_module=True)
+    if problem is not None:
+        raise OrjsonGuardFailure(problem)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    """M1 (20 December): an xfail mark expects its test to fail, not the guard. pytest's skipping plugin reports any
+    exception raised in a phase of an xfail-marked test, a fixture's teardown included (the session's end too, when
+    the test is the last), as XFAIL; this wrapper, outermost, makes the guard's own a failure again."""
+    report = yield
+    if call.excinfo is not None and hasattr(report, "wasxfail") and _orjson_guard_failure(call.excinfo.value):
+        del report.wasxfail
+        report.outcome = "failed"
+    return report

@@ -15,8 +15,9 @@ C3  release.yml: dispatched with a required tag, the release's own (since
     tests/test_release_tag.py); the registry login, the push and the
     release creation each run only when the dry-run flag is 'false' (an
     empty flag publishes nothing), which the tag job derives from the
-    trimmed tag's `-dryrun` suffix, so a dry-run tag builds everything and
-    publishes nothing; the image name is lowercased for GHCR; only
+    trimmed tag's suffix (a dry run when it begins with `dryrun`, as
+    `-dryrun` and `-dryrun2` do: Ruling 18), so a dry-run tag builds
+    everything and publishes nothing; the image name is lowercased for GHCR; only
     first-party actions. Since W16 part 6d: signing the image and attesting
     (cosign's `sign`, GitHub's attest action) are publishing too and carry
     the same gate; the workflow grants nothing of its own, and each job has
@@ -298,7 +299,7 @@ def release_problems(wf: dict) -> list[str]:
     check = next((s for s in steps(tag_job) if s.get("id") == "tag"), {})
     if (check.get("env") or {}).get("TAG_INPUT") != "${{ inputs.tag }}":
         problems.append("the release's tag is not the dispatch's input, read by the tag job's check")
-    if 'if [[ "$tag" == *-dryrun ]]; then dryrun=true; else dryrun=false; fi' not in step_text(check).splitlines():
+    if 'if [[ "$tag" == *-dryrun* ]]; then dryrun=true; else dryrun=false; fi' not in step_text(check).splitlines():
         problems.append("the tag job does not derive the dry-run flag from the trimmed tag's -dryrun suffix")
     if wf.get("permissions") != {}:
         problems.append(f"the workflow grants {wf.get('permissions')!r} of its own: each job states what it may do")
@@ -1385,11 +1386,14 @@ def test_c6_planted_ungated_steps_and_an_unpinned_runner_are_named():
     planted = yaml.safe_load(yaml.safe_dump(release))
     planted["jobs"]["tag"]["steps"][1]["env"]["TAG_INPUT"] = "${{ github.ref_name }}"
     assert "the release's tag is not the dispatch's input, read by the tag job's check" in release_problems(planted)
-    planted = yaml.safe_load(yaml.safe_dump(release))
-    planted["jobs"]["tag"]["steps"][1]["run"] = planted["jobs"]["tag"]["steps"][1]["run"].replace(
-        "*-dryrun ]]; then dryrun=true", "*-dry ]]; then dryrun=true")
-    assert "the tag job does not derive the dry-run flag from the trimmed tag's -dryrun suffix" in \
-        release_problems(planted)
+    # a wider suffix, and the rule before Ruling 18 (exactly `-dryrun`), which hands on v1.2.0-dryrun2 as a release
+    for wider_or_older in ("*-dry* ]]; then dryrun=true", "*-dryrun ]]; then dryrun=true"):
+        planted = yaml.safe_load(yaml.safe_dump(release))
+        check = planted["jobs"]["tag"]["steps"][1]
+        check["run"] = check["run"].replace("*-dryrun* ]]; then dryrun=true", wider_or_older)
+        assert wider_or_older in check["run"], "the plant changed nothing"
+        assert "the tag job does not derive the dry-run flag from the trimmed tag's -dryrun suffix" in \
+            release_problems(planted), wider_or_older
     planted = yaml.safe_load(yaml.safe_dump(release))
     pushes = next(s for s in planted["jobs"]["image"]["steps"] if s.get("name") == "Push the tag")
     pushes["if"] = "env.DRYRUN != 'true'"                                         # fails open on an empty flag

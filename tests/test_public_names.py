@@ -103,7 +103,8 @@ CONTACT = re.compile(r"\((https?://[^;)]+); ")
 
 # --- the release workflow: its text, and what was read off it ---------------------------------------------------
 WORKFLOW = ".github/workflows/release.yml"
-WORKFLOW_SHA256 = "7756e3d7ed3e74e6ceb58d0081d2687ea2149353b2e2289bac9c672dc7a692cf"
+# edited for Ruling 18, 20 December: a tag whose suffix begins with dryrun is a dry run
+WORKFLOW_SHA256 = "2b7f68ac39ec998f6201205adaaa8d858441ed67ff5853b6e5c53a5cb6915ec7"
 FROM_THE_REPOSITORY = "${{ github.repository }}"
 LOWERED = "tr '[:upper:]' '[:lower:]'"
 READS = 'image=$(echo "ghcr.io/' + FROM_THE_REPOSITORY + '" | ' + LOWERED + ")"

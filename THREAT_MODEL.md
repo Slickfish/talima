@@ -259,9 +259,10 @@ table after the list follows it, row for row.
 - **What ships is what resolved on the day.** *Status: reduced.* An image is whatever its requirements resolved to
   when it was built. What the built image ships is listed, audited against the advisory database and described by
   an SBOM at each release, and an advisory that nothing answers for stops the release. The image's base is named
-  by digest, and a check says when its tag has moved on. What is left: four advisories in chromadb have no fixed
-  version (they are in Chroma's HTTP server, which NEXUS never starts, and a test holds that); and nothing
-  rebuilds the image when its base moves: the check is run by hand, and a rebuild is a release.
+  by digest, and a check says when its tag has moved on. What is left: eight advisories have no fixed version, four
+  in chromadb (in Chroma's HTTP server, which NEXUS never starts) and four in orjson (in its `loads` and `dumps`,
+  which nothing NEXUS runs calls), and tests hold both; and nothing rebuilds the image when its base moves: the
+  check is run by hand, and a rebuild is a release.
 - **No independent review.** *Status: declared.* Nobody outside the project has reviewed NEXUS's security, and the
   release notes say so until someone has. The supported answer is your own review, and what there is to review it
   with is open to anyone: the tests this page names, the OpenSSF Scorecard run on the public repository, and a

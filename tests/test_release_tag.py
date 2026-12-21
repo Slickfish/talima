@@ -23,7 +23,8 @@ WHAT IS HELD HERE
         and others; no two of its names differ only in case) and two that git's pattern matches under a longer
         name, with a tag input planted each time:
           accepted, the input trimmed: the slip "v1.0.0 ", white space at both ends, and the dry-run tag with a
-            trailing space, which is a dry run (the outputs are the tag trimmed and the flag);
+            trailing space, which is a dry run (the outputs are the tag trimmed and the flag), as is a tag whose
+            suffix begins with `dryrun` and goes on (v1.0.0-dryrun2, a version's second dry run: Ruling 18);
           refused as not a release tag, each named and nothing handed on: empty, white space alone, no `v`, an
             upper-case `V`, two or four numbers, an empty suffix, an upper-case or underscored suffix, a space or a
             line end inside, a ref's full name, a letter outside ASCII, a full-width digit, spaces from outside
@@ -185,7 +186,7 @@ def git(*args, cwd, env):
 HELD_NOT_RELEASE = ["V2.0.0", "v1.0", "nightly", "v3.0.0-RC1", "v1.0.0-dry_run", "v1.0.0.0"]
 LONGER_NAME = "x/refs/tags/v9.9.9"
 BEGINS_WITH_IT = "v6.6.6-x/refs/tags/v6.6.6"                # held: the tag asked for, v6.6.6, begins this name
-HELD = ["v1.0.0", "v1.0.0-dryrun", "v1.0.0-rc10", *HELD_NOT_RELEASE, LONGER_NAME, BEGINS_WITH_IT]
+HELD = ["v1.0.0", "v1.0.0-dryrun", "v1.0.0-dryrun2", "v1.0.0-rc10", *HELD_NOT_RELEASE, LONGER_NAME, BEGINS_WITH_IT]
 
 
 def locales() -> list:
@@ -200,16 +201,16 @@ def locales() -> list:
 
 @pytest.fixture(scope="module")
 def remote(tmp_path_factory):
-    """(a checkout whose origin holds the tags v1.0.0 (annotated), v1.0.0-dryrun and v1.0.0-rc10, the tags of
-    HELD_NOT_RELEASE and LONGER_NAME, and a branch v1.0.1 with no tag; the environment git runs in). Nothing of the
-    caller's git configuration is read."""
+    """(a checkout whose origin holds the tags v1.0.0 (annotated), v1.0.0-dryrun, v1.0.0-dryrun2 and v1.0.0-rc10,
+    the tags of HELD_NOT_RELEASE and LONGER_NAME, and a branch v1.0.1 with no tag; the environment git runs in).
+    Nothing of the caller's git configuration is read."""
     return make_origin(tmp_path_factory.mktemp("remote"), [*HELD_NOT_RELEASE, LONGER_NAME, BEGINS_WITH_IT])
 
 
 def make_origin(base, tags: list) -> tuple:
     """The fixture's repositories, made in `base`; it stops first if two of the names it would hold differ only in
     case (a case-insensitive filesystem, macOS's, keeps them as one file)."""
-    twins = case_twins(["v1.0.0", "v1.0.0-dryrun", "v1.0.0-rc10", *tags, "v1.0.1"])
+    twins = case_twins(["v1.0.0", "v1.0.0-dryrun", "v1.0.0-dryrun2", "v1.0.0-rc10", *tags, "v1.0.1"])
     assert not twins, f"two names the origin would hold differ only in case: {twins}"
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(base), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "LC_ALL": "C"}
@@ -222,6 +223,7 @@ def make_origin(base, tags: list) -> tuple:
     git(*ident, "commit", "-q", "-m", "one", cwd=maker, env=env)
     git(*ident, "tag", "-a", "v1.0.0", "-m", "v1.0.0", cwd=maker, env=env)
     git("tag", "v1.0.0-dryrun", cwd=maker, env=env)
+    git("tag", "v1.0.0-dryrun2", cwd=maker, env=env)
     git("tag", "v1.0.0-rc10", cwd=maker, env=env)
     for name in tags:
         git("tag", name, cwd=maker, env=env)
@@ -260,6 +262,7 @@ ACCEPTED = [
     ("white space at both ends", " \tv1.0.0\n", "v1.0.0", "false"),
     ("a tag as given", "v1.0.0", "v1.0.0", "false"),
     ("the dry-run tag with a trailing space", "v1.0.0-dryrun ", "v1.0.0-dryrun", "true"),
+    ("a version's second dry run, Ruling 18", "v1.0.0-dryrun2", "v1.0.0-dryrun2", "true"),
     ("a suffix of letters and digits", "v1.0.0-rc10", "v1.0.0-rc10", "false"),
     ("a vertical tab and a form feed", "\vv1.0.0\f", "v1.0.0", "false"),
     ("a carriage return, as a Windows clipboard leaves one", "v1.0.0\r\n", "v1.0.0", "false"),
@@ -452,8 +455,34 @@ def test_t2_a_real_release_is_refused_from_a_private_repository_and_off_its_own_
 ], ids=["a-private-repository", "a-branch", "neither-given"])
 def test_t2_a_dry_run_is_accepted_from_anywhere(remote, tmp_path, what, where):
     checkout, env = remote
-    status, outputs, said = run_the_check(check_step(load())["run"], "v1.0.0-dryrun ", checkout, env, tmp_path, **where)
-    assert status == 0 and outputs == ["tag=v1.0.0-dryrun", "dryrun=true"], (what, status, outputs, said)
+    for given in ("v1.0.0-dryrun ", "v1.0.0-dryrun2"):
+        status, outputs, said = run_the_check(check_step(load())["run"], given, checkout, env, tmp_path, **where)
+        assert status == 0 and outputs == [f"tag={given.strip()}", "dryrun=true"], (what, status, outputs, said)
+
+
+SECOND_DRY_RUN = "v1.0.0-dryrun2"
+BEFORE_RULING_18 = 'if [[ "$tag" == *-dryrun ]]; then dryrun=true; else dryrun=false; fi'
+
+
+@NO_SHELL
+def test_t2_companion_the_rule_before_ruling_18_releases_a_second_dry_run(remote, tmp_path):
+    """The check as it stood until Ruling 18, whose dry run was a suffix of exactly `dryrun`: a version's second
+    dry run is handed on as a full release from a public repository, on its own tag (what the release then
+    publishes), and refused from a private one as a full release would be. The rule in force hands it on as a dry
+    run from both, so each T2 test above names the rule before it."""
+    checkout, env = remote
+    text = check_step(load())["run"]
+    old = "\n".join(BEFORE_RULING_18 if "then dryrun=true; else dryrun=false; fi" in line else line
+                    for line in text.split("\n"))
+    assert old != text and BEFORE_RULING_18 in old.split("\n"), "the plant changed nothing"
+    for rule, public, private in ((old, "dryrun=false", "not a public repository"), (text, "dryrun=true", None)):
+        status, outputs, said = run_the_check(rule, SECOND_DRY_RUN, checkout, env, tmp_path)
+        assert status == 0 and outputs == [f"tag={SECOND_DRY_RUN}", public], (outputs, said)
+        status, outputs, said = run_the_check(rule, SECOND_DRY_RUN, checkout, env, tmp_path, private="true")
+        if private is None:
+            assert status == 0 and outputs == [f"tag={SECOND_DRY_RUN}", "dryrun=true"], (outputs, said)
+        else:
+            assert status != 0 and outputs == [] and private in said, (outputs, said)
 
 
 @NO_SHELL
