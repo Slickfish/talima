@@ -27,6 +27,7 @@ CHANGED_UNDER_MCP = {
     "answer_chars":       "the length of the text the client sent",
     "request_hash":       "over NEXUS's block only (equal to context.hash); never the client's prompt, which NEXUS does not see; the block is what NEXUS keeps for it (W0b)",
     "capture_notes":      "names the client's model as the reason every replay-capture field is NULL (W0b)",
+    "classification":     "the highest of the level the client declared and the marking of what NEXUS's block showed; the rest of the client's prompt, its earlier answers included, is not seen and so not marked (UI-0)",
 }
 # W0b — the replay capture describes the model NEXUS ran. Under MCP the
 # client's model ran outside NEXUS: none of the four is observable.
@@ -40,6 +41,7 @@ UNDEFINED_UNDER_MCP = {
        for f in CAPTURE_UNDEFINED},
     "identity_mechanism":  ("NULL (asserted) — MCP has no peer and its owner is configuration, asserted "
                             "and never authenticated (W4)"),
+    "reference_gateway":   "NULL — no web search runs on this door, so the gateway judges nothing (UI-1)",
 }
 UNCHANGED_UNDER_MCP = (
     "lineage_id", "ts", "query_hash", "injected", "record_hash", "sealed_block", "scope",
@@ -68,6 +70,7 @@ CHANGED_UNDER_INTERCEPTED = {
     "scope":              "always `default`: a harness's request has nowhere to state one",
     "capture_notes":      "names the upstream's model as the reason every replay-capture field is NULL, and whatever of the exchange could not be read or was cut (W0b)",
     "identity_mechanism": "`proxy` behind the identity proxy; otherwise NULL (asserted): the owner is configuration, never authenticated (W4)",
+    "classification":     "the highest marking of what NEXUS's block added to the request (NEXUS_INTERCEPT_INJECT=on); a harness's request has nowhere to declare a level, so what it already held is not marked (UI-0)",
 }
 UNDEFINED_UNDER_INTERCEPTED = {
     **{f: "NULL — the reply is not separated into an answer and reasoning; its bytes are in response_hash"
@@ -82,6 +85,7 @@ UNDEFINED_UNDER_INTERCEPTED = {
     "envelope_version":    "NULL — the interceptor's store holds no recalibration policy",
     "forecast":            "NULL — no citation forecast is made",
     "learned_components":  "NULL — the interceptor's retrieval is handed no learned component",
+    "reference_gateway":   "NULL — no web search runs on this door, so the gateway judges nothing (UI-1)",
 }
 UNCHANGED_UNDER_INTERCEPTED = (
     "lineage_id", "ts", "record_hash", "sealed_block", "record_scope", "accountable_identity",

@@ -1,0 +1,625 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "serialNumber": "urn:uuid:483dd834-313b-543d-a25a-36e13017acd1",
+ "version": 1,
+ "metadata": {
+  "component": {
+   "type": "application",
+   "bom-ref": "nexus-console",
+   "name": "nexus-console",
+   "version": "0.1.0"
+  }
+ },
+ "components": [
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/aix-ppc64@0.28.2",
+   "name": "@esbuild/aix-ppc64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "5c4c5c3be76f2cabd5b4d4e26d24c17a3d4d0806da1a15a7f56c3564fc7cd2ab1a8613c57bff238163f421c84d7b41771f0914ee7f1e8e11fc6e3a27aa1b7c99"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/aix-ppc64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/android-arm64@0.28.2",
+   "name": "@esbuild/android-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "e587ca79e23ca967c16485febb6c590b76656f73acfe02d2dac6c428cf88e1939cb169874b658bcac09c4190c0151b250d45393a2ab8e207fa3d8375bc6c06e4"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/android-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/android-arm@0.28.2",
+   "name": "@esbuild/android-arm",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "9175e888f55519072721818e79aa2fc0e511a678830694aae00d37aa443e04c42ab461ba1d86a9df19def42d4ed72a384d1deac65097e48aaa997e9f168d8baa"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/android-arm@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/android-x64@0.28.2",
+   "name": "@esbuild/android-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "3b7f3b8ad7bb4b353209ccb72505f83f86cbb4403b6cb2e4c7e7acbdee491e7c987cd4f1715a57668f6385d07495328de38833b442d3754ee74bc36bd7a16cd5"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/android-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/darwin-arm64@0.28.2",
+   "name": "@esbuild/darwin-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "9f82aa90e42badac4725c82333546fc1b8a07d028828956933bc69f8ab318b2512ad17485e7b7bdd586b3c0c747d5e388607e62152a3c4c37d275b798f249593"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/darwin-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/darwin-x64@0.28.2",
+   "name": "@esbuild/darwin-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "baaeacb885983f7eeacc675d04a3f0e501103e2e8788b1ac3bb5269297f2698350dc3fab37ac3a59fc07fa7baa7065d6bdac06c31384ae83b86069c587de5acf"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/darwin-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/freebsd-arm64@0.28.2",
+   "name": "@esbuild/freebsd-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "9fe234053491228cbe77a44f2a7115c2a979530049a25cadbd8e2600e204268aca96a80f208f22c7ab25555adf6794e78fb825219be5a3295b07f1093cc5845f"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/freebsd-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/freebsd-x64@0.28.2",
+   "name": "@esbuild/freebsd-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "efc5c94c992f3ecd24cf6c3ad77d353c98d797883bab726a898319fccff2548ef710706b0914e0921bbda2a1bbbcfaaaf9aff269d116f1a0fe6a02a5939c6b9a"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/freebsd-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-arm64@0.28.2",
+   "name": "@esbuild/linux-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "a56e000b43f78adf1cedda3d315338a79d45cc7cdd33f4d9adeaeeae045c1c9d964dad55435088ab5f319dc7e9049c38a23922659aca5b6c8805604ff768fa52"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-arm@0.28.2",
+   "name": "@esbuild/linux-arm",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "5e50e7bb6ab9ca8a9e9acfb16b2eb0480720f430c3ecaf512ca64404e3199b7724369241bce5f6d2d49f6f2f0a7ebae120d0f2bfd57661564a63f4a9a06248f3"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-arm@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-ia32@0.28.2",
+   "name": "@esbuild/linux-ia32",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "0986e78fbf07b08780f8386050a80509fbcdb131c584c32b8a752b319a435c95ca37c4f75d589367ffb0b47795c44598f1ec12cd314dfa74664b03b6b5968b51"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-ia32@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-loong64@0.28.2",
+   "name": "@esbuild/linux-loong64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "6eec2477c9eca61e11f9a8d1bf0d2a3391e36bf4d7428c37a6dcd63b611b1bf72a70890796846b76506d425b21c98193345bdf91f279b693cb5646380edb0f7d"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-loong64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-mips64el@0.28.2",
+   "name": "@esbuild/linux-mips64el",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "655ca46c3ca4ef9d7d57088d6fd2dc8fd9bc5cceafe55f6e28fbeb10c92411e7557b07fed22b6485a869e070e98044578702d1a56172a6c19b1bf27cb3442324"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-mips64el@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-ppc64@0.28.2",
+   "name": "@esbuild/linux-ppc64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "0805e5f83b5df5452e25df2928a77087a30b9b7314322a8c3e6859ded4d25cfa9fc90def0e5e91e6165d67f918a232b8a1f5ed75f4afd6d16af17cd6c7785e35"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-ppc64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-riscv64@0.28.2",
+   "name": "@esbuild/linux-riscv64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "19e5c27a3e0842d53507e4250d5f16fd146f6f32373bf4adb2cfbf6c25efe25665b3958646dbb66bedc9900de2e2a21494c5e970779b5a917c024261013a30b8"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-riscv64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-s390x@0.28.2",
+   "name": "@esbuild/linux-s390x",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "dc7d707936193f1b7f58e841caccd06726d2f70e652b3527d450ccb2010285b1d64301d841045f071802719bcf8631df2b22632227afbcc98451ac09add63d0e"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-s390x@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/linux-x64@0.28.2",
+   "name": "@esbuild/linux-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "e314d9af5154992a105b85c85a68addedcd0ad44d933e3773f45d5f3144e298179d177c8ef178ef74fb56d9bcdc3122e7d0f610d0551247e588603d517c03f1d"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/linux-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/netbsd-arm64@0.28.2",
+   "name": "@esbuild/netbsd-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "b120134633de0c1837a5d807a107e8601a1bd752a4d4519af65ba2e51207642a029096bd40a96f977fef2b3daeb02998623b3bca6251ff6367b2a7be1e3b799f"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/netbsd-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/netbsd-x64@0.28.2",
+   "name": "@esbuild/netbsd-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "96a9f3095fa633480800368a8a188283a89f81f5362f7879137deb35004dd58e0c6951a7cebcb39afbdfed41f1a6ba50744f21a6a2e8949f5197e4a42110e9cb"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/netbsd-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/openbsd-arm64@0.28.2",
+   "name": "@esbuild/openbsd-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "00bdaa2482c7ee5363ac3982403bddc4c7c0508bfc28c3593afaf0010f22f3ffe7b4bf457e584ec8c27c39948c05bf3f0165dedffe6fe52db4cb7cc2a1958aa1"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/openbsd-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/openbsd-x64@0.28.2",
+   "name": "@esbuild/openbsd-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "42d8ae3f2b5c851c82e2bc142a17b125d40abc3b99ea15a5a22de282a3d03542424b5feff4488edd44ce5d1e80dc5a0ca387e700a6d625da9a23084ece1f2a13"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/openbsd-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/openharmony-arm64@0.28.2",
+   "name": "@esbuild/openharmony-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "5a48580e6a538cbbc6952700d6bc234549a197893ca174777086eda969842e053f7457871e51259710ef75670d255f6b6f309ec41e6fcfc82d35ec162e0093ed"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/openharmony-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/sunos-x64@0.28.2",
+   "name": "@esbuild/sunos-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "18f3129133ad327bf653617c8317b8228eaa995b3e60aca9f37d84b6aab1af48459e0997437af3c32b5e966dc6227ed3e15be245495fdec3a004e89376f69fee"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/sunos-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/win32-arm64@0.28.2",
+   "name": "@esbuild/win32-arm64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "3c886112413db8f06579106b404269527ecc06789b6736c6cd858f998df1f98a1583ff79cdb8c1e02c4f3ce43c979b5860ce2631a0ad845f3fd4321f05043259"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/win32-arm64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/win32-ia32@0.28.2",
+   "name": "@esbuild/win32-ia32",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "62625b7d396f53b49d9fd041fb83d1112e2807aa71812dfb30038d8fe841aff7295d2d5a04f297c4d9c36eef900963e3d28f5d832c5eabbf60e9ce4ff0a7ae60"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/win32-ia32@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/%40esbuild/win32-x64@0.28.2",
+   "name": "@esbuild/win32-x64",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "e5e6e9c6bde758cceb2ffae7508ef9e4992e79ed1b1cbfc6ab459317d96f729bfbdf0029e5ebbc31f0548162bd6e15af6638fbc97f1eb5fffcb48f0d7b2ebde6"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/%40esbuild/win32-x64@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/esbuild@0.28.2",
+   "name": "esbuild",
+   "version": "0.28.2",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "1ca54b4bc76f208fb1a0a5bd926ab16d12ab9d61177c926bfc56618499a2a880747b4e7740d605a8e068b9330efe4e6c203e0cbc28940afbfc6fd338877db020"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/esbuild@0.28.2"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/preact@11.3.0",
+   "name": "preact",
+   "version": "11.3.0",
+   "scope": "required",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "c15ae4f0981883aa6b445bdd1acb0f23e64314d29ce6c0258a1b68bd0ffd6622d882a72d40c182ce55ee3d4798b803bb5b08d33cb86fb2b0fec4cac766a74a7e"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "purl": "pkg:npm/preact@11.3.0"
+  },
+  {
+   "type": "library",
+   "bom-ref": "pkg:npm/typescript@6.0.3",
+   "name": "typescript",
+   "version": "6.0.3",
+   "scope": "excluded",
+   "hashes": [
+    {
+     "alg": "SHA-512",
+     "content": "cb64efbb14993c3c906a490544f6472859be28a56a222b1d83dfc26709bd7edbca5cb3fc3515a3dfcfce0e335baf8dd2b285ea36e022b047f519d0b1a9671d07"
+    }
+   ],
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "purl": "pkg:npm/typescript@6.0.3"
+  }
+ ]
+}

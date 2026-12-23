@@ -3,8 +3,8 @@
 THE PREDICATE (S1.2), verbatim on the surface and in the tests:
     A claim is held at D if it was first admitted on or before D, and, reading
     its archival events up to D in order, its last event is not an archival;
-    a claim whose supersede act is dated on or before D is held and
-    superseded.
+    a claim whose supersede act, at the view's level or below, is dated on
+    or before D is held and superseded.
 
 THE TIMESTAMPS IT READS (S1.1). Every one is a POSIX epoch second written
 by `time.time()` — a REAL column with no zone stored, UTC by definition:
@@ -19,7 +19,8 @@ by `time.time()` — a REAL column with no zone stored, UTC by definition:
     with `NEXUS_ARCHIVAL_LEDGER=off`.
   * `outcome_events.ts` (recalibration.py:314) on the accepted rows whose
     `recall_count IS NOT NULL` — the sealed supersede selector (A-3), never
-    `notes`.
+    `notes`; the claims an act that names an answer is about are in
+    `recalibration_events` (UI-1, `recalibration.supersede_acts`).
 
 WHAT IT DOES NOT SHOW (A-1): no standing. `weight` (high-water) is a
 monotone MAX with no history, `tier` is overwritten by `rebalance` with no
@@ -49,16 +50,18 @@ supersede selector; measured at 10,000 claims in tests/test_as_of.py.
 """
 from __future__ import annotations
 
-import json
 import re
-from backend.store import Database, OperationalError, is_row
+from backend.store import Database, OperationalError
 from datetime import datetime, timezone
 
+from backend.classification import LEVELS
+from backend.kb.recalibration import supersede_acts
+from backend.kb.schema import SUBSTRATE_RELATIONS
 from backend.kb.tiered_store import SOURCE_CLASS, UNKNOWN_CLASS
 
 PREDICATE = ("a claim is held at D if it was first admitted on or before D, and, reading its "
              "archival events up to D in order, its last event is not an archival; a claim whose "
-             "supersede act is dated on or before D is held and superseded")
+             "supersede act, at the view's level or below, is dated on or before D is held and superseded")
 
 FIXED_SENTENCE = ("Transaction time only: when NEXUS admitted, archived or superseded a claim. "
                   "Valid time is not modelled. No standing at the date is shown, because standing "
@@ -67,9 +70,12 @@ FIXED_SENTENCE = ("Transaction time only: when NEXUS admitted, archived or super
 
 READ_FROM = ("triples.created_at (first admission); archival_events in (ts, rowid) order, with "
              "triples.archived_at as the fallback for a row that has no event; outcome_events "
-             "where recall_count IS NOT NULL (the sealed supersede selector)")
+             "where recall_count IS NOT NULL (the sealed supersede selector), with recalibration_events "
+             "for the claims an act on an answer counted for")
 
-CONTRACT_VERSION = 2          # 1: AS-1; 2: bare dates and naive instants refused, archival_ledger_from (AS-1b)
+# 1: AS-1; 2: bare dates and naive instants refused, archival_ledger_from (AS-1b);
+# 3: the view is bound to one level (UI-0): classification=, refused when mixed
+CONTRACT_VERSION = 3
 ROUTE = "/kb/as-of"
 REFUSAL_EXAMPLE = "2026-03-12T23:59:59+08:00"
 NO_EVENTS_REASON = "no archival events recorded"
@@ -139,22 +145,12 @@ def iso_utc(ts: float | None) -> str | None:
 _iso = iso_utc
 
 
-def _supersede_times(conn: Database, ts: float) -> dict[int, float]:
-    """belief id -> the earliest accepted supersede act dated on or before `ts`,
-    through the sealed selector. A store with no governance tables has none."""
+def supersede_times(acts) -> dict[int, float]:
+    """belief id -> the earliest of `acts` (`recalibration.supersede_acts`'s, oldest first) that is about it."""
     out: dict[int, float] = {}
-    try:
-        rows = conn.execute(
-            "SELECT ts, references_json FROM outcome_events "
-            "WHERE accepted = 1 AND recall_count IS NOT NULL AND ts <= ? ORDER BY ts ASC",
-            (ts,)).fetchall()
-    except OperationalError:          # no outcome_events table in this store
-        return out
-    for r in rows:
-        refs = json.loads(r["references_json"] or "{}") if is_row(r) else json.loads(r[1] or "{}")
-        t = r["ts"] if is_row(r) else r[0]
-        for b in (refs.get("belief_ids") or []):
-            out.setdefault(int(b), float(t))
+    for act in acts:
+        for b in act.claims:
+            out.setdefault(b, act.ts)
     return out
 
 
@@ -163,43 +159,94 @@ def earliest_admission(conn: Database) -> float | None:
     return None if row is None or row[0] is None else float(row[0])
 
 
-def held_at(conn: Database, ts: float, *, subject: str | None = None,
-            relation: str | None = None, source: str | None = None,
-            limit: int = 100, offset: int = 0) -> tuple[list[dict], int]:
-    """Every claim held at `ts` under PREDICATE, ordered by admitted-at then
-    claim key (subject, relation, object, source) — a total order, so pages
-    partition the result (B.1 amended). Returns (page, total)."""
+# UI-0 B4 — a claim's own marking, as its rank in LEVELS, and whether it is an
+# association row. The marking is the one in force NOW, whatever D is: a mark
+# says how the claim may be shown today, and there is no way down. Plain text,
+# so W3b's guard reads the statements it is part of.
+_MARKED_RANK = (
+    ", (SELECT MAX(CASE m.classification WHEN 'UNOFFICIAL' THEN 0 WHEN 'OFFICIAL' THEN 1 "
+    "WHEN 'OFFICIAL: Sensitive' THEN 2 WHEN 'PROTECTED' THEN 3 WHEN 'SECRET' THEN 4 WHEN 'TOP SECRET' THEN 5 END) "
+    "FROM source_marks m WHERE m.triple_id = t.id) AS marked_rank ")
+_ASSOCIATIONS = "(" + ", ".join(f"'{r}'" for r in SUBSTRATE_RELATIONS) + ")"
+# `_admitted`'s filters, each behind a switch, for a statement whose text never changes.
+_ADMITTED = (" FROM triples t WHERE t.created_at <= ? AND (? = 0 OR t.subject = ?) AND (? = 0 OR t.relation = ?) "
+             "AND (? = 0 OR t.source = ?)")
+
+
+# The predicate in SQL: candidates admitted by D, each with its last archival
+# event by D (indexed on belief_id) and whether it has any event at all; held =
+# the last event by D is not an archival, or, for a row the ledger never saw,
+# the column does not say archived by D. A caller puts ` FROM triples t WHERE `
+# and `_admitted`'s filters between the two.
+_CANDIDATES = (
+    "WITH cand AS ("
+    "  SELECT t.id, t.subject, t.relation, t.object, t.source, t.created_at, "
+    "         t.archived, t.archived_at, "
+    "    (SELECT e.direction FROM archival_events e WHERE e.belief_id = t.id AND e.ts <= ? "
+    "     ORDER BY e.ts DESC, e.rowid DESC LIMIT 1) AS last_dir, "
+    "    (SELECT e.ts FROM archival_events e WHERE e.belief_id = t.id AND e.ts <= ? "
+    "     ORDER BY e.ts DESC, e.rowid DESC LIMIT 1) AS last_ts, "
+    "    EXISTS (SELECT 1 FROM archival_events e WHERE e.belief_id = t.id) AS has_events ")
+_HELD = (
+    "), held AS ("
+    "  SELECT * FROM cand WHERE "
+    "    (has_events AND (last_dir IS NULL OR last_dir != 'archived')) "
+    "    OR (NOT has_events AND NOT (archived = 1 AND archived_at IS NOT NULL AND archived_at <= ?)))")
+
+
+def _admitted(ts: float, *, subject: str | None = None, relation: str | None = None,
+              source: str | None = None) -> "tuple[str, list]":
+    """(the candidates' filters, the parameters of the whole predicate)."""
     where = ["t.created_at <= ?"]
     args = [ts]
     for col, val in (("subject", subject), ("relation", relation), ("source", source)):
         if val is not None:
             where.append(f"t.{col} = ?")
             args.append(val)
-    # The predicate in SQL: candidates admitted by D, each with its last
-    # archival event by D (indexed on belief_id) and whether it has any event
-    # at all; held = the last event by D is not an archival, or, for a row
-    # the ledger never saw, the column does not say archived by D.
-    base = (
-        "WITH cand AS ("
-        "  SELECT t.id, t.subject, t.relation, t.object, t.source, t.created_at, "
-        "         t.archived, t.archived_at, "
-        "    (SELECT e.direction FROM archival_events e WHERE e.belief_id = t.id AND e.ts <= ? "
-        "     ORDER BY e.ts DESC, e.rowid DESC LIMIT 1) AS last_dir, "
-        "    (SELECT e.ts FROM archival_events e WHERE e.belief_id = t.id AND e.ts <= ? "
-        "     ORDER BY e.ts DESC, e.rowid DESC LIMIT 1) AS last_ts, "
-        "    EXISTS (SELECT 1 FROM archival_events e WHERE e.belief_id = t.id) AS has_events "
-        "  FROM triples t WHERE " + " AND ".join(where) + "), "
-        "held AS ("
-        "  SELECT * FROM cand WHERE "
-        "    (has_events AND (last_dir IS NULL OR last_dir != 'archived')) "
-        "    OR (NOT has_events AND NOT (archived = 1 AND archived_at IS NOT NULL AND archived_at <= ?)))"
-    )
-    params = [ts, ts, *args, ts]
-    total = int(conn.execute(base + " SELECT COUNT(*) FROM held", params).fetchone()[0])
+    return " AND ".join(where), [ts, ts, *args, ts]
+
+
+def groups_held(conn: Database, ts: float, *, subject: str | None = None, relation: str | None = None,
+                source: str | None = None) -> list[dict]:
+    """The claims held at `ts`, counted by their own marking and by whether
+    each is an association row: what a view's levels are judged on, over the
+    whole set and never a page of it (UI-0 B4)."""
+    filters = [x for value in (subject, relation, source) for x in (int(value is not None), value)]
     rows = conn.execute(
-        base + " SELECT * FROM held ORDER BY created_at ASC, subject ASC, relation ASC, object ASC, "
+        _CANDIDATES + _MARKED_RANK + _ADMITTED + _HELD
+        + f" SELECT marked_rank, CASE WHEN relation IN ({','.join('?' * len(SUBSTRATE_RELATIONS))}) THEN 1 ELSE 0 END "
+        "AS association, COUNT(*) AS n FROM held GROUP BY 1, 2",
+        [ts, ts, ts, *filters, ts, *SUBSTRATE_RELATIONS]).fetchall()
+    return [{"marked": None if r["marked_rank"] is None else LEVELS[int(r["marked_rank"])],
+             "association": bool(r["association"]), "n": int(r["n"])} for r in rows]
+
+
+def held_at(conn: Database, ts: float, *, subject: str | None = None,
+            relation: str | None = None, source: str | None = None,
+            limit: int = 100, offset: int = 0, groups: "list[dict] | None" = None,
+            superseded: "dict[int, float] | None" = None) -> tuple[list[dict], int]:
+    """Every claim held at `ts` under PREDICATE, ordered by admitted-at then
+    claim key (subject, relation, object, source) — a total order, so pages
+    partition the result (B.1 amended). Returns (page, total). `groups`, some
+    of `groups_held`'s, keeps the claims of those and no other; `superseded`
+    is when each was, of the acts a view may show, and every act without one."""
+    where, params = _admitted(ts, subject=subject, relation=relation, source=source)
+    base = _CANDIDATES + (_MARKED_RANK if groups is not None else "") + " FROM triples t WHERE " + where + _HELD
+    keep = ""
+    if groups is not None:
+        if not groups:
+            return [], 0
+        kept = []
+        for g in groups:
+            kept.append(("marked_rank IS NULL" if g["marked"] is None else "marked_rank = ?")
+                        + f" AND relation {'IN' if g['association'] else 'NOT IN'} {_ASSOCIATIONS}")
+            params += [] if g["marked"] is None else [LEVELS.index(g["marked"])]
+        keep = " WHERE (" + ") OR (".join(kept) + ")"
+    total = int(conn.execute(base + " SELECT COUNT(*) FROM held" + keep, params).fetchone()[0])
+    rows = conn.execute(
+        base + " SELECT * FROM held" + keep + " ORDER BY created_at ASC, subject ASC, relation ASC, object ASC, "
         "source ASC LIMIT ? OFFSET ?", [*params, limit, offset]).fetchall()
-    superseded = _supersede_times(conn, ts)
+    superseded = supersede_times(supersede_acts(conn, ts)) if superseded is None else superseded
     page = []
     for r in rows:
         sup = superseded.get(int(r["id"]))

@@ -219,7 +219,10 @@ def build_credential(lineage, chain, lineage_id: str, *, key_path, disclose=()) 
         commitments = {f: _commitments.commitment(salts[f], body[f]).hex() for f in body}
         openable = set(body)
     disclosed = {}
-    for field in disclose:
+    # UI-0 B4 — an export carries its marking: a marked record's credential
+    # discloses its classification whether or not it was asked to.
+    marking = ["classification"] if "classification" in commitments and "classification" not in disclose else []
+    for field in [*disclose, *marking]:
         if field not in commitments:
             raise CredentialRefused(f"unknown_field: the record commits no field named {field!r}")
         if field not in openable:

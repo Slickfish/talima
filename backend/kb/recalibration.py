@@ -79,7 +79,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from backend.kb.tiered_store import classify
-from backend.store import Database, IntegrityError, Row, StoreTarget, connect as store_connect
+from backend.store import Database, IntegrityError, OperationalError, Row, StoreTarget, connect as store_connect
 
 logger = logging.getLogger("nexus.recalibration")
 
@@ -735,26 +735,10 @@ class RecalibrationStore:
     def superseded(self) -> dict:
         """AR coverage: the accepted supersede outcomes, read from the record
         each time — a count, never a stored number. `claims` are the distinct
-        belief ids those outcomes referenced; `since` is the first such act."""
-        claims: set[int] = set()
-        since: float | None = None
-        n = 0
-        # SELECTS ON THE HASHED FIELD. `notes` is outside the outcome hash
-        # (OQ-5), so a row's notes can be rewritten under an intact seal;
-        # `recall_count` is written only for a supersede and is sealed into
-        # the row, so this count cannot be moved by editing prose.
-        for r in self.conn.execute(
-                "SELECT ts, references_json FROM outcome_events "
-                "WHERE accepted = 1 AND recall_count IS NOT NULL ORDER BY ts ASC"):
-            n += 1
-            since = r["ts"] if since is None else since
-            refs = json.loads(r["references_json"] or "{}")
-            for b in (refs.get("belief_ids") or []):
-                try:
-                    claims.add(int(b))
-                except (TypeError, ValueError):
-                    pass
-        return {"events": n, "claims": sorted(claims), "since": since}
+        belief ids those outcomes are about; `since` is the first such act."""
+        acts = supersede_acts(self.conn)
+        return {"events": len(acts), "claims": sorted({b for a in acts for b in a.claims}),
+                "since": acts[0].ts if acts else None}
 
     def outcomes(self, limit: int = 50) -> list[OutcomeEvent]:
         return [self._outcome_row(r) for r in self.conn.execute(
@@ -1766,6 +1750,58 @@ class BeliefProvenance:
                 "effective_weight": "what ranking and the tier band use",
             },
         }
+
+
+@dataclass(frozen=True)
+class Act:
+    """An accepted act: its id, when, the claims it is about, and the record it names ("" for none)."""
+    event_id: str
+    ts: float
+    claims: tuple
+    lineage_id: str
+
+
+_ACTS = ("SELECT o.event_id, o.ts, o.references_json, r.belief_id FROM outcome_events o "
+         "LEFT JOIN recalibration_events r ON r.outcome_ref = o.event_id WHERE o.accepted = 1 ")
+
+
+def supersede_acts(conn: Database, until: float = float("inf")) -> "list[Act]":
+    """Every accepted supersede dated on or before `until`, oldest first.
+
+    SELECTS ON THE HASHED FIELD. `notes` is outside the outcome hash (OQ-5),
+    so a row's notes can be rewritten under an intact seal; `recall_count` is
+    written only for a supersede and is sealed into the row, so nothing here
+    can be moved by editing prose. A store with no governance tables has none."""
+    return _acts(conn, "AND o.recall_count IS NOT NULL AND o.ts <= ?", [until])
+
+
+def acts_on(conn: Database, claim_ids) -> "list[Act]":
+    """Every accepted act with a row about one of these claims, oldest first (UI-1)."""
+    ids = sorted({int(i) for i in claim_ids})
+    return _acts(conn, f"AND r.belief_id IN ({', '.join('?' * len(ids))})", ids) if ids else []
+
+
+def _acts(conn: Database, which: str, values: list) -> "list[Act]":
+    """WHICH CLAIMS (UI-1). The ones the act named; where it named an answer
+    instead, the ones that answer counted for when the act was made, each of
+    which has a row of `recalibration_events` with the act's id, whether or
+    not a weight moved (CL-2's label ledger reads the same). Reading the named
+    ones alone told a claim replaced that way as in force."""
+    try:
+        rows = conn.execute(_ACTS + which, values).fetchall()
+    except OperationalError:
+        return []
+    acts: dict = {}
+    for event_id, ts, references, counted in ((r[0], r[1], r[2], r[3]) for r in rows):
+        about = json.loads(references or "{}") or {}
+        ts_, claims, record = acts.setdefault(event_id, (float(ts), [], str(about.get("lineage_id") or "")))
+        for b in about.get("belief_ids") or [counted]:
+            try:
+                claims.append(int(b))
+            except (TypeError, ValueError):
+                pass
+    return [Act(event_id, ts, tuple(sorted(set(claims))), record)             # ordered here, not in SQL: an id is text (P11)
+            for event_id, (ts, claims, record) in sorted(acts.items(), key=lambda act: (act[1][0], act[0]))]
 
 
 def provenance_for(store, recal: RecalibrationStore, *,

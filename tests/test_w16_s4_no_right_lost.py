@@ -33,7 +33,7 @@ import re
 import pytest
 
 from tests import _proc
-from tests._tracked import REPO, tracked
+from tests._tracked import REPO, built_console_script, tracked
 
 TOKEN = "w16-s4-legacy-token"
 TABLE = REPO / "tests" / "fixtures" / "w16" / "token_rights_base.json"
@@ -58,9 +58,10 @@ class _Stub:
 
 
 def substitutions(fx) -> dict:
-    """A value for every path parameter the app's routes take: the fixture's own rows, or a value no row has."""
+    """A value for every path parameter the app's routes take: the fixture's own rows, or a value no row has; for the
+    console's assets (Amendment 14), the script its build wrote."""
     return {"{belief_id}": str(fx.rev3), "{lineage_id}": fx.lineage_ids[0], "{commitment_id}": ABSENT,
-            "{action_id}": ABSENT}
+            "{action_id}": ABSENT, "{asset}": built_console_script()}
 
 
 def calls_of(app, fx) -> "tuple[dict, list]":
@@ -206,7 +207,8 @@ def test_s4_witness_a_gated_read_that_refuses_with_401(rig):
     from backend.server import create_app
     app = create_app(svc)
     read = next(f"GET {r.path}" for r in app.routes
-                if "GET" in (getattr(r, "methods", None) or ()) and "{" in getattr(r, "path", ""))
+                if "GET" in (getattr(r, "methods", None) or ()) and "{" in getattr(r, "path", "")
+                and base_table().get(f"GET {r.path}") == "allowed")
     failures = s4_failures(client_for(_refusing(app, read, 401)), fx, base_table())
     assert failures == [f"refused: {read} (401; allowed at the base)"], failures
 

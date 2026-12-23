@@ -45,7 +45,7 @@ from backend.providers.api_common import ApiRefused, OpenAICompatEmbedder, api_m
 from backend.providers.api_settings import (ANTHROPIC_VERSION, ApiSettings, EmbedSettings, anthropic_settings,
                                             embed_settings)
 from backend.providers.backends import ANTHROPIC
-from backend.providers.base import LLMProvider, health_timeout, list_models_timeout, reply_separation_enabled
+from backend.providers.base import LLMProvider, error_pieces, health_timeout, list_models_timeout, reply_separation_enabled
 
 LABEL = "the Anthropic API"
 MESSAGES_ENDPOINT, MODELS_ENDPOINT = "/v1/messages", "/v1/models"
@@ -66,15 +66,16 @@ def anthropic_event_pieces(event: dict, *, separate: bool) -> list[tuple[str, st
     """C-38's shape for one streamed event: `message_start` names the model
     that answers (`("model", name)`); a `content_block_delta` carries a
     `text_delta` (content) or, when `separate`, a `thinking_delta`
-    (reasoning). Every other event (`ping`, `content_block_start`,
-    `signature_delta`, `message_delta`, `message_stop`) carries no text.
+    (reasoning). An `error` event is told as one (UI-1). Every other event
+    (`ping`, `content_block_start`, `signature_delta`, `message_delta`,
+    `message_stop`) carries no text.
     Pure, so the parse is testable without the API."""
     kind = event.get("type")
     if kind == "message_start":
         model = (event.get("message") or {}).get("model")
         return [("model", model)] if isinstance(model, str) and model else []
     if kind != "content_block_delta":
-        return []
+        return error_pieces(event) if separate else []
     delta = event.get("delta") or {}
     if delta.get("type") == "text_delta":
         text = delta.get("text") or ""

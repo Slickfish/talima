@@ -34,7 +34,7 @@ R6  the column is cid 31 in the answered-for set with its W4 reason;
     `RECORD_CLAIMS` and the three scope tables classify it undefined under MCP
     and agree with each other on every field; `/lineage/{id}` carries it,
     unversioned
-R7  recall, contract version 2: a `proxy` record's row is labelled `proxy`,
+R7  recall, contract version 3 (2 until UI-0): a `proxy` record's row is labelled `proxy`,
     an asserted record's `asserted`, on the HTTP route and MCP's
     `nexus_recall`, with one declaration that says what each label means; the
     documents state version 2
@@ -461,9 +461,9 @@ def test_r2_a_store_made_by_the_base_ddl_gains_the_column_and_every_row_verifies
     after = [c.name for c in lineage.conn.columns("lineage_records")]
     fresh = _store(tmp_path, "fresh")
     print(f"\nR2 ({sys.platform}) base store: {len(before)} columns; after today's open {len(after)}, last {after[-1]!r}")
-    # W6 added two columns after W4's; a base store gains all three, in the DDL's order
-    assert after == before + ["identity_mechanism", "envelope_version", "forecast", "learned_components"], \
-        "the column is gained, after every earlier column"
+    # W6 added two columns after W4's, CL-3, UI-0 and UI-1 one each; a base store gains them all, in the DDL's order
+    assert after == before + ["identity_mechanism", "envelope_version", "forecast", "learned_components",
+                              "classification", "reference_gateway"], "the column is gained, after every earlier column"
     assert after == [c.name for c in fresh.conn.columns("lineage_records")], "the order a fresh store has"
     fresh.close()
     for base_row in (BASE_ROW_W4, BASE_ROW_LS):
@@ -502,8 +502,10 @@ def test_r2b_a_store_from_before_w0b_migrates_to_the_ddl_column_order(tmp_path):
     cols = [c.name for c in src.conn.columns("lineage_records")]
     print(f"\nR2b ({sys.platform}) pre-run fixture after today's open: {len(cols)} columns, last {cols[-1]!r}; "
           f"fresh: {len(fresh_cols)}")
-    assert cols == fresh_cols and cols[-4:] == ["identity_mechanism", "envelope_version", "forecast",
-                                                "learned_components"]   # W6's two follow W4's, and CL-3's one follows them
+    assert cols == fresh_cols and cols[-6:] == ["identity_mechanism", "envelope_version", "forecast",
+                                                "learned_components",   # W6's two follow W4's, CL-3's one them,
+                                                "classification",       # UI-0's one follows that
+                                                "reference_gateway"]    # and UI-1's one follows UI-0's
     report = copy_rows({"lineage_records": src.conn}, fresh.conn, ["lineage_records"])
     assert report.tables["lineage_records"] == MANIFEST["lineage"]["count"] == 5
     ids = [r["lineage_id"] for r in fresh.conn.execute("SELECT lineage_id FROM lineage_records ORDER BY lineage_id")]
@@ -704,7 +706,7 @@ def test_r6_the_column_is_answered_for_at_cid_31():
     entries = [e for e in ANSWERED_COLUMNS["lineage_records"] if e[1] == "identity_mechanism"]
     print(f"\nR6 ({sys.platform}) answered-for: {entries}")
     assert entries == [(31, "identity_mechanism", "TEXT", 0, None, 0)]
-    assert max(e[0] for e in ANSWERED_COLUMNS["lineage_records"]) == 34      # 31 was the last at W4; W6 added 32 and 33, CL-3 34
+    assert max(e[0] for e in ANSWERED_COLUMNS["lineage_records"]) == 36      # 31 was the last at W4; W6 added 32 and 33, CL-3 34, UI-0 35, UI-1 36
     check_table_layer2("lineage_records")
     from tests.test_scope_recorded import W4_REASON
     src = (ROOT / "tests" / "test_scope_recorded.py").read_text(encoding="utf-8").splitlines()
@@ -799,11 +801,11 @@ def test_r6_lineage_route_carries_the_field_unversioned(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# R7 — recall, contract version 2
+# R7 — recall, contract version 3 (2 when W4 wrote this; UI-0 binds the view to one level)
 # ---------------------------------------------------------------------------
 
-def test_r7_recall_rows_read_the_mechanism_at_contract_version_2(tmp_path, monkeypatch):
-    """R7. `GET /belief/{id}/recall` is contract version 2 and its per-person declaration says
+def test_r7_recall_rows_read_the_mechanism_at_contract_version_3(tmp_path, monkeypatch):
+    """R7. `GET /belief/{id}/recall` is contract version 3 and its per-person declaration says
     what each label means; a record written `proxy` gives a row labelled `proxy`, one written
     without gives `asserted` — the label reads the record (version 1 printed `asserted` on every
     row).
@@ -814,7 +816,7 @@ def test_r7_recall_rows_read_the_mechanism_at_contract_version_2(tmp_path, monke
                         granularity=Granularity.TOPIC, source="wikidata")
     empty = client.get(f"/belief/{bid}/recall", headers=H).json()
     print(f"\nR7 ({sys.platform}) route contract v{empty['contract_version']}; per_person {empty['per_person']}")
-    assert empty["contract_version"] == 2
+    assert empty["contract_version"] == 3
     decl = empty["per_person"]
     assert decl["declared"] is True and decl["field"] == "accountable"
     assert set(decl["labels"]) == {"asserted", "proxy"}
@@ -834,7 +836,7 @@ def test_r7_recall_rows_read_the_mechanism_at_contract_version_2(tmp_path, monke
 
 
 def test_r7_mcp_nexus_recall_is_the_same_contract(mcp_rt):
-    """R7 (MCP). `nexus_recall` returns the recall contract too: version 2 and the declaration
+    """R7 (MCP). `nexus_recall` returns the recall contract too: version 3 and the declaration
     the HTTP route gives, over the same store, row for row; its own record is labelled
     `asserted` (an MCP record carries no mechanism: R5).
 
@@ -847,7 +849,7 @@ def test_r7_mcp_nexus_recall_is_the_same_contract(mcp_rt):
     route = TestClient(create_app(http)).get(f"/belief/{bid}/recall", headers=H).json()
     print(f"\nR7 ({sys.platform}) nexus_recall contract v{res['contract_version']}, route v{route['contract_version']}; "
           f"labels {[r['identity_label'] for r in res['records']]}")
-    assert res["contract_version"] == route["contract_version"] == 2
+    assert res["contract_version"] == route["contract_version"] == 3
     assert res["per_person"] == route["per_person"] and res["records"] == route["records"]
     assert [r["identity_label"] for r in res["records"]] == ["asserted"] and res["total"] == 1
 
@@ -858,8 +860,8 @@ def _section(text: str, start: str, end: str) -> str:
     return text[i:j if j != -1 else len(text)]
 
 
-def test_r7_the_documents_state_version_2_and_both_labels():
-    """R7. Where version 1 was stated, version 2 is: CLAUDE.md's advice-recall paragraph, the
+def test_r7_the_documents_state_version_3_and_both_labels():
+    """R7. Where version 1 was stated, version 3 is: CLAUDE.md's advice-recall paragraph, the
     integration reference's §4.3b (prose and example payload) in both its forms; each names
     `proxy` beside `asserted`, and none still says the label is always `asserted`. The ratchet's
     per-person classification of the route names both labels too.
@@ -873,14 +875,14 @@ def test_r7_the_documents_state_version_2_and_both_labels():
     html = (ROOT / "docs" / "INTEGRATION_REFERENCE.html").read_text(encoding="utf-8")
     html_recall = _section(html, '<span class="path">/belief/{belief_id}/recall</span>', '<div class="endpoint">')
     print(f"\nR7 ({sys.platform}) docs/CONTRACTS.md states version {m.group(1) if m else None}")
-    assert m and m.group(1) == "2"
+    assert m and m.group(1) == "3"
     advice = _section(claude, "**Advice recall", "**Classification and the just-culture line.**")
     culture = _section(claude, "**Classification and the just-culture line.**", "Two derived guards hold the line")
     assert "`proxy`" in culture and "`asserted`" in culture
     assert "contract version 1" not in advice
     for name, text in (("INTEGRATION_REFERENCE.md", md_recall), ("INTEGRATION_REFERENCE.html", html_recall)):
-        assert "contract_version: 2" in text and '"contract_version": 2' in text, name
-        assert "contract_version: 1" not in text and '"contract_version": 1' not in text, name
+        assert "contract_version: 3" in text and '"contract_version": 3' in text, name
+        assert not any(f"contract_version{q}: {v}" in text for q in ("", '"') for v in (1, 2)), name
         assert "proxy" in text and "always <code>asserted</code>" not in text and "always `asserted`" not in text, name
     assert "proxy" in PER_PERSON_ROWS["/belief/{belief_id}/recall"]
 

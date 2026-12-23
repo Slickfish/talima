@@ -121,7 +121,7 @@ def page(live_server):
         pg = browser.new_page()
         pg.errors = []                                   # type: ignore[attr-defined]
         pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-        pg.goto(live_server + "/", wait_until="load")
+        pg.goto(live_server + "/legacy", wait_until="load")     # Amendment 14: the console with the expander
         yield pg
         browser.close()
 

@@ -16,9 +16,10 @@ WHAT IS HELD HERE
         `org.opencontainers.image.source` label, and the seeder's User-Agent contact, read by AST from
         backend/kb/seeder.py.
     P3  `.github/workflows/release.yml`, held two ways.
-        THE TEXT. The file is the one reviewed on 24 November: WORKFLOW_SHA256 is its SHA-256, line ends aside
-        (CRLF and a lone CR are read as LF, as Python reads a text file, so a checkout with CRLF ends holds). Any
-        other edit to the workflow fails here until that constant is edited too: a recorded decision each time,
+        THE TEXT. The file is the one last reviewed on 22 December, for UI-0's step in the audit job (npm's audit
+        of the console's shipped packages, and their SBOM): WORKFLOW_SHA256 is its SHA-256, line ends aside (CRLF
+        and a lone CR are read as LF, as Python reads a text file, so a checkout with CRLF ends holds). Any other
+        edit to the workflow fails here until that constant is edited too: a recorded decision each time,
         and the price is meant. This is what holds the workflow. Three reviews each passed altered workflows
         through the check of its day (a reading for the naming expression; a reading of docker's spellings; an
         allow-list of commands), and no reading is offered as the holder again.
@@ -104,7 +105,7 @@ CONTACT = re.compile(r"\((https?://[^;)]+); ")
 # --- the release workflow: its text, and what was read off it ---------------------------------------------------
 WORKFLOW = ".github/workflows/release.yml"
 # edited for Ruling 18, 20 December: a tag whose suffix begins with dryrun is a dry run
-WORKFLOW_SHA256 = "2b7f68ac39ec998f6201205adaaa8d858441ed67ff5853b6e5c53a5cb6915ec7"
+WORKFLOW_SHA256 = "b92952e647cb4f4d8f5dfe73cef48b85cfbfdf02590b14adaa7da4034c6b9f7c"
 FROM_THE_REPOSITORY = "${{ github.repository }}"
 LOWERED = "tr '[:upper:]' '[:lower:]'"
 READS = 'image=$(echo "ghcr.io/' + FROM_THE_REPOSITORY + '" | ' + LOWERED + ")"

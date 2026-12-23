@@ -1,5 +1,54 @@
 # CHANGELOG
 
+## 1.3.0
+
+- **A new console, at `/`.** It is an application of its own, built from `console/` with every dependency pinned and
+  hashed; the instance serves it, it loads nothing from any other host, its build can be reproduced, and it carries
+  its SBOM. Ask is its first page: a question with its classification, work unit and accountable person, the answer,
+  and what the instance proposes, each confirmed on its own card. The console `/` served until now is at `/legacy`,
+  unchanged, and still has the graph, seeding, the model override and the gauges. A bookmark to `/` opens the new one.
+  It has no control for a file: what is in one has never been given to a model, on either page.
+- **Traces: any record, and what the model was shown.** `/trace` searches and narrows the records
+  (`GET /lineage/search`: newest first, at most 1,000 read for one request, and by no person) and opens one: its
+  question, its sources with what became of each since, what stands out (a superseded source, an answer whose every
+  source from memory was made out of the instance's own earlier turns, a source shown at prominence 0.00, a search
+  result withheld), and the request as it was kept, by part and whole. `GET /lineage/{id}/request` gives that request with its check
+  against the record's `request_hash`, or says why none was kept, and what the kept bytes do not cover: for an MCP
+  client's turn they are the block NEXUS handed it, and for a relayed request the one the application sent. The page
+  computes the hash again in the browser. A character that shows nothing or turns the text around it is drawn as its
+  code. An answer is reviewed, and its evidence made, on the same page.
+- **Classification and source reliability, recorded.** A request may declare one of the PSPF's six markings, and a
+  source may be admitted with one and with a grade of its reliability. A record takes the highest marking of what the
+  model was shown, and seals it; a source marked later takes the records it was shown in to that level in every view,
+  and changes nothing sealed. Nothing declared is not a level and is shown as not declared; an instance where nothing
+  is marked answers as it did, but for the two readings put right below.
+- **A view is bound to one level.** Once an instance holds several markings (not declared counts as one), a list
+  refuses to mix them (`409 mixed_classification`, naming the levels) until it is asked for one with
+  `classification=`; what cannot be split by level, the association graph first, is refused or says what it
+  withholds. A turn below the highest level the instance has carried is given nothing of that graph: no association
+  row, no name of another turn's, no citation forecast, and not the model it would choose. This is a rule about one screen and not access control:
+  anyone with the token reads every level, and some traces of a higher turn remain in a lower one
+  (`docs/CONTRACTS.md` names those that are known). Where they matter, run one instance for each level.
+- **What the reference gateway withheld is on the record** (`reference_gateway`: how many results, by which rule, and
+  the rank of each withheld), sealed. Until now it was on the turn's stream alone.
+- **Two readings put right.** An error of the model's server is told as one. Until now Ollama's (a model that is not
+  there, a server that failed) was the answer: read for claims, kept in the conversation and recorded as what the
+  model said; and an error inside a stream that had begun, any provider's, was dropped. Now the answer is empty; the
+  stream and `done` tell the error to whoever asked, and the record says that there was one, and not its words, which
+  can repeat the question. An error that ends a part of an answer fails the turn by name, and an error status of
+  LM Studio, OpenAI or Anthropic fails it as before, with no record. A record made before 1.3.0 of a question that
+  met such an error keeps the error as its answer, and Traces shows it as one: nothing in that record tells them apart.
+  `NEXUS_REPLY_SEPARATION=off` does as before. And a supersede that named an answer, and no claim, replaced
+  nothing for `GET /kb/as-of` and was left out of `/cortex/stats.recall.superseded_claims`; it is now about the claims
+  that answer counted for (`held_superseded`).
+- **Pillow's one advisory is answered, not fixed** (CVE-2026-137940, a crash in its `ImageMath`; no fixed version is
+  published). llama-index-core requires Pillow, and nothing in the image but Pillow itself names that module, which
+  `tests/test_w16_release_audit.py` holds. The release's audit refuses it again once a fixed version is published. The
+  same applies to v1.2.0, which carries the same Pillow.
+- **Contracts.** The recall and as-of reads are version 3 and MCP's contract is version 6, for the marking and the
+  one-level rule; `done` stays version 6. There are thirty-two gated reads, the newest the kept request and the record
+  search. Every record written before this release verifies unchanged.
+
 ## 1.2.0
 
 - **A hosted service does not start in token mode.** Each service of the `hosted` compose profile carries a

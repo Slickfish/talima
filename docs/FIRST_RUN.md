@@ -45,8 +45,9 @@ result: every check passed (exit 0)
 ```
 
 It runs the same checks, says learning is `frozen` (every new instance starts frozen), and serves on
-http://127.0.0.1:8000. Leave it running and use a second terminal. Open http://127.0.0.1:8000 in a browser: the
-first time the page needs a token, the server prints one in its own terminal:
+http://127.0.0.1:8000. Leave it running and use a second terminal. Open http://127.0.0.1:8000 in a browser for the
+console: its first page is where you ask, and Traces is where you open what an answer rested on. The first time the
+page needs a token, the server prints one in its own terminal:
 
 ```
 NEXUS_API_TOKEN not set. Generated session token:
@@ -84,6 +85,8 @@ data: {"turn": 1, "tokens": 1, "lineage_id": "3b13f97c-b1ac-4fda-a0db-becb2a0fc2
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/lineage/3b13f97c-b1ac-4fda-a0db-becb2a0fc247
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/lineage/verify
 ```
+
+The console's Traces page shows the same record, with the request the model was sent, byte for byte.
 
 The first returns the record: what the model was shown, which claims the answer cited, the hashes of the question
 and the answer, who asked, and whether NEXUS was learning. Who asked is empty here: a request names its person
@@ -286,7 +289,8 @@ Run that way, unset those variables yourself, and set `NEXUS_LEARNING=frozen` un
 > and in token mode refuses any host that is not loopback (exit 2). Launched by uvicorn directly, as above, no bind
 > is checked: the rule is `start.py`'s.
 
-Open http://localhost:8000 for the console; http://localhost:8000/memory is the memory view.
+Open http://localhost:8000 for the console; http://localhost:8000/memory is the memory view, and
+http://localhost:8000/legacy is the console before this one, which still has the graph, seeding and the model override.
 
 ## 12. Check it works
 

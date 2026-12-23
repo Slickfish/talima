@@ -45,7 +45,7 @@ from backend.kb.granularity import Granularity
 from backend.kb.recalibration import Envelope, RecalibrationStore
 from backend.kb.tiered_store import TripleStore, classify
 from backend.memory.chain import NexusArchiveChain
-from backend.memory.lineage import LineageStore, verify_sealed_lineage
+from backend.memory.lineage import RECALL_CONTRACT_VERSION, LineageStore, verify_sealed_lineage
 from backend.server import create_app, create_services
 from tests._tracked import tracked_backend
 from tests.fixtures.advice_recall_fixture import (EXPECTED_CITED_COUNT, EXPECTED_RECALL_COUNT,
@@ -64,7 +64,10 @@ RECALL_PATH = "/belief/{belief_id}/recall"
 # `identity_mechanism` (`asserted` | `proxy`) where version 1 printed the
 # literal `asserted` on every row, and `per_person` says what each label
 # means. The keys did not change, so the version-1 sets stay defined
-# (tests/test_ls_learning_state.py reads the row keys by that name).
+# (tests/test_ls_learning_state.py reads the row keys by that name). Version 3
+# (UI-0): the recall is bound to one level, and says which and what others its
+# set holds; `claim_withheld` joins them on a view below the claim's marking,
+# where `claim` is null (tests/test_ui0_one_level.py). The rows did not change.
 RECALL_RESPONSE_KEYS_V1 = frozenset({
     "belief_id", "resolved", "claim", "records", "total", "limit", "offset", "sorted_by",
     "read_from", "per_person", "note", "contract_version"})
@@ -73,6 +76,7 @@ RECALL_ROW_KEYS_V1 = frozenset({
     "weight_at_injection", "cited", "tier_at_injection", "response_hash", "sealed_block"})
 RECALL_RESPONSE_KEYS_V2 = RECALL_RESPONSE_KEYS_V1
 RECALL_ROW_KEYS_V2 = RECALL_ROW_KEYS_V1
+RECALL_RESPONSE_KEYS_V3 = RECALL_RESPONSE_KEYS_V2 | {"classification", "other_levels"}
 RECALL_IDENTITY_LABELS_V2 = frozenset({"asserted", "proxy"})
 
 
@@ -420,7 +424,8 @@ def test_recall_response_shape_pinned(fx, tmp_path):
     """The recall response is a contract, and a change to it is a version bump."""
     _svc, client = _client(fx, tmp_path)
     got = client.get(f"/belief/{fx.rev3}/recall?limit=3&offset=2", headers=H).json()
-    assert set(got) == RECALL_RESPONSE_KEYS_V2 and got["contract_version"] == 2
+    assert set(got) == RECALL_RESPONSE_KEYS_V3 and got["contract_version"] == RECALL_CONTRACT_VERSION == 3
+    assert (got["classification"], got["other_levels"]) == ("not declared", [])
     assert all(set(r) == RECALL_ROW_KEYS_V2 for r in got["records"])
     assert {r["identity_label"] for r in got["records"]} <= RECALL_IDENTITY_LABELS_V2
     assert set(got["per_person"]["labels"]) == RECALL_IDENTITY_LABELS_V2

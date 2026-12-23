@@ -71,6 +71,9 @@ WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 DELIBERATELY_OPEN = frozenset({
     "/",                    # ui shell
     "/memory",              # ui shell
+    "/trace", "/recalls",   # ui shell: the enterprise console's page at its other two addresses (Amendment 14)
+    "/legacy",              # ui shell: the Phase 8 console, as `/` served it before Amendment 14
+    "/app/assets/{asset}",  # the console's built script and stylesheet, by name: nothing from the store
     "/healthz", "/health",  # status
     "/identity",            # W9 (D3): the instance's public key; a stranger checks a credential with it, no token
     "/identity/signed-action",  # W10b (D10, Ruling 8): its caller received a signed request and holds no token
@@ -107,6 +110,9 @@ PER_PERSON_ROWS: dict[str, str] = {
         "identity_mechanism (W4): `asserted` (recorded, never authenticated) or "
         "`proxy` (a loopback identity proxy authenticated the person, NEXUS did "
         "not); gated like /lineage/*"),
+    "/lineage/{lineage_id}/request": (
+        "the one record's `accountable` as recorded, labelled by its `identity_mechanism` "
+        "(UI-1); one record asked for by id, never a list; gated like /lineage/*"),
     # B-40 — the work/authority clause: governed acts are attributable to
     # their actor by construction, and surfaces over them are declared
     # per-person and gated. These two are AUTHORITY surfaces (served by the

@@ -444,12 +444,23 @@ jobs:
             --pip-audit "$RUNNER_TEMP/tools/bin/pip-audit" \
             --audit-out "audit/nexus-$RELEASE_TAG-image.pip-audit.json" \
             --sbom "audit/nexus-$RELEASE_TAG-image.cdx.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Amendment 14 (UI-0) — the console the image serves is built from console/package-lock.json, and only its
+      # shipped packages reach a browser: they are audited here as the image's are (an advisory refuses, and the
+      # release waits), and the build's own SBOM (frontend/app/sbom.cdx.json) ships beside the image's. The npm is
+      # the runner's own: it reads the lockfile and asks the registry, and installs nothing.
+      - name: Audit the console's shipped packages, and keep its SBOM beside the image's
+        working-directory: console
+        run: |
+          npm audit --package-lock-only --omit=dev --json > "../audit/nexus-$RELEASE_TAG-console.npm-audit.json"
+          cp ../frontend/app/sbom.cdx.json "../audit/nexus-$RELEASE_TAG-console.cdx.json"
       - uses: actions/upload-artifact@v4
         with:
           name: nexus-image-audit
           path: |
             audit/nexus-${{ env.RELEASE_TAG }}-image.cdx.json
             audit/nexus-${{ env.RELEASE_TAG }}-image.pip-audit.json
+            audit/nexus-${{ env.RELEASE_TAG }}-console.cdx.json
+            audit/nexus-${{ env.RELEASE_TAG }}-console.npm-audit.json
           retention-days: 7
 
   # W16 part 6d — every file the release will carry, attested (SLSA provenance) by GitHub's own action, in a job

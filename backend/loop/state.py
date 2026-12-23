@@ -23,12 +23,19 @@ class AssembledContext:
     # derivation can rebuild that section from the record alone. Empty under
     # the legacy render, which records its block by hash only.
     rendered_activation: tuple = ()
+    # UI-0 — every name the cortex section shows, under either render: the
+    # record's marking reads them.
+    names: tuple = ()
     # CL-0 (G4) — what the record's `context` block says of the two injection
     # settings when one is not at its default; None at both defaults.
     injection: "dict | None" = None
     # CL-3 — the learned components that dealt this retrieval's order
     # (`{kind: version}`), for the record to name; None when none did.
     learned: "dict | None" = None
+    # UI-1 — what this turn itself lit: `activation` where every turn's words
+    # are the turn's to use, and below the highest level a turn has carried,
+    # the map of a graph that holds this turn alone. The router reads it.
+    own: object = None                # ActivationMap | None
 
     def has_dynamic_content(self) -> bool:
         return bool(self.block)
@@ -71,6 +78,12 @@ class NexusLoopState:
     # beside the messages, never on them; pruned to the history at every
     # assembly; a disagreement raises rather than relabels.
     history_carrier: tuple = field(default_factory=tuple)
+    # UI-0 — the highest marking of the turns whose text `messages` still
+    # carries. The next request sends those answers word for word (or tier 4's
+    # summary of them), so what the model is shown next is marked at least
+    # this high. None = none of them was marked. It rises and never falls
+    # within a session: nothing in the console empties the history.
+    history_classification: str | None = None
 
 
 def next_state(state: NexusLoopState, **updates) -> NexusLoopState:

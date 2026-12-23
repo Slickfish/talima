@@ -220,6 +220,8 @@ FROZEN_IDENTIFIERS = {
     'sha256:2ff08f3ae09c1824': 'mcp_surface',    # over NEXUS's block only (equal to context.hash); never the client's pr
     'sha256:36a6ba5f02eeb975': 'mcp_surface',    # the client reported this action and NEXUS did not see it happen; once 
     'sha256:397eb5ac13bf3339': 'mcp_surface',    # a turn split at the model call across a client's model: NEXUS returned
+    'sha256:7489edacb36f1918': 'mcp_surface',    # UI-0: what an mcp_block record's marking covers (the client's level, what NEXUS's block showed)
+    'sha256:24e0f645c5f3d6b6': 'mcp_surface',    # UI-0: what an intercepted record's marking covers (what NEXUS's block added)
     'sha256:53db4ee572f25d93': 'mcp_surface',    # NEXUS is a local, persistent memory with a sealed record. Use it in tw
     'sha256:6bcee8b234da5c2e': 'mcp_surface',    # actions are recorded only as a client reports them (nexus_record_actio
     'sha256:d8745aca39ab6ca8': 'mcp_surface',    # the client's model as the client named it (`client-reported:<name>`), 
@@ -554,7 +556,7 @@ FROZEN_IDENTIFIERS = {
     'sha256:8149c238f49bfc45': 'sql',    # () RETURNS trigger LANGUAGE plpgsql AS $nexus$ DECLARE mx bigint; nxt 
     'sha256:942a42ceff557e38': 'sql',    # () RETURNS trigger LANGUAGE plpgsql AS $nexus$ BEGIN IF NEW.rowid IS N
     'sha256:b77c336c22611ec9': 'sql',    # ; END IF; RETURN NEW; END $nexus$; CREATE OR REPLACE TRIGGER
-    'sha256:4adb72857e01f173': 'sql',    # CREATE TABLE IF NOT EXISTS lineage_records ( lineage_id TEXT PRIMARY K
+    'sha256:e888eaad8732eaad': 'sql',    # CREATE TABLE IF NOT EXISTS lineage_records ( lineage_id TEXT PRIMARY K
     # schema: store_name
     'nexus_autoinc__': 'store_name',
     'nexus_lower': 'store_name',
@@ -872,7 +874,9 @@ FROZEN_SITES = {
         'sha256 of the empty string: NEXUS sent no prompt, only the block it returned',
         "sha256 of the answer text as the client sent it — the client's claim, not NEXUS's observation",
         'sha256:2ff08f3ae09c1824',
+        'sha256:7489edacb36f1918',
         "NULL — the client's model ran outside NEXUS; the reason is in capture_notes (W0b)",
+        'sha256:24e0f645c5f3d6b6',
         'sha256:397eb5ac13bf3339',
         "the console's full turn: NEXUS ran the model and every field is NEXUS's own observation",
         "prompt_prefix_hash is not sha256('') on an mcp_block record (NEXUS sent no prompt)",
@@ -927,7 +931,7 @@ FROZEN_SITES = {
         'NexusArchiveChain | None',
     ),
     'backend/memory/lineage.py': (
-        'sha256:4adb72857e01f173',
+        'sha256:e888eaad8732eaad',
         'sha256:a88fad8aa706ddbd',
         'sha256:f0f005812f7682d9',
         'sha256:0801c63a1f9c7788',

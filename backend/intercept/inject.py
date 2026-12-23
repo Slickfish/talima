@@ -98,16 +98,16 @@ class Injector:
         self.services.retriever.plausibility = None       # CL-5 — no plausibility report there either
         self.owner = config.owner
 
-    async def apply(self, protocol: str, body: bytes) -> "tuple[bytes, dict | None, list, str | None]":
-        """(the bytes to forward, the record's `context`, its `injected`, a note): the harness's bytes and no
-        context when nothing is added."""
+    async def apply(self, protocol: str, body: bytes) -> "tuple[bytes, dict | None, list, str | None, str | None]":
+        """(the bytes to forward, the record's `context`, its `injected`, the marking of the names the block showed,
+        a note): the harness's bytes and no context when nothing is added."""
         try:
             doc = json.loads(body.decode("utf-8"))
             if not isinstance(doc, dict):
-                return body, None, [], "injection: the request is not a JSON object; nothing was added"
+                return body, None, [], None, "injection: the request is not a JSON object; nothing was added"
             question = question_of(doc)
             if not question:
-                return body, None, [], "injection: the request holds no user text; nothing was added"
+                return body, None, [], None, "injection: the request holds no user text; nothing was added"
             s = self.services
             handle = None
             async for frame, payload in prepare_turn(
@@ -118,20 +118,24 @@ class Injector:
                     handle = payload
             block = (handle.dynamic_block if handle is not None else "") or ""
             if not block.strip():
-                return body, None, [], "injection: retrieval found nothing; nothing was added"
+                return body, None, [], None, "injection: retrieval found nothing; nothing was added"
             forwarded = json.dumps(with_block(protocol, doc, OPEN + "\n" + block + "\n" + CLOSE), ensure_ascii=False,
                                    separators=(",", ":")).encode("utf-8")
             injected = [{"belief_id": rt.triple.id, "weight_at_injection": round(rt.score, 6),
-                         "tier_at_injection": rt.triple.tier, "cited": False} for rt in handle.hits]
+                         "tier_at_injection": rt.triple.tier, "cited": False,
+                         # UI-0 — the source's marking and grade as the model is given them, as on the console
+                         **((handle.source_marks or {}).get(rt.triple.id) or {})} for rt in handle.hits]
+            left_out = (handle.injection or {}).get("associations_withheld")             # UI-0 B4, as on the console
             context = {"render": render_version(), "hash": context_hash(block),
-                       "activation": [list(r) for r in handle.rendered_activation]}
-            return forwarded, context, injected, (
+                       "activation": [list(r) for r in handle.rendered_activation],
+                       **({"associations_withheld": left_out} if left_out else {})}
+            return forwarded, context, injected, handle.concept_marking, (
                 f"injection: a retrieval block of {len(injected)} claim(s) was added to the request as a system "
                 "block; request_hash is the harness's bytes, the exchange row's is what was sent; `cited` is not "
                 "tested here")
         except Exception as e:
             logger.warning("injection failed (%s); the harness's bytes are forwarded as they came", type(e).__name__)
-            return body, None, [], f"injection failed ({type(e).__name__}); nothing was added"
+            return body, None, [], None, f"injection failed ({type(e).__name__}); nothing was added"
 
     def close(self) -> None:
         for name in ("store", "lineage", "archive_chain"):

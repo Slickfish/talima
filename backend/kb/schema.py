@@ -24,11 +24,13 @@ import json
 import logging
 from pathlib import Path
 
-# W10c — the record's own tables (held commitments, governed actions, record tombstones), the tombstone's
-# hashed body and the one canonical hash live in `backend/memory/record_schema.py`, so that a recorder with
-# no memory engine opens a lineage store without loading this module; the names here are the same objects.
+# W10c — the record's own tables (held commitments, governed actions, record tombstones, and UI-0's two that put
+# a record at the level its sources are at), the tombstone's hashed body and the one canonical hash live in
+# `backend/memory/record_schema.py`, so that a recorder with no memory engine opens a lineage store without
+# loading this module; the names here are the same objects.
 from backend.memory.record_schema import (ACTION_RECORDS_DDL, HELD_COMMITMENTS_DDL, RECORD_TOMBSTONES_DDL,
-                                          canonical_hash, record_tombstone_body, record_tombstone_hash)
+                                          RECORDS_RAISED_DDL, SOURCE_MARKS_DDL, canonical_hash, raise_records,
+                                          record_tombstone_body, record_tombstone_hash)
 from backend.store import Database, StoreTarget, as_database, connect as store_connect
 
 logger = logging.getLogger("nexus.kb.schema")
@@ -183,6 +185,18 @@ CREATE TABLE IF NOT EXISTS triple_work_unit (
 );
 CREATE INDEX IF NOT EXISTS idx_twu_unit ON triple_work_unit(work_unit_id);
 CREATE INDEX IF NOT EXISTS idx_work_unit_session ON work_unit(session_id);
+"""
+
+# UI-0 B4 — every level a turn here has carried, "not declared" as one of them,
+# each once and never removed. The association graph keeps a turn's words and
+# not the turn, so the level is kept before the words are: a turn whose model
+# was down, whose record could not be written or whose MCP client never sent
+# an answer has left its words there all the same, and a restart forgets none.
+TURN_LEVELS_DDL = """
+CREATE TABLE IF NOT EXISTS turn_levels (
+    level  TEXT NOT NULL PRIMARY KEY CHECK (level IN ('UNOFFICIAL', 'OFFICIAL', 'OFFICIAL: Sensitive',
+                                                      'PROTECTED', 'SECRET', 'TOP SECRET', 'not declared'))
+);
 """
 
 REFUSED_REQUESTS_DDL = """
@@ -363,6 +377,9 @@ def connect(db_path: "Path | str | StoreTarget" = DEFAULT_DB) -> Database:
     conn = store_connect(db_path)
     conn.executescript(SCHEMA_SQL)
     conn.executescript(ARCHIVAL_EVENTS_DDL)      # AL — additive, re-runnable
+    conn.executescript(SOURCE_MARKS_DDL)         # UI-0 — additive, re-runnable
+    conn.executescript(TURN_LEVELS_DDL)          # UI-0 B4 — additive, re-runnable
+    conn.executescript(RECORDS_RAISED_DDL)       # UI-0 B4 — additive, re-runnable
     migrate(conn)
     conn.commit()
     return conn

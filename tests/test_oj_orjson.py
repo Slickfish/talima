@@ -343,7 +343,8 @@ def test_oj4_the_dry_runs_four_are_accepted_with_their_answers_and_refused_witho
     recorded = json.loads(FIXTURE.read_text(encoding="utf-8"))
     audit = {"dependencies": [*recorded["dependencies"], dep("orjson", "3.13.0", *(vuln(*ids) for ids in DRY_RUN_FOUR))]}
     frozen = "".join(f"{d['name']}=={d['version']}\n" for d in audit["dependencies"])
-    code, said = decide(script, audit, frozen=frozen, answered=answers())
+    answered = [a for a in answers() if a["package"] in ("chromadb", "orjson")]       # that audit's; Pillow's came later
+    code, said = decide(script, audit, frozen=frozen, answered=answered)
     print(f"\nOJ4 ({sys.platform}) with the answers: exit {code}; {said.splitlines()[-1]}")
     assert code == 0 and said.count("answered  orjson 3.13.0") == 4 and "no longer reported" not in said, said
     held = [a for a in answers() if a["package"] == "orjson"]
@@ -732,7 +733,14 @@ def test_oj7_witness_the_true_sentence_is_no_denial():
 
 NOTES = ROOT / "run" / "releases" / "v1.2.0.md"
 CHANGELOG = ROOT / "CHANGELOG.md"
-MAPPING = ROOT / "docs" / "SECURITY_MAPPING.md"
+# The one line of v1.2.0's generated section that says orjson, as that release wrote it from docs/SECURITY_MAPPING.md.
+# The page has moved on since (Ruling 23), and the notes of a release that is out have not.
+GENERATED_PINNED = (
+    "- **Patch applications: Eight advisories ship answered, not fixed** (declared). Eight advisories ship answered and "
+    "not fixed, because no fixed version exists: four in chromadb, all in Chroma's HTTP server, which NEXUS never "
+    "starts, and four in orjson, all in its `loads` and `dumps`, which chromadb and FastAPI import and nothing NEXUS "
+    "runs calls."
+)
 
 # Word for word, as the operator ruled it and as v1.1.0 was (the delta check's must-fix 1): a substring check passed
 # each fact negated (must-fix 3), so the text is pinned whole. Wrapping is free; every word and mark is not.
@@ -790,17 +798,15 @@ def held_notes() -> "str | None":
 
 def oj8_assert(notes: "str | None", changelog: str, answers: list) -> None:
     """v1.2.0's notes (None: a tree that keeps none) and the CHANGELOG's 1.2.0 hold the pinned text once each, and say
-    orjson nowhere else but the section the release writes from docs/SECURITY_MAPPING.md; each answer's test and one
-    of its ids are pinned."""
-    from scripts import security_notes as sn
+    orjson nowhere else but the one line of the section that release wrote from docs/SECURITY_MAPPING.md, pinned too;
+    each answer's test and one of its ids are pinned."""
     held, logged = ([] if notes is None else blocks(notes)), under("## 1.2.0", blocks(changelog))
-    generated = blocks(sn.render(MAPPING.read_text(encoding="utf-8")))
     problems = [f"the notes hold {held.count(p)} of the pinned paragraph {p[:60]!r}" for p in NOTES_PINNED
                 if notes is not None and held.count(p) != 1]
     problems += [f"the CHANGELOG's 1.2.0 holds {logged.count(CHANGELOG_PINNED)} of the pinned bullet"] * (
         logged.count(CHANGELOG_PINNED) != 1)
     problems += [f"the notes say orjson outside the pin and the generated section: {b[:100]!r}" for b in held
-                 if "orjson" in b.lower() and b not in NOTES_PINNED and b not in generated]
+                 if "orjson" in b.lower() and b not in (*NOTES_PINNED, GENERATED_PINNED)]
     problems += [f"the CHANGELOG's 1.2.0 says orjson outside the pinned bullet: {b[:100]!r}" for b in logged
                  if "orjson" in b.lower() and b != CHANGELOG_PINNED]
     problems += [f"the pin names {a['ids'][0]} by none of its ids" for a in answers

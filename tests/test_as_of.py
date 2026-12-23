@@ -2,14 +2,15 @@
 
 THE PREDICATE (S1.2): a claim is held at D if it was first admitted on or
 before D, and, reading its archival events up to D in order, its last event
-is not an archival; a claim whose supersede act is dated on or before D is
-held and superseded.
+is not an archival; a claim whose supersede act, at the view's level or below,
+is dated on or before D is held and superseded.
 
 T1   six dates return the sets written before the test ran
 T1c  a predicate that treats archived-ever as archived-at-D fails T1 on D5 and D6
 T1d  re-assertion does not move the first admission
 AS-1b a bare date and a naive instant are refused by name; the ledger's
      from-date is stated and its empty case declared; contract version 2
+UI-0 one level at a time (tests/test_ui0_one_level.py); contract version 3
 T2   before the earliest admission: empty with a declared reason
 T3   the route calls no projection (the forbidden set is DERIVED from the
      prominence closure in tiered_store); T3c a planted route reaching it
@@ -61,11 +62,13 @@ TOKEN = "as-of-token"
 H = {"Authorization": f"Bearer {TOKEN}"}
 
 # T5 — the pinned response shape. Version 1 (AS-1); version 2 (AS-1b) adds the
-# ledger's from-date and its reason. A change here is a version bump.
+# ledger's from-date and its reason; version 3 (UI-0) the level the view is bound
+# to and the levels it is not showing. A change here is a version bump.
 AS_OF_RESPONSE_KEYS_V1 = frozenset({
     "as_of", "claims", "total", "limit", "offset", "sorted_by", "filters", "earliest_admitted_at",
     "reason", "predicate", "read_from", "note", "contract_version"})
 AS_OF_RESPONSE_KEYS_V2 = AS_OF_RESPONSE_KEYS_V1 | {"archival_ledger_from", "archival_ledger_reason"}
+AS_OF_RESPONSE_KEYS_V3 = AS_OF_RESPONSE_KEYS_V2 | {"classification", "other_levels"}
 AS_OF_ROW_KEYS_V1 = frozenset({
     "belief_id", "subject", "relation", "object", "source", "source_class", "admitted_at",
     "admitted_at_iso", "status_at", "superseded_at", "superseded_at_iso", "archival_at_d"})
@@ -406,7 +409,8 @@ def test_as_of_route_classified_and_versioned(fx, tmp_path):
     assert ROUTE in {p for _m, p in derive_routes(client.app)}
     assert ROUTE not in DELIBERATELY_OPEN
     got = client.get(ROUTE, params={"date": end_of(D5), "limit": 4, "offset": 2}, headers=H).json()
-    assert set(got) == AS_OF_RESPONSE_KEYS_V2 and got["contract_version"] == CONTRACT_VERSION == 2
+    assert set(got) == AS_OF_RESPONSE_KEYS_V3 and got["contract_version"] == CONTRACT_VERSION == 3
+    assert got["classification"] == "not declared" and got["other_levels"] == []
     assert all(set(r) == AS_OF_ROW_KEYS_V1 for r in got["claims"])
     assert got["total"] == 9 and len(got["claims"]) == 4 and got["offset"] == 2
     assert got["note"] == FIXED_SENTENCE + " " + ledger_sentence(got["archival_ledger_from"])
@@ -425,6 +429,7 @@ def test_as_of_route_classified_and_versioned(fx, tmp_path):
         assert ROUTE in text and "Transaction time only" in text, doc
         assert f"contract_version: {CONTRACT_VERSION}" in text, f"{doc} does not pin the as-of version"
         assert FIXED_SENTENCE in text, f"{doc}: the fixed sentence is not verbatim"
+        assert PREDICATE in text, f"{doc}: the predicate is not verbatim"
     # The existing total-classification guard, exercised on a planted open read.
     planted = FastAPI()
 

@@ -113,7 +113,7 @@ def page(served):
         pg.on("pageerror", lambda e: pg.errors.append(str(e)))
         pg.on("request", lambda r: pg.posted.append((r.url, r.post_data_json))
               if r.method == "POST" and urllib.parse.urlsplit(r.url).path == questions.ENDPOINT else None)
-        pg.goto(served["url"] + "/", wait_until="load")
+        pg.goto(served["url"] + "/legacy", wait_until="load")   # Amendment 14: the console CL-2 drew in
         yield pg
         browser.close()
 

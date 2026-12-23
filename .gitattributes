@@ -33,3 +33,7 @@ tests/fixtures/v1_1/** -text
 # they are kept exactly as committed. (The test that reads the hashes reads each mark as git's index holds it, so
 # a checkout's line ends do not change what it reads, and a mark committed with CRLF is named.)
 docs/brand/*.svg -text
+
+# Amendment 14 (UI-0): the console's build is committed and checked by rebuilding it from console/ (A6), byte for
+# byte; no checkout may rewrite its line ends, or the served page and the rebuild would differ on Windows.
+frontend/app/** -text

@@ -540,6 +540,12 @@ def _ddl_for(table: str) -> str:
         return _lineage_mod.SCHEMA_SQL
     if table == "work_unit_events":
         return _schema.WORK_UNIT_EVENTS_DDL
+    if table == "source_marks":
+        return _schema.SOURCE_MARKS_DDL
+    if table == "turn_levels":
+        return _schema.TURN_LEVELS_DDL
+    if table == "records_raised":
+        return _schema.RECORDS_RAISED_DDL
     return _schema.WORK_UNIT_DDL
 
 
@@ -617,6 +623,30 @@ ANSWERED_COLUMNS = {
         (32, "envelope_version",    "TEXT",    0, None,        0),   # W6 — the recalibration envelope in force at the write; NULL under the compiled default and on every record before W6; sealed when present; W6
         (33, "forecast",            "TEXT",    0, None,        0),   # W6 — the citation forecast's turn-level score as canonical JSON; NULL when no forecast ran; sealed when present; W6
         (34, "learned_components",  "TEXT",    0, None,        0),   # CL-3 — the learned components that dealt the turn's retrieval order, as canonical JSON {kind: version}; NULL when none was applied (nothing installed, the switch off, every earlier record); sealed when present; CL-3 (rule 3: the record names what learned)
+        (35, "classification",      "TEXT",    0, None,        0),   # UI-0 — the highest protective marking of what the model was shown (the request, its sources, its history); NULL = not declared, never a default level; sealed when present; UI-0
+        (36, "reference_gateway",   "TEXT",    0, None,        0),   # UI-1 — the reference gateway's verdicts on the turn's search results as canonical JSON (counts, and the rank and rules of each one withheld; no text, no address); NULL when it was off or judged nothing; sealed when present; UI-1
+    }),
+    # UI-0 — what a source was admitted with, beside the claim: append-only, one writer (`add()`), in the claim's
+    # own transaction. Not a column on `triples`, so nothing about the claim row is decided here (OQ-12).
+    "source_marks": frozenset({
+        (0, "id",             "INTEGER", 0, None, 1),            # UI-0 — the order the marks were written in
+        (1, "triple_id",      "INTEGER", 1, None, 0),            # UI-0 — the row add() returned
+        (2, "ts",             "REAL",    1, None, 0),            # UI-0 — when it was declared
+        (3, "classification", "TEXT",    0, None, 0),            # UI-0 — a level of the closed vocabulary (a CHECK holds it); NULL = none declared
+        (4, "reliability",    "TEXT",    0, None, 0),            # UI-0 — the caller's grade, as supplied; NULL = not graded
+        (5, "route",          "TEXT",    1, None, 0),            # UI-0 — the door it came through; not who declared it
+        (6, "lineage_id",     "TEXT",    0, None, 0),            # UI-0 — the answer it was read out of, when it was
+    }),
+    # UI-0 — the levels turns here have carried, each kept before the turn's words reach the association graph, which
+    # keeps no turn. One column on purpose: which turn, and when, is the record's to say, where a record was left.
+    "turn_levels": frozenset({
+        (0, "level", "TEXT", 1, None, 1),                        # UI-0 — a level of the closed vocabulary or 'not declared' (a CHECK holds it)
+    }),
+    # UI-0 — the records whose sources were marked higher after they were sealed, and the level that puts each at now.
+    # Derived from `source_marks` and `lineage_injections`; the record's own row is never touched.
+    "records_raised": frozenset({
+        (0, "lineage_id", "TEXT", 1, None, 1),                   # UI-0 — the record; one row each
+        (1, "level",      "TEXT", 1, None, 0),                   # UI-0 — a level of the closed vocabulary (a CHECK holds it); it only rises
     }),
     # W0b — the replay capture's companions, kept beside the record and
     # verified by it (or keyed by a hash it seals). Never in the record's hash.
@@ -701,10 +731,11 @@ def test_phase1_companion_a_column_on_lineage_records_fails_layer2_until_answere
     # `record_scope` to `capture_notes`, W4 from `capture_notes` to
     # `identity_mechanism`, W6 from `identity_mechanism` to `forecast`, taking
     # the name this companion used to plant, `envelope_version`, for a real
-    # column, and CL-3 from `forecast` to `learned_components`; the anchor
-    # moved with it each time).
-    patched = _lineage_mod.SCHEMA_SQL.replace("    learned_components  TEXT\n",
-                                              "    learned_components  TEXT,\n    confirmation_ref TEXT\n")
+    # column, CL-3 from `forecast` to `learned_components`, UI-0 from
+    # `learned_components` to `classification`, and UI-1 from that to
+    # `reference_gateway`; the anchor moved with it each time).
+    patched = _lineage_mod.SCHEMA_SQL.replace("    reference_gateway   TEXT\n",
+                                              "    reference_gateway   TEXT,\n    confirmation_ref TEXT\n")
     assert patched != _lineage_mod.SCHEMA_SQL
     monkeypatch.setattr(_lineage_mod, "SCHEMA_SQL", patched)
     with pytest.raises(AssertionError) as e:

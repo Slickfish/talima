@@ -10,7 +10,9 @@ import re
 import time
 from dataclasses import dataclass
 
+from backend.classification import above, highest
 from backend.kb import learned_order
+from backend.kb.schema import SUBSTRATE_RELATIONS
 from backend.kb.tiered_store import (
     Triple, TripleStore, effective_prominence)
 
@@ -110,13 +112,15 @@ class Hits(list):
     """The retrieved rows, a list as before, with what CL-0's two settings did to this retrieval when one of them
     is not at its default: `withheld`, the candidates given no slot, by rule, and `unconfirmed`, the ids to show
     apart. And, CL-3, `learned`: the learned components that dealt this retrieval's order (`{kind: version}`),
-    None when none did. With nothing to say `retrieve` returns a plain list, as it always has."""
+    None when none did. And, UI-0 B4, `held_back`: how many association rows were left out because a turn at a higher
+    level may have made them. With nothing to say `retrieve` returns a plain list, as it always has."""
 
-    def __init__(self, rows=(), *, withheld=None, unconfirmed=frozenset(), learned=None):
+    def __init__(self, rows=(), *, withheld=None, unconfirmed=frozenset(), learned=None, held_back=0):
         super().__init__(rows)
         self.withheld = withheld
         self.unconfirmed = unconfirmed
         self.learned = learned
+        self.held_back = held_back
 
 
 class TripleRetriever:
@@ -142,7 +146,7 @@ class TripleRetriever:
         self.plausibility = None
 
     def _semantic_candidates(self, candidates: list, lexical_ids: set,
-                             query_embedding, top_k: int) -> dict:
+                             query_embedding, top_k: int, left_out: tuple = ()) -> dict:
         """Append semantically-similar live beliefs to `candidates` in place.
 
         Returns {triple_id: cosine} for everything the channel touched,
@@ -165,7 +169,8 @@ class TripleRetriever:
             # Ask for the quota PLUS what the lexical channel already has, so a
             # pool dominated by rows both channels agree on still yields new ones.
             hits = self.semantic.search(query_embedding,
-                                        k=slots + len(lexical_ids))
+                                        k=slots + len(lexical_ids),
+                                        exclude_relations=left_out)
         except Exception:
             logger.debug("[retrieve-diag] semantic channel failed", exc_info=True)
             return {}
@@ -190,7 +195,7 @@ class TripleRetriever:
                      len(hits), added, slots)
         return sims
 
-    def _trail_candidates(self, candidates: list, existing_ids: set) -> set:
+    def _trail_candidates(self, candidates: list, existing_ids: set, left_out: tuple = ()) -> set:
         """Packet AB — the third recall channel: relation trails.
 
         For each candidate already in the pool whose relation has an ACTIVE
@@ -224,7 +229,7 @@ class TripleRetriever:
             linked = active.get(t.relation)
             if not linked:
                 continue
-            for rel_b in sorted(linked):
+            for rel_b in sorted(set(linked).difference(left_out)):
                 if len(added) >= slots:
                     break
                 for sib in self.store.search_subject_relation(
@@ -239,8 +244,14 @@ class TripleRetriever:
                      len(added), slots)
         return added
 
+    def below(self, carried: "str | None") -> bool:
+        """UI-0 B4 — whether some turn here has carried a level above `carried`. The association graph, and the rows
+        written from it, then hold words and pairings which that turn made, and nothing says which: a turn at
+        `carried` is shown none of them, for its record would take no marking for what it was shown."""
+        return above(highest(self.store.turn_levels()), carried)
+
     def retrieve(self, query: str, *, top_k: int = 20,
-                 query_embedding=None) -> list[RetrievedTriple]:
+                 query_embedding=None, carried: "str | None" = None) -> list[RetrievedTriple]:
         """Union recall, unchanged ranking.
 
         `query_embedding` is passed IN rather than computed here. Embedding is
@@ -249,10 +260,19 @@ class TripleRetriever:
         sync-in-async. Making it an argument keeps the one call per turn in the
         async layer where it belongs, and keeps this function — and the whole
         test suite — free of outbound traffic (R.4).
+
+        `carried` (UI-0 B4) is the level the turn carries so far: `below`
+        the highest any turn has carried, it is given no association row, and
+        none takes a place from one of its claims: they are left out of each
+        channel's search, not of what the search has cut.
         """
         terms = extract_terms(query)
         logger.debug("[retrieve-diag] query=%r extracted_terms=%s", query, terms)
         candidates = self.store.search_terms(terms, limit=top_k * 4) if terms else []
+        left_out = SUBSTRATE_RELATIONS if self.below(carried) else ()
+        held_back = sum(t.relation in left_out for t in candidates)
+        if held_back:
+            candidates = self.store.search_terms(terms, limit=top_k * 4, exclude_relations=left_out)
         lexical_ids = {t.id for t in candidates}
         logger.debug("[retrieve-diag] candidates_count=%d (asked for top_k*4=%d)",
                      len(candidates), top_k * 4)
@@ -261,17 +281,17 @@ class TripleRetriever:
         # It ADDS candidates and does nothing else. Everything below this block
         # — the sort, the co-activation cap, the diagnostics — is untouched.
         semantic_sim = self._semantic_candidates(
-            candidates, lexical_ids, query_embedding, top_k)
+            candidates, lexical_ids, query_embedding, top_k, left_out)
 
         # ---- the third recall channel (Packet AB) --------------------------
         # Adds candidates and does nothing else, like the block above. At the
         # default NEXUS_TRAIL_SLOTS=0 it adds nothing and this line is free.
         trail_ids = self._trail_candidates(
-            candidates, lexical_ids | set(semantic_sim))
+            candidates, lexical_ids | set(semantic_sim), left_out)
 
         if not candidates:
             logger.debug("[retrieve-diag] no candidates — returning empty")
-            return []
+            return Hits(held_back=held_back) if held_back else []
 
         # Source breakdown of candidates
         from collections import Counter
@@ -388,8 +408,8 @@ class TripleRetriever:
                 logger.debug("[retrieve-diag]   dropped: tier=%d score=%.3f src=%s (%s %s %s)",
                              t.tier, rt.score, t.source, t.subject, t.relation, t.object)
 
-        if withheld is None and learned is None:
+        if withheld is None and learned is None and not held_back:
             return final
         return Hits(final, withheld=withheld,
                     unconfirmed=frozenset(rt.triple.id for rt in final) & unconfirmed,
-                    learned=learned)
+                    learned=learned, held_back=held_back)

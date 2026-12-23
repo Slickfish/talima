@@ -21,6 +21,10 @@ T6   hash continuity: the pre-C-38 fixture record recomputes unchanged (the LS
 T7   per-model keying: a model with no tag pair leaves content untouched, even
      with the literal text <think> in prose; a tag split across tokens is held
      back and never shown as answer text
+T8   an error the model's server answers with is told as one and never as an answer
+     (UI-1): declared on `done` and the record, nothing extracted, not in the next
+     turn's history; one that ends a part of an answer fails the turn by name;
+     under the rollback it is the answer, as before C-38
 S1.2 every consumer of the model's output text in run_turn, derived by AST,
      equals the answered-for set (a consumer the plan does not cover fails here)
 """
@@ -407,6 +411,7 @@ ANSWERED_CONSUMERS = {
     "carrier_entry",              # A's history carrier: the answer joins the history
     "len", "min",                 # the lengths and the window declaration
     "''.join",                    # the join of the chunks
+    "empty_answer_told",          # UI-1: why there is no answer, for the console; it takes the reason and no word of the reply
     "tuple",                      # the history tuple the answer joins (stage 7)
     "set",                        # prediction's fallback term set
 }
@@ -511,3 +516,186 @@ def test_t7_a_model_with_no_tag_pair_leaves_content_untouched_and_a_split_tag_is
     assert sep.feed("a < b") == [PB.ReplyChunk(PB.ANSWER, "a < b")]
     sep2 = PB.ReplySeparator(("<think>", "</think>"))
     assert sep2.feed("a <") == [PB.ReplyChunk(PB.ANSWER, "a ")] and sep2.flush() == [PB.ReplyChunk(PB.ANSWER, "<")]
+
+
+# ---------------------------------------------------------------------------
+# T8 — an error of the model's server is no answer
+# ---------------------------------------------------------------------------
+
+class _Daemon:
+    """`httpx.AsyncClient` before an Ollama that answers /api/chat with `status` and these lines, and nothing else."""
+
+    def __init__(self, status, *lines):
+        self.status_code, self.lines, self.asked = status, lines, []
+
+    def __call__(self, *a, **k):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return None
+
+    def stream(self, method, url, json=None):
+        self.asked.append(json)
+        return self
+
+    async def get(self, url, **k):
+        import httpx
+        raise httpx.ConnectError("only /api/chat is served here")
+
+    def raise_for_status(self):
+        import httpx
+        if self.status_code != 200:
+            raise httpx.HTTPStatusError(f"{self.status_code}", request=httpx.Request("POST", "http://models"), response=self)
+
+    async def aiter_lines(self):
+        for line in self.lines:
+            yield line if isinstance(line, str) else json.dumps(line)
+
+
+RUNNER = "llama runner process has terminated: exit status 2"
+KEPT_OF_AN_ERROR = "the model's server answered with an error, whose words are not kept"     # what the record says of one
+FAILURES = {
+    "the model is not there": ((404,), f"Model not found in Ollama: '{THINKING_MODEL}'. Fix: ollama pull {THINKING_MODEL}"),
+    "the server failed": ((500,), f"Ollama error 500 for model '{THINKING_MODEL}'"),
+    "the stream holds an error and no word": ((200, {"error": RUNNER}), RUNNER),
+    "an error after its reasoning": ((200, {"message": {"thinking": "Let me recall."}}, {"error": RUNNER}), RUNNER),
+    "an error of many words": ((200, {"error": "out of memory " * 100}), ("out of memory " * 100)[:300]),
+}
+
+
+@pytest.fixture
+def ollama(monkeypatch, tmp_path):
+    from backend.providers.ollama import OllamaProvider
+    monkeypatch.setenv("NEXUS_CALIBRATION_LOG", str(tmp_path / "cal.jsonl"))
+    monkeypatch.delenv("NEXUS_REPLY_SEPARATION", raising=False)
+
+    def daemon(status, *lines):
+        made = _Daemon(status, *lines)
+        monkeypatch.setattr("backend.providers.ollama.httpx.AsyncClient", made)
+        return made, OllamaProvider()
+    return daemon
+
+
+@pytest.mark.parametrize("answered, error", FAILURES.values(), ids=list(FAILURES))
+def test_t8_an_error_of_the_models_server_is_declared_and_is_nobodys_answer(tmp_path, ollama, answered, error):
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    daemon, provider = ollama(*answered)
+    state, done, tokens = _turn(store, lineage, provider)
+    why = f"the model's server answered with an error: {error}"
+    assert (done["answer_empty"], done["answer_empty_reason"], done["answer_chars"]) == (True, why, 0)
+    assert tokens == [f"no stated answer; {why}"], "the console is told the error, and not that a reasoning was cut off"
+    assert len(daemon.asked) == 1 and done["extraction_input_chars"] == 0, "nothing was read out of it"
+    assert done["reinforcement"]["cited"] == 0
+    rec = lineage.get(done["lineage_id"])
+    assert (rec.answer_empty_reason, rec.answer_chars) == (KEPT_OF_AN_ERROR, 0)
+    assert rec.response_hash == rec.answer_hash == hashlib.sha256(b"").hexdigest(), "no word of an answer came"
+    # the next turn: what the model is sent holds an empty answer, and not the error
+    after = _Chat([ANSWER])
+    _turn(store, lineage, after, state=state, question="and what lowers it?")
+    kept = json.dumps(list(state.messages))
+    assert error[:40] not in kept and "answered with an error" not in kept
+    store.close(); lineage.close()
+
+
+@pytest.mark.parametrize("part", ["Interval training improves", "<thi"])
+def test_t8_an_error_that_ends_a_part_of_an_answer_fails_the_turn_by_name_and_leaves_no_record(tmp_path, ollama, part):
+    """As a connection that breaks there does: a part of an answer is never recorded as the answer, and one held back
+    because it could have been the start of a tag is a part of one too."""
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    _, provider = ollama(200, {"message": {"content": part}}, {"error": RUNNER})
+    with pytest.raises(PB.ModelServerError, match="ended a part of an answer with an error: llama runner"):
+        _turn(store, lineage, provider)
+    assert lineage.recent(limit=5) == []
+    store.close(); lineage.close()
+
+
+def test_t8_an_error_that_ends_a_reply_before_its_answer_is_declared_and_the_reasoning_is_counted(tmp_path, ollama):
+    """No part of an answer came, so the turn stands, with the error for its reason: not that it was reasoning alone.
+    With two, the first is told: it is the one that ended the reply."""
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    _, provider = ollama(200, {"message": {"content": f"<think>{THINK_CLAIM}</think>\n"}}, {"error": RUNNER}, {"error": "a later one"})
+    _, done, tokens = _turn(store, lineage, provider)
+    why = f"the model's server answered with an error: {RUNNER}"
+    assert (done["answer_empty_reason"], done["reasoning_chars"]) == (why, len(THINK_CLAIM))
+    assert tokens[-1] == f"no stated answer; {why}" and lineage.get(done["lineage_id"]).answer_empty_reason == KEPT_OF_AN_ERROR
+    store.close(); lineage.close()
+
+
+def test_t8_blanks_before_an_error_are_no_part_of_an_answer(tmp_path, ollama):
+    """A line break came and then the error: no answer was begun, so the turn stands and says why it has none."""
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    _, provider = ollama(200, {"message": {"content": "\n"}}, {"error": RUNNER})
+    _, done, _tokens = _turn(store, lineage, provider)
+    assert (done["answer_empty"], done["answer_empty_reason"]) == (True, f"the model's server answered with an error: {RUNNER}")
+    assert lineage.get(done["lineage_id"]).answer_empty_reason == KEPT_OF_AN_ERROR
+    store.close(); lineage.close()
+
+
+@pytest.mark.parametrize("answered", [
+    (200, {"error": "refused near: Mirela Tosk's account 5521"}),
+    (200, {"message": {"thinking": "Let me recall."}}, {"error": {"message": "refused near: Mirela Tosk's account 5521"}}),
+    (200, {"error": "refused near: Mirela Tosk's account 5521 \x00 \ud800"}),
+], ids=["an error alone", "after its reasoning", "with characters no store takes"])
+def test_t8_the_words_of_an_error_are_told_to_the_one_who_asked_and_kept_in_no_row(tmp_path, ollama, answered):
+    """A server's error can repeat what it was sent. Its words were in the record, beside its hash, where disposing of the
+    record's content left them; no text of a turn stands in a record. No table holds one of them now."""
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    _, provider = ollama(*answered)
+    _, done, tokens = _turn(store, lineage, provider)
+    assert "Mirela Tosk" in done["answer_empty_reason"] and "Mirela Tosk" in tokens[-1], "the one who asked is told"
+    held = {table: json.dumps([tuple(row) for row in lineage.conn.execute(f"SELECT * FROM {table}")], default=repr)
+            for table in lineage.conn.tables()}
+    assert KEPT_OF_AN_ERROR in held["lineage_records"], "and the record says that it was an error"
+    words = ("Mirela", "Tosk", "refused near", "account 5521")                # none of them a hash or a salt could spell
+    assert [table for table, rows in held.items() if any(word in rows for word in words)] == []
+    store.close(); lineage.close()
+
+
+def test_t8_every_providers_stream_hands_an_error_on_and_none_does_under_the_rollback(ollama):
+    from backend.providers.anthropic import anthropic_event_pieces
+    from backend.providers.lmstudio import LMStudioProvider
+    from backend.providers.openai_compat import openai_chunk_pieces
+    asked = [{"role": "user", "content": "q"}]
+    held = {"message": RUNNER, "type": "server_error"}
+    for pieces, chunk in ((ollama_chunk_pieces, {"error": RUNNER}), (openai_chunk_pieces, {"error": held}),
+                          (anthropic_event_pieces, {"type": "error", "error": held})):
+        assert pieces(chunk, separate=True) == [("error", RUNNER)], pieces.__name__
+        assert pieces(chunk, separate=False) == [], f"{pieces.__name__}: the pre-C-38 path parses nothing"
+    # LM Studio's is read in its stream; an error object with no words is still an error
+    for error, told in ((held, RUNNER), ({"type": "server_error"}, "server_error"), ({"code": 7}, "it gave no words for it")):
+        ollama(200, f"data: {json.dumps({'error': error})}", "data: [DONE]")
+        reply, _ = asyncio.run(PB.collect_reply(LMStudioProvider(), PLAIN_MODEL, asked, num_ctx=4096))
+        assert reply.answer_empty_reason == f"the model's server answered with an error: {told}"
+
+
+def test_t8_an_error_status_of_the_other_providers_fails_the_turn_and_leaves_no_record(tmp_path, ollama):
+    """As before UI-1, and as docs/CONTRACTS.md says. LM Studio's here; OpenAI's and Anthropic's raise by name (W3's A12)."""
+    from backend.providers.lmstudio import LMStudioProvider
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    daemon, _ = ollama(500)
+    with pytest.raises(Exception, match="500"):
+        _turn(store, lineage, LMStudioProvider())
+    assert len(daemon.asked) == 1 and lineage.recent(limit=5) == [], "the question was sent, and there is no record of it"
+    store.close(); lineage.close()
+
+
+def test_t8c_under_the_rollback_the_servers_error_is_the_answer_as_it_was(tmp_path, ollama, monkeypatch):
+    """The companion, and the rollback's own rule: content is the answer and nothing is parsed."""
+    monkeypatch.setenv("NEXUS_REPLY_SEPARATION", "off")
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    _, provider = ollama(404)
+    state, done, tokens = _turn(store, lineage, provider)
+    said = f"Model not found in Ollama: '{THINKING_MODEL}'. Fix: ollama pull {THINKING_MODEL}"
+    assert tokens == [json.dumps({"event": "done", "error": said, "full_response": said})]
+    assert done["answer_empty"] is False and done["answer_chars"] == len(tokens[0])
+    assert "Model not found" in json.dumps(list(state.messages))
+    store.close(); lineage.close()
+
+
+def test_t8_a_script_that_asks_for_a_whole_reply_is_given_the_error_too(ollama):
+    _, provider = ollama(404)
+    reply, _capture = asyncio.run(PB.collect_reply(provider, THINKING_MODEL, [{"role": "user", "content": "q"}], num_ctx=4096))
+    assert reply.answer_empty and "Model not found in Ollama" in reply.answer_empty_reason

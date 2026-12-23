@@ -250,8 +250,11 @@ def classify(pair: tuple[str, str, str]) -> str | None:
         return "record"                      # the seal backfill on any governance table, and W9's held commitments
     if table == "trail_cursor" and method == "trails._ensure_cursor":
         return "record"                      # the cursor's one-time initialisation, bookkeeping
-    if pair == ("triples", "turn", "tiered_store.add"):
+    if pair in (("triples", "turn", "tiered_store.add"),
+                ("source_marks", "turn", "tiered_store.add")):      # UI-0 — the claim's marking, in its transaction
         return "claim path"
+    if table in ("turn_levels", "records_raised"):       # UI-0 — what a view is bound by: the turns' and the records'
+        return "record"
     if host.startswith("route:"):
         return "confirmed act"
     return None
@@ -291,7 +294,9 @@ def fixture_payloads(fx) -> dict[tuple[str, str], dict]:
     return {
         ("POST", "/chat"):                       {"json": {"message": "what does the isolation step require?"}},
         ("POST", "/kairos/cycle"):               {"query": "force_snapshot=false"},
-        ("POST", "/kb/assert/confirm"):          {"json": {"sentence": "The dose was 600mg.", "confirmed": True}},
+        # UI-0 — a marked statement, so the marks' one writer is driven on a route.
+        ("POST", "/kb/assert/confirm"):          {"json": {"sentence": "The dose was 600mg.", "confirmed": True,
+                                                           "classification": "OFFICIAL", "reliability": "B2"}},
         ("POST", "/commit"):                     {"json": {"content": "a note to hold", "confirmed": True}},
         ("POST", "/kb/index/confirm"):           {"json": {"confirmed": True, "limit": 5}},
         ("POST", "/kb/trails/backfill/confirm"): {"query": "confirmed=true"},
@@ -489,6 +494,15 @@ def drive_boundary_turns(client, headers: dict) -> list[dict]:
     return out
 
 
+def drive_marked_turn(client, headers: dict) -> dict:
+    """UI-0 — a turn that declares its marking: the claims read out of its answer take it, and the guards that read
+    the database see that write only if a turn makes it."""
+    r = client.post("/chat", json={"message": "what does interval training improve?", "classification": "OFFICIAL"},
+                    headers=headers)
+    assert r.status_code == 200, r.text
+    return done_frames(r.text)[-1]
+
+
 def done_frames(resp_text: str) -> list[dict]:
     return [json.loads(f.split("data: ", 1)[1]) for f in resp_text.split("\n\n") if f.startswith("event: done")]
 
@@ -496,4 +510,5 @@ def done_frames(resp_text: str) -> list[dict]:
 __all__ = ["WriteTrace", "LEARNING_PAIRS", "ROUTE_EXEMPTIONS", "classify", "host_of", "method_of",
            "frame_tag", "chain_of",
            "write_routes", "fixture_payloads", "drive_routes", "store_scripts", "drive_scripts",
-           "plant_counters", "drive_turns_and_cycles", "drive_boundary_turns", "done_frames", "REPO"]
+           "plant_counters", "drive_turns_and_cycles", "drive_boundary_turns", "drive_marked_turn", "done_frames",
+           "REPO"]

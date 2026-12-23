@@ -13,7 +13,7 @@ from typing import AsyncGenerator
 
 import httpx
 
-from backend.providers.base import LLMProvider, health_timeout, list_models_timeout, reply_separation_enabled
+from backend.providers.base import LLMProvider, error_pieces, health_timeout, list_models_timeout, reply_separation_enabled
 from backend.providers.ollama import NUM_CTX
 
 
@@ -133,6 +133,9 @@ class LMStudioProvider(LLMProvider):
                         chunk = json.loads(data)
                     except json.JSONDecodeError:
                         continue
+                    if separate:
+                        for source, text in error_pieces(chunk):           # UI-1
+                            yield source, text
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue

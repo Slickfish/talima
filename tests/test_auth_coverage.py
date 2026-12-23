@@ -482,12 +482,12 @@ def posture_violations(text: str) -> list[str]:
 def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(app_and_token):
     """Derived from the router by the dependency, never by a path list: the
     gated GETs are exactly the routes under the prefixes and the
-    store-content reads, in both directions, and there are thirty of
+    store-content reads, in both directions, and there are thirty-two of
     them (A-2's eleven, W4's /whoami, W6's /work-units/events, W8's
     /lineage/{lineage_id}/proof, W9's /lineage/{lineage_id}/credential and
     /commitments/{id}/receipt, W10b's /actions/{action_id}, W16 part 4b's
-    eleven, part 5b's /governance/revocations, and CL-3's
-    /governance/components)."""
+    eleven, part 5b's /governance/revocations, CL-3's /governance/components,
+    and UI-1's /lineage/{lineage_id}/request and /lineage/search)."""
     app, _ = app_and_token
     gets = derive_gets(app)
     gated = sorted(p for p, g in gets.items() if g)
@@ -500,14 +500,15 @@ def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(
     absent = [p for p in STORE_CONTENT_READS if p not in gets]   # non-vacuity, per read
     assert not absent, f"store-content reads that are no GET route: {absent}"
     # The count beside the set rule: THREAT_MODEL.md, SECURITY.md and
-    # .env.example say "thirty gated reads" (eleven until W4's /whoami, twelve
+    # .env.example say "thirty-two gated reads" (eleven until W4's /whoami, twelve
     # until W6's /work-units/events, thirteen until W8's proof, fourteen until
     # W9's credential, fifteen until its commitment receipt, sixteen until
     # W10b's action receipt, seventeen until W16 part 4b's eleven, twenty-eight
     # until part 5b's /governance/revocations, twenty-nine until CL-3's
-    # /governance/components), so a thirty-first moves this line and those
-    # sentences in the same commit.
-    assert len(gated) == 30, gated
+    # /governance/components, thirty until UI-1's kept request and record
+    # search), so a thirty-third moves this line and those sentences in the
+    # same commit.
+    assert len(gated) == 32, gated
 
 
 @pytest.mark.parametrize("name", SECURITY_DOCUMENTS)

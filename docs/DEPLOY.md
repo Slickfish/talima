@@ -610,17 +610,24 @@ image), `nexus-<tag>-image.cdx.json` (a CycloneDX 1.6 SBOM written from that
 list) and `nexus-<tag>-image.pip-audit.json` (`pip-audit`'s report on it).
 The SBOM lists the image's Python distributions. The operating system's
 packages are the base image's, which the Dockerfile names by digest (the
-next section), and the SBOM does not list them.
+next section), and the SBOM does not list them. Two more files describe the
+console the image serves, since 1.3.0: `nexus-<tag>-console.cdx.json` (the
+SBOM its build wrote, of the packages a browser is given) and
+`nexus-<tag>-console.npm-audit.json` (`npm audit`'s report on the same
+packages).
 
 The release is refused when the audit reports an advisory that
 `deploy/advisories_answered.json` does not answer for, when an answered
 advisory has a fixed version published, or when a distribution of the image
-was not audited (`scripts/release_audit.py`). An answer names the advisory,
-why NEXUS is not exposed, and the test that holds the reason. Eight are
+was not audited (`scripts/release_audit.py`), and on any advisory at all in
+the console's shipped packages. An answer names the advisory,
+why NEXUS is not exposed, and the test that holds the reason. Nine are
 answered. Four, on 4 December 2026, are chromadb's and all in Chroma's HTTP
 server, which NEXUS never starts: it opens the embedded client only. Four,
 on 20 December 2026, are orjson's and all in its `loads` and `dumps`:
-chromadb and FastAPI import orjson, and nothing NEXUS runs calls it. The
+chromadb and FastAPI import orjson, and nothing NEXUS runs calls it. One,
+on 23 December 2026, is Pillow's, in its `ImageMath`: llama-index-core
+requires Pillow, and nothing in the image but Pillow names that module. The
 two tools are installed from `deploy/release-tools.txt`, every dependency
 pinned and held to its hash.
 

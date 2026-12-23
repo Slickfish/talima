@@ -178,6 +178,33 @@ class LLMProvider(ABC):
 
 ANSWER, REASONING = "answer", "reasoning"
 
+# UI-1 — the model's server can answer with an error where the model's words
+# would stand: an error status (Ollama), or an error inside a stream that had
+# begun (every provider's). It is neither answer nor reasoning. Told as an
+# answer, it was read for claims, kept in the history and recorded as what the
+# model said. A provider hands it on as an `("error", words)` piece; under the
+# rollback nothing is parsed and Ollama's error status is the answer, as it was.
+# Its words can repeat what was sent, so they are told to the one who asked and
+# the record says only that it was an error: no text of a turn stands in one.
+ERROR = "error"
+ERROR_TOLD = 300                 # characters of it that are told
+SERVER_ERROR = "the model's server answered with an error"
+ONLY_REASONING = ("the reply was cut off inside its thinking", "the reply contained only reasoning")
+
+
+class ModelServerError(RuntimeError):
+    """The model's server ended a part of an answer with an error. The turn fails, as it does where the connection
+    breaks there: a part of an answer is never recorded as the answer."""
+
+
+def error_pieces(chunk) -> list[tuple[str, str]]:
+    """The error one chunk of a stream holds, as a piece; [] with none. Ollama gives its words, an OpenAI-compatible
+    server and Anthropic an object with the words in it."""
+    held = chunk.get("error") if isinstance(chunk, dict) else None
+    if isinstance(held, dict):
+        held = held.get("message") or held.get("type") or "it gave no words for it"
+    return [(ERROR, str(held))] if held else []
+
 
 def reply_separation_enabled() -> bool:
     return os.environ.get("NEXUS_REPLY_SEPARATION", "on").strip().lower() != "off"
@@ -196,19 +223,27 @@ class Reply:
     reasoning: str | None
     raw: str
     unclosed: bool = False       # the stream ended inside the reasoning
+    refused: str | None = None   # the error the model's server answered with (UI-1)
 
     @property
     def answer_empty(self) -> bool:
-        """The declared state: the reply carried reasoning and no stated
-        answer — never a reason to extract from the reasoning."""
-        return not self.answer.strip() and bool(self.reasoning)
+        """The declared state: no stated answer came, and the reply says why:
+        it carried reasoning alone, or the model's server answered with an
+        error. Never a reason to extract from the reasoning, or the error."""
+        return not self.answer.strip() and bool(self.reasoning or self.refused)
 
     @property
     def answer_empty_reason(self) -> str | None:
         if not self.answer_empty:
             return None
-        return ("the reply was cut off inside its thinking" if self.unclosed
-                else "the reply contained only reasoning")
+        if self.refused:
+            return f"{SERVER_ERROR}: {self.refused}"
+        return ONLY_REASONING[0] if self.unclosed else ONLY_REASONING[1]
+
+    @property
+    def recorded_reason(self) -> str | None:
+        """`answer_empty_reason` as the record keeps it: an error without its words, which can repeat what was asked."""
+        return f"{SERVER_ERROR}, whose words are not kept" if self.answer_empty and self.refused else self.answer_empty_reason
 
 
 class ReplySeparator:
@@ -296,8 +331,9 @@ class ReplyStream:
     `unclosed` says whether it ended inside a reasoning span.
 
     A provider that separates natively implements `stream_pieces(model,
-    messages, num_ctx)` yielding `(source, text)` with source `content` or
-    `thinking`; any other provider (LM Studio, every stub) is wrapped through
+    messages, num_ctx)` yielding `(source, text)` with source `content`,
+    `thinking`, `model` (the name of the one that answers) or `error`
+    (`refused` afterwards); any other (every stub) is wrapped through
     `stream_chat`, so one implementation of the separation remains."""
 
     def __init__(self, provider, model: str, messages: list[dict], *, num_ctx: int):
@@ -313,6 +349,7 @@ class ReplyStream:
         # pieces from the api providers), for the record's `model_id`; None
         # for a provider that reports none (Ollama, LM Studio, the stub).
         self.served_model: str | None = None
+        self.refused: str | None = None          # UI-1: the error the model's server answered with
 
     @property
     def raw(self) -> str:
@@ -345,6 +382,7 @@ class ReplyStream:
         from backend.providers.replay_capture import build_capture
         self._draw_seed()
         sep = ReplySeparator(think_tags(self.model) if self.separated else None)
+        answered = False                         # whether any word of an answer came
         async for source, text in self._pieces():
             if not text:
                 continue
@@ -353,14 +391,21 @@ class ReplyStream:
                 # so it reaches no consumer and no hash; the loop reads it.
                 self.served_model = text
                 continue
+            if source == ERROR:
+                self.refused = self.refused or text[:ERROR_TOLD]
+                continue
             if source == "thinking":
                 yield ReplyChunk(REASONING, text)
                 continue
             self.raw_parts.append(text)
             for chunk in sep.feed(text):
+                answered = answered or (chunk.kind == ANSWER and bool(chunk.text.strip()))
                 yield chunk
         for chunk in sep.flush():
+            answered = answered or (chunk.kind == ANSWER and bool(chunk.text.strip()))
             yield chunk
+        if self.refused and answered:
+            raise ModelServerError(f"the model's server ended a part of an answer with an error: {self.refused}")
         self.unclosed = sep.in_reasoning
         self.capture = await build_capture(self.provider, self.model, self.num_ctx,
                                            separate=self.separated, seed=self._seed,
@@ -392,4 +437,4 @@ async def collect_reply(provider, model: str, messages: list[dict], *,
     async for chunk in rs:
         (answer if chunk.kind == ANSWER else reasoning).append(chunk.text)
     return (Reply(answer="".join(answer), reasoning="".join(reasoning) or None,
-                  raw=rs.raw, unclosed=rs.unclosed), rs.capture)
+                  raw=rs.raw, unclosed=rs.unclosed, refused=rs.refused), rs.capture)

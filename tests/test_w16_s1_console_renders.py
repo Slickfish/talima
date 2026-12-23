@@ -62,6 +62,12 @@ PAGES = {
         "ready": "document.getElementById('loading') === null",
         "elements": {"graph": ["#canvas"], "panels": [".header", ".status-bar"]},
     },
+    # Amendment 14: the enterprise console's built page, checked here at the first address that serves it; its three
+    # addresses are tests/test_ui0_app.py's A10.
+    "frontend/app/index.html": {
+        "ready": "document.documentElement.dataset.ready === 'yes'",
+        "elements": {"navigation": ["nav[aria-label=Main]"], "page": ["main h1"]},
+    },
 }
 
 # The pages a route serves that no tracked file holds (FastAPI's own), each keyed by its route's path and declaring
@@ -456,7 +462,7 @@ def test_s1_witness_the_real_console_under_a_planted_nonce_policy(environment, b
         return response
     served = Served(app)
     try:
-        findings, _seen = check_page(browser, served.url + "/", PAGES["frontend/nexus_ui.html"])
+        findings, _seen = check_page(browser, served.url + "/legacy", PAGES["frontend/nexus_ui.html"])
     finally:
         served.stop()
     assert any(f.startswith("CSP violation: script-src") for f in findings), findings

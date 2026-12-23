@@ -37,7 +37,7 @@ CHECKED, NEVER_CHECKED = "checked", "never checked"
 RULE = ("counts of what people have said of the claim, read from the confirmed acts now; a label by a record "
         "that rested on the claim weighs 1/k, k the claims that act labelled; confidence is the mean and the "
         "equal-tailed 90% interval of Beta(1 + confirmed weight, 1 + refuted weight); a claim with no label has "
-        "none, and an archival is neither")
+        "none, and an archival is neither; an act at a higher level than the one shown is not counted")
 
 
 def _continued_fraction(a: float, b: float, x: float) -> float:
@@ -138,12 +138,13 @@ class Evidence:
                 "confidence": self.confidence, "rule": RULE}
 
 
-def evidence_for(conn: Database, claim_ids: Iterable[int]) -> dict:
-    """claim id -> its `Evidence`, for every id asked for, labelled or not. One read of the ledger for them all."""
+def evidence_for(conn: Database, claim_ids: Iterable[int], untold: frozenset = frozenset()) -> dict:
+    """claim id -> its `Evidence`, for every id asked for, labelled or not. One read of the ledger for them all.
+    `untold` is the acts that are not counted, by id (UI-1): the ones above the level the counts are shown at."""
     ids = sorted({int(i) for i in claim_ids})
     if not ids:
         return {}
-    mine = ledger.labels(conn, claim_ids=ids)
+    mine = [label for label in ledger.labels(conn, claim_ids=ids) if label.act_id not in untold]
     spread = ledger.fan_out(conn, {label.act_id for label in mine if label.via == ledger.BY_RECORD})
     of: dict = {}
     for label in mine:

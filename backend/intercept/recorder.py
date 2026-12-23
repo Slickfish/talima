@@ -236,7 +236,7 @@ class Recorder:
     def exchange_recorded(self, row: dict, *, protocol: str, path: str, harness_hash: str, response: bytes,
                           facts: "protocols.ResponseFacts", state: str, status: str, notes: "dict | None" = None,
                           context: "dict | None" = None, injected: "list | None" = None,
-                          now: "float | None" = None):
+                          classification: "str | None" = None, now: "float | None" = None):
         """The exchange's lineage record, a row for each tool use the response asks for, and the exchange's
         outcome: one transaction. Raises `NotRecorded` having written none of them."""
         when = time.time() if now is None else now
@@ -267,7 +267,7 @@ class Recorder:
                 # seal of its own, until a harness reports one, and the sealed record is what holds it meanwhile.
                 capture_notes[TOOL_USES_NOTE] = _named(uses)
             return self.lineage.record_turn(
-                query="", injected=list(injected or []), contradictions=[],
+                query="", injected=list(injected or []), contradictions=[], classification=classification,
                 model_id=UPSTREAM_REPORTED + (facts.model or protocols.UNKNOWN_MODEL),
                 response_text="", response_bytes=response, prompt_prefix="", request_hash=harness_hash,
                 context=context, accountable_identity=row["accountable_identity"],

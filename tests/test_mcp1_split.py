@@ -114,7 +114,14 @@ HANDLE_CARRIED = {"state", "user_message", "scope", "request_messages",
                   "injection",
                   # CL-3: the learned components that dealt this turn's retrieval order, which the record names;
                   # None when none did, so the default handle carries nothing new
-                  "learned"}
+                  "learned",
+                  # UI-0: the request's declared marking, and what each source carried when the block was made, so
+                  # the record seals the grade the model was given; and the marking of the names the block showed.
+                  # None when nothing was declared
+                  "classification", "source_marks", "concept_marking",
+                  # UI-1: what the reference gateway did with the turn's search results, which the record seals.
+                  # None when it was off or judged nothing
+                  "gateway"}
 HANDLE_KEYS = {"retrieval_id", "created_at"}
 # The stream vessels (`assistant_chunks`, `reasoning_chunks`) are bound before
 # the call and filled during it; what the call BINDS is the reply and the
@@ -127,8 +134,9 @@ def test_the_split_crossing_state_is_pinned():
     MCP-1's crossing set (by name) plus what the second half needs from the
     first and the handle's own keys; `run_turn` produces only the reply and
     its stream vessels between the halves; and `complete_turn` reads the
-    reply as `answer`, `reasoning`, `raw`, `answer_empty` and
-    `answer_empty_reason`. Under MCP the answer arrives from the client;
+    reply as `answer`, `reasoning`, `raw`, `answer_empty`,
+    `answer_empty_reason` and `recorded_reason` (UI-1: the same, less an
+    error's words). Under MCP the answer arrives from the client;
     reasoning, raw and unclosed do not exist. The learning declaration does
     not cross: LS reads it at the record write."""
     d = crossing_state()
@@ -140,7 +148,8 @@ def test_the_split_crossing_state_is_pinned():
         f"-{(PINNED_CROSSING | HANDLE_CARRIED | HANDLE_KEYS) - set(d['handle_fields'])}")
     assert set(d["model_output"]) == PINNED_MODEL_OUTPUT, d["model_output"]
     assert set(d["reply_attrs"]) == {"structured.answer", "structured.answer_empty",
-                                     "structured.answer_empty_reason", "structured.raw", "structured.reasoning"}
+                                     "structured.answer_empty_reason", "structured.recorded_reason",
+                                     "structured.raw", "structured.reasoning"}
     assert "learning_declaration" not in d["handle_fields"]
     src = LOOP.read_text(encoding="utf-8")
     assert "learning_mode=learning_declaration()" in src
@@ -222,6 +231,11 @@ RECORD_CLAIMS = {
     # CL-3 — NEXUS's own retrieval, in either scope: what dealt its order is read at the retrieve and written at
     # the record; NULL when no learned component was applied
     "learned_components":   (UNCHANGED, "CL-3: the learned components that dealt NEXUS's retrieval order for the turn; NULL when none was applied"),
+    # UI-0 — a full turn's marking covers everything the model was shown. Under MCP NEXUS sees its own part alone:
+    # what the client declared and the sources NEXUS injected, never the rest of the client's prompt
+    "classification":       (CHANGED,   "UI-0: the highest of the client's declared level and of what NEXUS's block showed; the rest of the client's prompt is not seen"),
+    # UI-1 — no web search runs under MCP, so there is nothing for the gateway to judge
+    "reference_gateway":    (UNDEFINED, "UI-1: the reference gateway's verdicts on the turn's search results; MCP runs no search"),
 }
 
 
@@ -273,8 +287,11 @@ def test_every_record_field_is_classified_under_the_split():
     # configuration), so undefined moved from 8 to 9. W6 added
     # envelope_version and forecast (unchanged: NEXUS's own reads at the
     # write in either scope), so unchanged moved from 16 to 18. CL-3 added
-    # learned_components (unchanged: NEXUS's own retrieval), 18 to 19.
-    assert counts == {UNCHANGED: 19, CHANGED: 7, UNDEFINED: 9}
+    # learned_components (unchanged: NEXUS's own retrieval), 18 to 19. UI-0
+    # added classification (changed: NEXUS sees only its own part of what the
+    # client's model was shown), so changed moved from 7 to 8. UI-1 added
+    # reference_gateway (undefined: no search runs there), 9 to 10.
+    assert counts == {UNCHANGED: 19, CHANGED: 8, UNDEFINED: 10}
     hp = hashed_when_present()
     print(f"   hashed only when non-default (the LS mechanism): {sorted(hp)}")
     assert {"scope", "request_hash", "work_unit_id", "accountable_identity", "boundary_asserted",

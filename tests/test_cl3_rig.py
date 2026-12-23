@@ -5,7 +5,9 @@ WHAT IS HELD
         margin, compared at the four decimals that are printed; under 30 computed worlds the measurement is void.
     A world is a function of its seed: drawn twice it is the same; the registered shape is the spec's.
     A small world (not one of the registered seeds) is graded four ways and beside its ceiling, by the harness.
-    A world closes what it opened: a rig of sixty holds no more files at the end than at the start.
+    A world closes what it opened: a rig of sixty holds no more files at the end than at the start. Chroma closes its
+        own file from a thread of its own, so the count is given time to come down; a file nothing closes stays, and
+        is counted.
     A run that is not worlds 1 to 60 says it is not the measurement.
     The fit script opens the store read-only and leaves its file byte for byte; writes the two artefacts with the
         hashes an install is given; refuses a missing store, an existing output file and a store under the
@@ -33,6 +35,7 @@ import pytest
 
 from backend.learn import components, fit
 from tests import _proc
+from tests._open_files import LISTED, held, held_at_last, under_at_last
 from tests._tracked import REPO, tracked
 from tests.fixtures import cl_rank_worlds
 from tests.fixtures.cl_worlds import served
@@ -152,9 +155,19 @@ def test_a_small_world_is_graded_four_ways_and_beside_its_ceiling(rig, tmp_path)
     assert os.environ.get("NEXUS_CALIBRATION_LOG") != str(tmp_path / "calibration.jsonl"), "the settings are put back"
 
 
+@pytest.mark.skipif(not LISTED, reason="the system does not list a process's open files")
+def test_a_file_that_nothing_closes_is_still_counted(tmp_path):
+    left = [open(tmp_path / f"left{n}", "w", encoding="utf-8") for n in range(3)]
+    try:
+        assert under_at_last(tmp_path, seconds=0.5) == [os.path.realpath(f.name) for f in left]
+        assert held_at_last(len(left) - 1, seconds=0.5) >= len(left)
+    finally:
+        for f in left:
+            f.close()
+    assert under_at_last(tmp_path) == []
+
+
 def test_a_world_closes_what_it_opened(rig, tmp_path):
-    def held() -> int:
-        return len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else 0
     tiny = dict(claims=12, records=6, by_record=2, by_claim=6)
 
     def one(n: int) -> None:
@@ -166,7 +179,8 @@ def test_a_world_closes_what_it_opened(rig, tmp_path):
     before = held()
     for n in range(1, 6):
         one(n)
-    assert held() <= before + 2, (before, held())
+    assert under_at_last(tmp_path) == []
+    assert held_at_last(before + 2) <= before + 2, (before, held())
 
 
 # ---- the fit script ----------------------------------------------------------------------------------------------

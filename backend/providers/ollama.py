@@ -16,8 +16,8 @@ from typing import AsyncGenerator
 
 import httpx
 
-from backend.providers.base import (LLMProvider, after_answer_timeout, health_timeout, list_models_timeout,
-                                    reply_separation_enabled)
+from backend.providers.base import (ERROR, LLMProvider, after_answer_timeout, error_pieces, health_timeout,
+                                    list_models_timeout, reply_separation_enabled)
 
 NUM_CTX = 8192   # Law V — hard ceiling
 
@@ -60,7 +60,7 @@ def ollama_chunk_pieces(chunk: dict, *, separate: bool) -> list[tuple[str, str]]
     `done` chunk may carry both). Pure, so the parse is testable without a
     daemon. With `separate` false (the pre-C-38 path and the rollback) only
     `message.content` is read — a thinking field the daemon sends anyway
-    is dropped, exactly as it always was."""
+    is dropped, exactly as it always was, and so is an error it ends with."""
     msg = chunk.get("message") or {}
     out: list[tuple[str, str]] = []
     if separate:
@@ -70,6 +70,8 @@ def ollama_chunk_pieces(chunk: dict, *, separate: bool) -> list[tuple[str, str]]
     content = msg.get("content") or ""
     if content:
         out.append(("content", content))
+    if separate:
+        out += error_pieces(chunk)                       # UI-1
     return out
 
 
@@ -198,7 +200,10 @@ class OllamaProvider(LLMProvider):
         `content` is handled one layer up by `ReplySeparator`, keyed per
         model. `separate=False` (the pre-C-38 `stream_chat` path, and the
         rollback) reads `content` only and sends no option. `seed` (W0b) is
-        sent as `options.seed` when given."""
+        sent as `options.seed` when given. An error the daemon answers with,
+        by its status or inside the stream, is an `("error", words)` piece
+        (UI-1); with `separate=False` an error status is one JSON token of
+        content, as it always was."""
         if separate is None:
             separate = reply_separation_enabled()
         payload = self._payload(model, messages, num_ctx, separate=separate, seed=seed)
@@ -206,21 +211,14 @@ class OllamaProvider(LLMProvider):
             async with client.stream(
                 "POST", f"{self.BASE_URL}/api/chat", json=payload,
             ) as r:
-                # Graceful 404/5xx — yield a done+error JSON token instead of
-                # raising into the SSE stream. The consumer (agentic_loop)
-                # still receives a string, so the contract is preserved.
-                if r.status_code == 404:
-                    error_msg = (
-                        f"Model not found in Ollama: '{model}'. "
-                        f"Fix: ollama pull {model}"
-                    )
-                    yield "content", json.dumps({"event": "done", "error": error_msg,
-                                                 "full_response": error_msg})
-                    return
+                # Graceful 404/5xx — told in the stream instead of raised into
+                # the SSE response. `stream_chat`'s consumers receive a
+                # done+error JSON string, so that contract is preserved.
                 if r.status_code >= 400:
-                    error_msg = f"Ollama error {r.status_code} for model '{model}'"
-                    yield "content", json.dumps({"event": "done", "error": error_msg,
-                                                 "full_response": error_msg})
+                    error_msg = (f"Model not found in Ollama: '{model}'. Fix: ollama pull {model}" if r.status_code == 404
+                                 else f"Ollama error {r.status_code} for model '{model}'")
+                    yield (ERROR, error_msg) if separate else ("content", json.dumps(
+                        {"event": "done", "error": error_msg, "full_response": error_msg}))
                     return
                 async for line in r.aiter_lines():
                     if not line:

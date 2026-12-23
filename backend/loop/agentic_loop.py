@@ -19,14 +19,16 @@ import uuid as _uuid
 from dataclasses import dataclass
 from typing import AsyncIterator
 
+from backend.classification import TURN as MARKED_ON_TURN, SourceMarks         # UI-0
+from backend.classification import highest as highest_marking, level as marked_level, shown as marking_shown
 from backend.cortex.contradiction import ContradictionDetector
 from backend.cortex.curiosity_placement import turn_curiosity      # AX.1
 from backend.cortex.curiosity import CuriosityEngine
 from backend.cortex.extraction import EXTRACTION_MAX_CHARS, ExtractedTriple, extract_triples
 from backend.loop.history import align_carrier, carrier_entry, history_wrap_enabled, wrap_prior_answers
-from backend.providers.base import REASONING, Reply, reply_stream         # C-38
+from backend.providers.base import ONLY_REASONING, REASONING, Reply, reply_stream         # C-38
 from backend.cortex.forecast import (
-    forecast_citations, record_block as forecast_record_block, score_forecast,
+    forecast_citations, forecast_enabled, record_block as forecast_record_block, score_forecast,
 )
 from backend.cortex.hebbian import HebbianUpdater
 from backend.cortex.predictive import PredictiveCortex
@@ -44,7 +46,7 @@ from backend.kb.granularity import Granularity   # Fix 2 — tag session triples
 from backend.learning import learning_declaration          # FZ-2 / pre-CE
 from backend.kb.retriever import RetrievedTriple, TripleRetriever, extract_terms
 from backend.loop.prompt_render import (
-    LEGACY_RENDER, context_hash, cortex_section, kb_sections,
+    LEGACY_RENDER, MAX_CORTEX_LINES, context_hash, cortex_section, kb_sections,
     legacy_cortex_section, legacy_kb_section, prompt_render_mode,
     render_version, request_bytes_of, request_hash_of, select_cortex,
 )
@@ -93,6 +95,13 @@ _loop_logger = logging.getLogger("nexus.loop")
 # would; it is NOT the assistant message (history, extraction, the citation
 # detector and the record see an empty answer, and `done` declares it).
 ANSWER_EMPTY_CONSOLE_MESSAGE = "no stated answer; the model's reasoning was cut off"
+
+
+def empty_answer_told(reason: str) -> str:
+    """What the console is told where no stated answer came: the words above for a reply that was reasoning alone, and
+    for any other the reason itself (UI-1: the model's server answered with an error)."""
+    return ANSWER_EMPTY_CONSOLE_MESSAGE if reason in ONLY_REASONING else f"no stated answer; {reason}"
+
 
 # Phase 2A — optional side-channel for non-SSE subscribers (memory column).
 # Stays None in normal operation; set_event_recorder() wires it during
@@ -256,6 +265,32 @@ def _ingest_hits_into_hippocampus(
     return seeds
 
 
+def _light(graph: Hippocampus, hits: list[RetrievedTriple], user_message: str):
+    """Put a turn's claims and its question's words into `graph` and light it from them: what fires, how strongly."""
+    seeds = _ingest_hits_into_hippocampus(graph, hits)
+    # Also seed query-term nodes so propagation has anchors when KB misses
+    for term in extract_terms(user_message):
+        graph.upsert_node(term)
+        seeds.append(term)
+    return propagate(graph, list(dict.fromkeys(seeds)))
+
+
+def _keep_level(retriever, level: "str | None") -> None:
+    """UI-0 B4 — keep, for good, that a turn here carries `level`, before a word of what it is about reaches the
+    association graph: the graph keeps words and not turns, and this one may never leave a record. It raises when it
+    cannot, and the turn ends with nothing added."""
+    store = getattr(retriever, "store", None)
+    if hasattr(store, "turn_at"):
+        store.turn_at(level)
+
+
+def _marking_of(declared: "str | None", history: "str | None", source_marks: "dict | None",
+                concept_marking: "str | None") -> "tuple[str | None, list]":
+    """UI-0 — a turn's marking, the highest of what the model was shown, and the parts that carry it."""
+    return marking_shown({"request": declared, "history": history, "concepts": concept_marking,
+                          "sources": highest_marking(m.get("classification") for m in (source_marks or {}).values())})
+
+
 def assemble_context(
     user_message: str,
     retriever: TripleRetriever | None,
@@ -265,6 +300,7 @@ def assemble_context(
     top_k: int = MAX_INJECTED_TRIPLES,
     vector_k: int = MAX_VECTOR_CHUNKS,
     query_embedding=None,
+    carried: str | None = None,
 ) -> AssembledContext:
     """Stage 2 — KB retrieval + cortex propagation + Matryoshka 2-stage RAG.
 
@@ -274,20 +310,30 @@ def assemble_context(
     embedding per turn is the whole per-turn cost of semantic recall. `None`
     (the default, and what every existing caller passes) means the semantic
     channel does not run.
+
+    UI-0 B4 — `carried` is the level the turn carries before anything is
+    retrieved (its request's and its history's). Below the highest a turn here
+    has carried, the association graph brings it nothing: no association row,
+    no name but its question's and those of the claims it is shown, and for
+    each the number it has in a graph that holds this turn alone. That graph
+    is what its model is chosen by, too (`own`).
     """
     hits: list[RetrievedTriple] = []
     block_parts: list[str] = []
-    activation = None
+    activation = own = None
     vector_chunks: "list | None" = []
 
     # AW — the block says only what the record can re-derive. `legacy` is
     # the rollback: the pre-AW strings byte for byte (see prompt_render.py).
     legacy = prompt_render_mode() == LEGACY_RENDER
     rendered: tuple = ()
+    names: tuple = ()
+    withheld = 0                                         # UI-0 B4 — association rows and nodes left out
 
     if retriever is not None:
-        hits = retriever.retrieve(user_message, top_k=top_k,
-                                  query_embedding=query_embedding)
+        hits = retriever.retrieve(user_message, top_k=top_k, query_embedding=query_embedding,
+                                  **({"carried": carried} if carried else {}))
+        withheld = getattr(hits, "held_back", 0)
         if hits:
             if legacy:
                 block_parts.append(legacy_kb_section(hits))
@@ -297,20 +343,31 @@ def assemble_context(
                 block_parts.extend(kb_sections(hits, getattr(hits, "unconfirmed", frozenset())))
 
     if hippocampus is not None and hits:
-        seeds = _ingest_hits_into_hippocampus(hippocampus, hits)
-        # Also seed query-term nodes so propagation has anchors when KB misses
-        for term in extract_terms(user_message):
-            hippocampus.upsert_node(term)
-            seeds.append(term)
-        activation = propagate(hippocampus, list(dict.fromkeys(seeds)))
-        if legacy:
-            section = legacy_cortex_section(activation, hippocampus)
-        else:
+        marks = retriever.store.marks_in_force(rt.triple.id for rt in hits)          # UI-0 B4 — the claims' words too
+        shown_at = _marking_of(carried, None, marks, None)[0]
+        if shown_at is not None:
+            _keep_level(retriever, shown_at)
+        activation = _light(hippocampus, hits, user_message)
+
+        def told(activation, graph) -> tuple:
+            """(the names a prompt is told, their lines, its section)."""
+            if legacy:                                                           # whatever stands behind them
+                return (tuple(nid for nid, _act in activation.top_k(MAX_CORTEX_LINES)), (),
+                        legacy_cortex_section(activation, graph))
             # Node id and this turn's activation, both real; a node renders
             # only with a live claim behind it, so the query's own tokens
             # (always at 1.00) never appear.
-            rendered = tuple(select_cortex(activation, retriever.store))
-            section = cortex_section(rendered)
+            lines = tuple(select_cortex(activation, retriever.store, level=shown_at))
+            return tuple(line[0] for line in lines), lines, cortex_section(lines)
+        own = activation
+        names, rendered, section = told(activation, hippocampus)
+        if retriever.below(carried):
+            # How strongly a name is lit is the work of every turn that lit it, one above this one too, and the
+            # number says so. This turn is told its own words, lit in a graph that holds nothing else.
+            alone, whole = Hippocampus(), names
+            own = _light(alone, hits, user_message)
+            names, rendered, section = told(own, alone)
+            withheld += len(set(whole) - set(names))
         if section:
             block_parts.append(section)
 
@@ -339,12 +396,15 @@ def assemble_context(
     from backend.kb import injection as _injection
     injected_under = _injection.context_keys(
         getattr(hits, "withheld", None),
-        frozenset() if legacy else getattr(hits, "unconfirmed", frozenset())) or None
+        frozenset() if legacy else getattr(hits, "unconfirmed", frozenset()))
+    if withheld:                                         # UI-0 B4 — what is left out is said on the record (I-6)
+        injected_under["associations_withheld"] = withheld
     return AssembledContext(
         hits=hits, activation=activation,
         vector_chunks=vector_chunks, block=block,
-        rendered_activation=rendered, injection=injected_under,
+        rendered_activation=rendered, names=names, injection=injected_under or None,
         learned=getattr(hits, "learned", None),          # CL-3: None unless a learned scorer dealt the order
+        own=own,
     )
 
 
@@ -536,6 +596,18 @@ class TurnHandle:
     # CL-3 — the learned components that dealt this turn's retrieval order
     # (`{kind: version}`), which the record names; None when none did
     learned: "dict | None" = None
+    # UI-0 — the marking the request declared, and what each injected source
+    # carried when the block was made (`{belief_id: {classification,
+    # reliability}}`): the grade the model was given, whenever the record is
+    # written (under MCP, minutes later). None when there is none
+    classification: str | None = None
+    source_marks: "dict | None" = None
+    # UI-0 — the marking of the names the block showed beside its sources: the
+    # concepts of its cortex lines and the terms of its associations
+    concept_marking: str | None = None
+    # UI-1 — the reference gateway's verdicts on this turn's search results,
+    # which the record seals; None when it was off or judged nothing
+    gateway: "dict | None" = None
 
 
 async def prepare_turn(
@@ -570,6 +642,7 @@ async def prepare_turn(
     actor: dict | None = None,
     decision_boundary: str | None = None,
     identity_mechanism: str | None = None,
+    classification: str | None = None,
 ) -> AsyncIterator[tuple]:
     """The first half of the turn: every stage before the model call, yielding
     `(frame, state)` pairs exactly as the unsplit loop did and, LAST, the
@@ -577,6 +650,11 @@ async def prepare_turn(
     `complete_turn`. The console (`run_turn`) consumes both; the MCP
     retrieve tool keeps the handle and drops the frames (no stream to
     carry them). Takes the first half's collaborators only."""
+    # UI-0 B4 — what the turn carries before anything is retrieved. A marking is kept now, before a frame leaves and
+    # before its question is counted; that nobody marked it is known, and kept, only once the last of it is assembled.
+    _carried = highest_marking([marked_level(classification), state.history_classification])
+    if _carried is not None:
+        _keep_level(retriever, _carried)
     # Pre-Phase-10c governance: drain any KAIROS-emitted alerts (semantic
     # duplicate scan, cortex drift) before turn proper. KAIROS has no live
     # SSE channel by design — it's idle-time. Each /chat call is the bridge:
@@ -642,12 +720,17 @@ async def prepare_turn(
     # ledger under the mechanism P.4 reserved. This sits ABOVE the first
     # assemble_context call on purpose: the forecast must not be able to see
     # `hits`, and the sentinel checks the line numbers.
-    citation_forecast = None
+    # UI-0 B4 — it is read off the association graph, so it says which words
+    # other turns put together: a turn below the highest is given none, and
+    # its record's context says so.
+    citation_forecast, forecast_held = None, False
     if retriever is not None and hippocampus is not None:
         try:
-            citation_forecast = forecast_citations(
-                hippocampus, retriever.store, user_message,
-                turn=state.turn_count + 1, model_id=state.active_model)
+            forecast_held = forecast_enabled() and retriever.below(_carried)
+            if not forecast_held:
+                citation_forecast = forecast_citations(
+                    hippocampus, retriever.store, user_message,
+                    turn=state.turn_count + 1, model_id=state.active_model)
         except Exception as e:                        # never break a turn
             _loop_logger.warning("citation forecast failed: %s: %s",
                                  type(e).__name__, e)
@@ -655,12 +738,13 @@ async def prepare_turn(
     # Stage 2 (preview): assemble dynamic context so we can size the prompt
     # honestly before deciding whether to compact.
     ctx = assemble_context(user_message, retriever, hippocampus, vector_store,
-                           query_embedding=query_embedding)
+                           query_embedding=query_embedding, carried=_carried)
     hits         = ctx.hits
     activation   = ctx.activation
     vector_chunks = ctx.vector_chunks
     dynamic_block = ctx.block
     rendered_activation = ctx.rendered_activation
+    names_shown = ctx.names
     injection_context = ctx.injection        # CL-0 (G4): None at both defaults
     learned_context = ctx.learned            # CL-3: None unless a learned scorer dealt the order
 
@@ -724,8 +808,12 @@ async def prepare_turn(
 
     web_block_holder: list[str] = [""]
     web_results: list[SearchResult] = []
+    gateway_verdict: dict | None = None                                  # UI-1 — for the record
     if search_tool is not None:
-        gap_density = float(activation.density) if activation is not None else None
+        # UI-0 B4 — a mean over the whole graph, which every turn here has lit: a turn below the highest level is made
+        # no offer on it.
+        lit = activation is not None and not retriever.below(_carried)
+        gap_density = float(activation.density) if lit else None
         if should_trigger_search(user_message, gap_density=gap_density):
             proposal = search_tool.proposal(user_message, gap_density=gap_density)
             yield sse_event("kb_pressure_alert", {
@@ -769,6 +857,7 @@ async def prepare_turn(
                     _admission = admit_results(web_results)
                     web_block_holder[0] = _admission.block
                     dynamic_block = dynamic_block + web_block_holder[0]
+                    gateway_verdict = _admission.gateway
                     yield sse_event("rag_injected", {
                         "source":    "web",
                         "n_results": len(_admission.results),
@@ -795,7 +884,9 @@ async def prepare_turn(
     # Stage 1.5 (Phase 6.B + Fix 0 / Part B): override wins, kernel is fallback.
     # Drift anchor: STABLE_SYSTEM_PREFIX must not be touched by either path.
     _prefix_pre = STABLE_SYSTEM_PREFIX
-    column_state = activation.column_state if activation is not None else None
+    # UI-1 — by what THIS turn lit: which kind of word the whole graph holds most of is other turns' words, one above
+    # this one's too, and the model that answers would say so.
+    column_state = ctx.own.column_state if ctx.own is not None else None
     selected: str | None = None
     capability_str: str = "user_override"
 
@@ -904,7 +995,7 @@ async def prepare_turn(
     def _rebuild_block(_state, _hippo) -> str:
         return assemble_context(
             user_message, retriever, _hippo, vector_store,
-            query_embedding=query_embedding,
+            query_embedding=query_embedding, carried=_carried,
         ).block + web_block_holder[0]
     # CP — the cascade-entry facts the fire row reports: sizes of the two
     # structures tiers 1–2 edit, and the preview block. Two lens and a name
@@ -938,14 +1029,32 @@ async def prepare_turn(
     # so we don't double-count what was already summarised.
     if any(ev.tier.value == "auto_compact" for ev in cascade.events):
         ctx = assemble_context(user_message, retriever, hippocampus, vector_store,
-                               query_embedding=query_embedding)
+                               query_embedding=query_embedding, carried=_carried)
         hits         = ctx.hits
         activation   = ctx.activation
         vector_chunks = ctx.vector_chunks
         dynamic_block = ctx.block
         rendered_activation = ctx.rendered_activation
+        names_shown = ctx.names
         injection_context = ctx.injection
         learned_context = ctx.learned
+    if forecast_held:
+        injection_context = {**(injection_context or {}), "forecast_withheld": True}
+
+    # UI-0 — what each source shown carries now, read once and kept on the
+    # handle. A read that fails here ends the turn: a source whose marking
+    # could not be read must not be recorded as one that has none.
+    source_marks, concept_marking = {}, None
+    if retriever is not None and hasattr(retriever.store, "marks_in_force"):
+        source_marks = retriever.store.marks_in_force(rt.triple.id for rt in hits)
+        # A name is shown too: `vemplic mast (act=0.62)` is what a SECRET
+        # claim says when no other claim says it.
+        concept_marking = retriever.store.marking_of_names(
+            [*names_shown,
+             *(term for rt in hits if rt.triple.relation in _SUBSTRATE_RELATIONS
+               for term in (rt.triple.subject, rt.triple.object))],
+            exclude_relations=sorted(_SUBSTRATE_RELATIONS))
+    _keep_level(retriever, _marking_of(_carried, None, source_marks, concept_marking)[0])        # B4: the turn's own
 
     system_content = STABLE_SYSTEM_PREFIX + dynamic_block
     assert_stable_prefix(system_content, STABLE_SYSTEM_PREFIX)  # Law VII guard
@@ -1000,6 +1109,8 @@ async def prepare_turn(
         accountable=_accountable, asserted_by=_asserted_by, boundary=_boundary,
         flags=tuple(_flags), active_provider=active_provider, lineage_id=_lineage_id,
         injection=injection_context, learned=learned_context,
+        classification=marked_level(classification), source_marks=source_marks or None,
+        concept_marking=concept_marking, gateway=gateway_verdict,
     )
 
 
@@ -1071,6 +1182,15 @@ async def complete_turn(
     # it used to yield here (the empty-answer notice, `triples_extracted`,
     # `contradiction_found`) go out right after the record is written, in
     # the order they always had, and are never built if the write fails.
+
+    # UI-0 — the turn's marking: the highest of what the model was shown. The
+    # record takes it (`record_turn` applies the same rule to the sources
+    # itself), the next turn's history carries it, and so does every claim
+    # read out of this answer: without that a source's marking would be gone
+    # after one hop, when a later session is shown the claim alone.
+    turn_marking, marked_from = _marking_of(handle.classification, state.history_classification, handle.source_marks,
+                                            handle.concept_marking)
+    _read_out = SourceMarks(classification=turn_marking, route=MARKED_ON_TURN, lineage_id=handle.lineage_id)
 
     # v3.1 Phase 1 — every claim `add()` admits during this turn's extraction
     # is collected here and written to the work-unit junction after the
@@ -1147,6 +1267,7 @@ async def complete_turn(
                                 tier        = 2,
                                 granularity = Granularity.TURN,
                                 source      = "extraction",
+                                marks       = _read_out,
                             )
                             _stored += 1
                             _decomposed += 1
@@ -1170,6 +1291,7 @@ async def complete_turn(
                         tier        = 2,
                         granularity = Granularity.TURN,
                         source      = "extraction",
+                        marks       = _read_out,
                     )
                     # Calibration accrual: the extractor's stated confidence,
                     # resolvable against an outcome later. Append-only; never
@@ -1277,6 +1399,9 @@ async def complete_turn(
                     # I-4, which is *called* citation-confers-durability but
                     # is *implemented* as injection-confers-durability.
                     "cited":               rt.triple.id in cited_belief_ids,
+                    # UI-0 — the source's marking and grade as the model was
+                    # given them, each only when it carries one.
+                    **((handle.source_marks or {}).get(rt.triple.id) or {}),
                 } for rt in hits],
                 contradictions=[c.to_dict() for c in contradictions],
                 # MCP-2 — under MCP the client's model, as the client named
@@ -1291,7 +1416,7 @@ async def complete_turn(
                 response_text=structured.raw,
                 answer_text=structured.answer,
                 reasoning_text=structured.reasoning,
-                answer_empty_reason=structured.answer_empty_reason,
+                answer_empty_reason=structured.recorded_reason,        # never an error's words (UI-1)
                 # MCP-2 — under MCP NEXUS sent no prompt: the prefix hash is
                 # sha256("") and `request_hash` covers the block only, both
                 # declared by `record_scope`. The console's values are
@@ -1310,6 +1435,10 @@ async def complete_turn(
                     # CL-0 (G4) — the injection settings, named only when one
                     # is not at its default: no key at both defaults.
                     **(handle.injection or {}),
+                    # UI-0 — where the record's marking came from, named only
+                    # when there is one: a later turn is marked by its history
+                    # alone, and nothing else in the record would say why.
+                    **({"classification_from": marked_from} if marked_from else {}),
                 },
                 # AU — the flag's producer, named on the record.
                 citation_test=citation_test_version(),
@@ -1330,6 +1459,8 @@ async def complete_turn(
                 attribution_flags=_flags,
                 learning_mode=learning_declaration()["state"],   # LS — read at write time
                 learned_components=learned_named,                # CL-3/CL-5 — what learned, applied to this turn
+                classification=turn_marking,                     # UI-0 — the highest of what the model was shown
+                reference_gateway=handle.gateway,                # UI-1 — what the gateway kept from the model
                 # W0b — the replay capture and the exact request bytes.
                 **_replay_capture_args(handle, capture, record_scope),
             )
@@ -1389,7 +1520,8 @@ async def complete_turn(
     for _text in (held_tokens or ()):
         yield sse_event("token", {"t": _text}), state
     if structured.answer_empty:
-        yield sse_event("token", {"t": ANSWER_EMPTY_CONSOLE_MESSAGE}), state
+        told = empty_answer_told(structured.answer_empty_reason)
+        yield sse_event("token", {"t": told}), state
     if extracted and plausibility_scores is None:
         yield sse_event("triples_extracted", [e.to_dict() for e in extracted]), state
     elif extracted:                                                # CL-5, only when the report ran
@@ -1579,7 +1711,9 @@ async def complete_turn(
         # in a prompt it never sees. NEXUS keeps no private history of its
         # own, so the cascade never grows one nobody reads.
         _messages, _carrier = state.messages, state.history_carrier
+        _history_marking = state.history_classification
     else:
+        _history_marking = turn_marking          # UI-0 — the highest so far, this turn's included
         _raw_messages = tuple(history + [assistant_msg])
         _carrier = state.history_carrier + (carrier_entry(assistant_msg["content"], state.turn_count + 1),)
         _messages = wrap_prior_answers(_raw_messages, _carrier) if history_wrap_enabled() else _raw_messages
@@ -1588,6 +1722,7 @@ async def complete_turn(
         state,
         messages=_messages,
         history_carrier=_carrier,
+        history_classification=_history_marking,
         graph_context=tuple(
             (rt.triple.subject, rt.triple.relation, rt.triple.object) for rt in hits
         ),
@@ -1788,6 +1923,7 @@ async def run_turn(
     actor: dict | None = None,
     decision_boundary: str | None = None,
     identity_mechanism: str | None = None,
+    classification: str | None = None,
 ) -> AsyncIterator[tuple[str, NexusLoopState]]:
     """The console's turn: `prepare_turn`, NEXUS's own model, `complete_turn`.
 
@@ -1809,7 +1945,7 @@ async def run_turn(
             scope=scope, work_units=work_units, session_id=session_id,
             work_unit=work_unit, work_unit_type=work_unit_type,
             accountable=accountable, actor=actor, decision_boundary=decision_boundary,
-            identity_mechanism=identity_mechanism):
+            identity_mechanism=identity_mechanism, classification=classification):
         if frame is None:
             handle = payload
             continue
@@ -1852,7 +1988,8 @@ async def run_turn(
 
     answer_text = "".join(assistant_chunks)
     reasoning_text = "".join(reasoning_chunks) or None
-    structured = Reply(answer=answer_text, reasoning=reasoning_text, raw=reply.raw, unclosed=reply.unclosed)
+    structured = Reply(answer=answer_text, reasoning=reasoning_text, raw=reply.raw, unclosed=reply.unclosed,
+                       refused=reply.refused)
 
     # W3 part 2 — a provider that reports the model that answered (the api
     # providers declare `model_id_prefix`) names the record with it, under

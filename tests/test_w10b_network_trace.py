@@ -48,6 +48,7 @@ import pytest
 
 from tests import _fz_trace as fz
 from tests import _proc
+from tests._tracked import built_console_script
 from tests.fixtures.ce_rig import RigClock
 from tests.test_w8_proofs import _console
 
@@ -100,6 +101,7 @@ def _made_by_socketpair(event: str, frame, args) -> bool:
         "127.0.0.1", "::1")
 
 # A value for each required query parameter a GET route takes, by name.
+BUILT_SCRIPT = built_console_script()        # read here: its `git ls-files` would be a reach inside the trace
 QUERY_FILL = {"date": "2026-11-18T00:00:00+00:00", "q": QUERY}
 
 _ACTIVE: "list | None" = None
@@ -204,7 +206,7 @@ def _drive(svc, client, bearer) -> dict:
                                                              headers=bearer).status_code))
     action = svc.lineage.conn.execute("SELECT action_id FROM action_records LIMIT 1").fetchone()
     fill = {"lineage_id": out["lineage_id"], "action_id": action[0] if action else "none", "belief_id": "1",
-            "commitment_id": "1"}
+            "commitment_id": "1", "asset": BUILT_SCRIPT}
     routes = fz.drive_routes(client, types.SimpleNamespace(rev3=1), bearer)
     out["undriven"] = routes["undriven"]
     query = dict(QUERY_FILL)

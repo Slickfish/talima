@@ -90,8 +90,18 @@ def tracked_backend() -> list[Path]:
 
 
 def tracked_frontends() -> list[Path]:
-    return tracked("frontend/*.html")
+    """Every page the instance serves: the Phase 8 console and its memory view, and the enterprise console's built
+    page (Amendment 14), whose assets sit beside it and are not pages."""
+    return tracked("frontend/*.html", "frontend/app/index.html")
 
 
-__all__ = ["REPO", "tracked", "tracked_backend", "tracked_frontends",
-           "tracked_scripts"]
+def built_console_script() -> str:
+    """The file name of the enterprise console's built script (`frontend/app/assets/`): a value for the asset
+    route's parameter. One per build; the name carries the content's hash."""
+    scripts = [p.name for p in tracked("frontend/app/assets/*.js")]
+    assert len(scripts) == 1, f"the console's build holds {len(scripts)} scripts: {scripts}"
+    return scripts[0]
+
+
+__all__ = ["REPO", "built_console_script", "tracked", "tracked_backend",
+           "tracked_frontends", "tracked_scripts"]

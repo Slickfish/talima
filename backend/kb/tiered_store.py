@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import logging
 import os
+from backend.classification import LEVELS, NOT_DECLARED, SourceMarks, above, highest, lowest
 from backend.store import ConnHandle, Database, Row, StoreTarget
 import time
 from contextlib import contextmanager
@@ -53,7 +54,7 @@ from backend.kb.gate import (  # noqa: F401 (BeliefRejected re-exported)
 )
 from backend.kb.source_policy import store_refusal
 from backend.kb.granularity import Granularity
-from backend.kb.schema import DEFAULT_DB, SUBSTRATE_RELATIONS, connect
+from backend.kb.schema import DEFAULT_DB, SUBSTRATE_RELATIONS, connect, raise_records
 
 logger = logging.getLogger("nexus.kb.store")
 
@@ -417,6 +418,8 @@ class TripleStore:
         self._defer_commits = False
         # v3.1 Phase 1 — see `admissions()`.
         self._admission_sink: "list[int] | None" = None
+        # UI-0 B4 — the levels `turn_at` has kept, so a later turn at one writes nothing.
+        self._levels_kept: set = set()
 
     # ---------- recalibration adjustments (S.2, read-time) ----------
 
@@ -529,7 +532,12 @@ class TripleStore:
         tier: int = 2,
         granularity: str | Granularity,
         source: str,
+        marks: "SourceMarks | None" = None,
     ) -> int:
+        if marks and self._defer_commits:
+            # A pass that catches one belief's failure and goes on would
+            # commit the claim without the marking it was given.
+            raise RuntimeError("a marked source is admitted on its own commit, never inside a deferred pass")
         gran = granularity.value if isinstance(granularity, Granularity) else granularity
         if gran not in Granularity.all():
             raise ValueError(f"unknown granularity {gran!r}")
@@ -588,6 +596,10 @@ class TripleStore:
         # tier MIN are untouched — this is the clock, not the record.
         refresh_clock = (relation not in SUBSTRATE_RELATIONS
                          or substrate_clock_refresh_enabled())
+        # UI-0 B4 — a claim that was here, and is marked higher now, may have
+        # been shown to any turn before: its words are in the association
+        # graph, and in those turns' records.
+        raised = marks is not None and self._raises((subject, relation, object, source), marks.classification)
         cur = self.conn.execute(
             """
             INSERT INTO triples
@@ -605,6 +617,23 @@ class TripleStore:
              int(refresh_clock)),
         )
         row = cur.fetchone()
+        # UI-0 — what the source was admitted with, in the claim's own
+        # transaction: both are kept or neither is, so no claim is ever in the
+        # store without the marking it was given. Passed in, never ambient: a
+        # turn and a seed run interleave on one event loop, and a marking held
+        # on the store would be the other's.
+        if marks:
+            try:
+                self.conn.execute(
+                    "INSERT INTO source_marks (triple_id, ts, classification, reliability, route, lineage_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (int(row["id"]), now, marks.classification, marks.reliability, marks.route, marks.lineage_id))
+                if raised:
+                    self.conn.execute(self._KEEP_LEVEL, (marks.classification,))
+                    self._raise_records_shown(int(row["id"]), marks.classification)
+            except Exception:
+                self.conn.rollback()
+                raise
         # Packet AA — one commit per PASS when a `deferred_pass()` is open.
         # Outside one, per-row commit is unchanged: every other caller keeps
         # durability-on-return, the contract they were written against.
@@ -634,6 +663,109 @@ class TripleStore:
             yield sink
         finally:
             self._admission_sink = previous
+
+    def marks_in_force(self, belief_ids: Iterable[int]) -> "dict[int, dict]":
+        """`{id: {"classification": …, "reliability": …}}` for the claims that
+        carry a mark, each key only when one was declared (UI-0): the highest
+        classification ever declared and the latest reliability supplied."""
+        ids = sorted({int(b) for b in belief_ids if b is not None})
+        out: dict[int, dict] = {}
+        for at in range(0, len(ids), 500):
+            part = ids[at:at + 500]
+            holes = ",".join("?" * len(part))
+            for r in self.conn.execute(
+                    f"SELECT triple_id, classification, reliability FROM source_marks "
+                    f"WHERE triple_id IN ({holes}) ORDER BY id", part).fetchall():
+                mark = out.setdefault(int(r["triple_id"]), {})
+                if r["classification"] is not None:
+                    mark["classification"] = highest((mark.get("classification"), r["classification"]))
+                if r["reliability"] is not None:
+                    mark["reliability"] = r["reliability"]
+        return out
+
+    def marked(self) -> bool:
+        """Whether any claim of this store carries a classification: one read of a table that is empty by default."""
+        return self.conn.execute(
+            "SELECT 1 FROM source_marks WHERE classification IS NOT NULL LIMIT 1").fetchone() is not None
+
+    def levels_marked(self) -> list:
+        """Each classification a claim here has been given, once."""
+        return [r["classification"] for r in self.conn.execute(
+            "SELECT DISTINCT classification FROM source_marks WHERE classification IS NOT NULL").fetchall()]
+
+    def _raises(self, key: tuple, level: "str | None") -> bool:
+        """Whether `level` puts a claim that is here already higher than its marks do."""
+        if level is None:
+            return False
+        row = self.conn.execute(
+            "SELECT id FROM triples WHERE subject = ? AND relation = ? AND object = ? AND source = ?", key).fetchone()
+        return row is not None and above(level, self.marks_in_force([row["id"]]).get(row["id"], {}).get("classification"))
+
+    def _raise_records_shown(self, triple_id: int, level: str) -> None:
+        """Every record this claim was shown in is at `level` now, unless it is as high already. A store that keeps no
+        records has none to raise."""
+        if not self.conn.has_table("lineage_injections"):
+            return
+        shown = self.conn.execute(
+            "SELECT i.lineage_id, r.classification, x.level FROM lineage_injections i "
+            "JOIN lineage_records r ON r.lineage_id = i.lineage_id "
+            "LEFT JOIN records_raised x ON x.lineage_id = i.lineage_id WHERE i.belief_id = ?", (triple_id,)).fetchall()
+        raise_records(self.conn, [r["lineage_id"] for r in shown
+                                  if above(level, highest((r["classification"], r["level"])))], level)
+
+    _KEEP_LEVEL = "INSERT OR IGNORE INTO turn_levels (level) VALUES (?)"
+
+    def turn_at(self, level: "str | None") -> None:
+        """A turn here carries `level` (UI-0 B4): kept for good, on its own
+        commit. Said before the turn's words can reach the association graph."""
+        if level in self._levels_kept:
+            return
+        self.conn.execute(self._KEEP_LEVEL, (level or NOT_DECLARED,))
+        if not self._defer_commits:
+            self.conn.commit()
+            self._levels_kept.add(level)
+
+    def turn_levels(self) -> list:
+        """Every level a turn here has carried, once; None for those nobody marked."""
+        return [None if r["level"] == NOT_DECLARED else r["level"]
+                for r in self.conn.execute("SELECT level FROM turn_levels").fetchall()]
+
+    def relations_of(self, belief_ids: Iterable[int]) -> "dict[int, str]":
+        """`{id: its relation}` for the claims that exist."""
+        ids = sorted({int(b) for b in belief_ids})
+        out: dict[int, str] = {}
+        for at in range(0, len(ids), 500):
+            part = ids[at:at + 500]
+            out.update((int(r["id"]), r["relation"]) for r in self.conn.execute(
+                f"SELECT id, relation FROM triples WHERE id IN ({','.join('?' * len(part))})", part).fetchall())
+        return out
+
+    def marking_of_names(self, names: Iterable[str], *,
+                         exclude_relations: Sequence[str] = ()) -> "str | None":
+        """The highest level among `names`, each read at the LOWEST level of
+        the claims that hold it as subject or object, archived ones included
+        (UI-0). A name that a claim nobody marked also holds says nothing
+        marked; a name only SECRET claims hold is what those claims say. None
+        when none is marked, and for a name no claim holds.
+
+        A store that holds no marking answers after one read of an empty
+        table, so a turn on it pays nothing for the rule."""
+        if not self.marked():
+            return None
+        found, left_out = [], list(exclude_relations) or [""]        # no claim's relation is the empty string
+        excluded = ",".join("?" * len(left_out))
+        for name in sorted({n for n in names if n}):
+            args = [name, name, *left_out]
+            if self.conn.execute(
+                    f"SELECT 1 FROM triples t WHERE (t.subject = ? OR t.object = ?) AND t.relation NOT IN ({excluded}) "
+                    "AND NOT EXISTS (SELECT 1 FROM source_marks m WHERE m.triple_id = t.id "
+                    "AND m.classification IS NOT NULL) LIMIT 1", args).fetchone():
+                continue                                     # a claim nobody marked holds it too
+            ids = [r["id"] for r in self.conn.execute(
+                f"SELECT t.id FROM triples t WHERE (t.subject = ? OR t.object = ?) AND t.relation NOT IN ({excluded})",
+                args).fetchall()]
+            found.append(lowest(m["classification"] for m in self.marks_in_force(ids).values()))
+        return highest(found)
 
     def add_many(self, triples: Iterable[dict]) -> int:
         n = 0
@@ -919,7 +1051,8 @@ class TripleStore:
         ).fetchone()
         return self._row_to_triple(row) if row else None
 
-    def search_terms(self, terms: Sequence[str], *, limit: int = 20) -> list[Triple]:
+    def search_terms(self, terms: Sequence[str], *, limit: int = 20,
+                     exclude_relations: Sequence[str] = ()) -> list[Triple]:
         """Find triples whose subject or object loosely matches any term.
         Phase 2 uses LIKE; Phase 7 swaps to vector similarity over the same rows.
 
@@ -930,10 +1063,14 @@ class TripleStore:
         term gets an equal slice of the limit (floor 5); results are
         deduplicated by triple id, then re-sorted tier ASC / weight DESC.
         `limit` remains the TOTAL cap.
+
+        A row of one of `exclude_relations` is not looked at, so it takes no
+        place under the quota from a row that is (UI-0 B4).
         """
         if not terms:
             return []
         per_term = max(5, limit // len(terms))
+        not_these = f"AND relation NOT IN ({','.join('?' * len(exclude_relations))}) " if exclude_relations else ""
         # F.2 — `archived = 0`: a superseded belief keeps every record field
         # and stays resolvable by id, but must not compete for retrieval slots.
         # Before F.2 the archive marker was tier 4, which did not exclude the
@@ -944,12 +1081,12 @@ class TripleStore:
             "WHERE archived = 0 AND (LOWER(subject) LIKE ? OR LOWER(object) LIKE ?) "
             # SNIP-DET — `id ASC` makes the order TOTAL: which tied rows survive
             # the per-term LIMIT was SQLite's unspecified tie order before.
-            "ORDER BY tier ASC, weight DESC, id ASC LIMIT ?"
+            + not_these + "ORDER BY tier ASC, weight DESC, id ASC LIMIT ?"
         )
         seen: dict[int, Triple] = {}
         for term in terms:
             wildcard = f"%{term.lower()}%"
-            rows = self.conn.execute(sql, (wildcard, wildcard, per_term)).fetchall()
+            rows = self.conn.execute(sql, (wildcard, wildcard, *exclude_relations, per_term)).fetchall()
             for r in rows:
                 t = self._row_to_triple(r)
                 if t.id not in seen:
@@ -998,36 +1135,53 @@ class TripleStore:
                         found.add(surface)
         return found
 
-    def surface_classes(self, surfaces: Sequence[str], *,
-                        exclude_relations: Sequence[str] = ()) -> dict[str, str]:
+    def surface_classes(self, surfaces: Sequence[str], *, exclude_relations: Sequence[str] = (),
+                        level: "str | None" = LEVELS[-1]) -> dict[str, str]:
         """BA fix 4 — for each of `surfaces` that is the subject or object of
         a live claim row, the STRONGEST evidence class among those rows
         (earliest in CLASS_ORDER). The cortex section renders it beside the
         concept; a concept carried by a human assertion and by an
         extraction reads as asserted, because that is the best standing the
         store can vouch for. Read-only; the same query shape as
-        `surfaces_with_claims`, returning classes instead of presence."""
+        `surfaces_with_claims`, returning classes instead of presence.
+
+        UI-1 — `level` is what the turn that is told carries. A claim marked
+        above it lends a name neither its class nor a place, unless nothing
+        lower holds the name (`marking_of_names`, archived claims included):
+        the name then brings the turn's record to the lowest that does."""
         surfaces = [s for s in surfaces if s]
         if not surfaces:
             return {}
         rank = {c: i for i, c in enumerate(CLASS_ORDER)}
         best: dict[str, str] = {}
+        held: dict[str, list] = {}
+        marked = self.marked()                               # one read of a table that is empty by default
         for i in range(0, len(surfaces), 200):
             chunk = surfaces[i:i + 200]
             ph = ",".join("?" for _ in chunk)
-            sql = (f"SELECT subject, object, source FROM triples WHERE archived = 0 "
+            sql = (f"SELECT id, subject, object, source, archived FROM triples WHERE (archived = 0 OR ? = 1) "
                    f"AND (subject IN ({ph}) OR object IN ({ph}))")
-            params: list = [*chunk, *chunk]
+            params: list = [int(marked), *chunk, *chunk]
             if exclude_relations:
                 xph = ",".join("?" for _ in exclude_relations)
                 sql += f" AND relation NOT IN ({xph})"
                 params.extend(exclude_relations)
-            wanted = set(chunk)
-            for r in self.conn.execute(sql, params).fetchall():
-                cls = classify(r["source"])
+            wanted, rows = set(chunk), self.conn.execute(sql, params).fetchall()
+            marks = self.marks_in_force(r["id"] for r in rows) if marked else {}
+            for r in rows:
+                cls, own = classify(r["source"]), marks.get(int(r["id"]), {}).get("classification")
                 for surface in (r["subject"], r["object"]):
-                    if surface in wanted and rank.get(cls, 99) < rank.get(best.get(surface), 99):
+                    if surface not in wanted:
+                        continue
+                    if marked:
+                        held.setdefault(surface, []).append((own, None if r["archived"] else cls))
+                    elif rank.get(cls, 99) < rank.get(best.get(surface), 99):
                         best[surface] = cls
+        for surface, claims in held.items():
+            told = highest((level, lowest(own for own, _ in claims)))
+            may = [cls for own, cls in claims if cls is not None and not above(own, told)]
+            if may:
+                best[surface] = min(may, key=lambda cls: rank.get(cls, 99))
         return best
 
     def anchored_exact(self, surfaces: Sequence[str], *,

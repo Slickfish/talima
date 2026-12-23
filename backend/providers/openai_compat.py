@@ -46,7 +46,7 @@ import httpx
 from backend.providers.api_common import ApiRefused, OpenAICompatEmbedder, api_model_registry, law_v, refusal
 from backend.providers.api_settings import ApiSettings, EmbedSettings, embed_settings, openai_settings
 from backend.providers.backends import OPENAI
-from backend.providers.base import LLMProvider, health_timeout, list_models_timeout, reply_separation_enabled
+from backend.providers.base import LLMProvider, error_pieces, health_timeout, list_models_timeout, reply_separation_enabled
 from backend.providers.lmstudio import lmstudio_delta_pieces
 
 LABEL = "the OpenAI-compatible endpoint"
@@ -62,8 +62,8 @@ openai_delta_pieces = lmstudio_delta_pieces
 def openai_chunk_pieces(chunk: dict, *, separate: bool) -> list[tuple[str, str]]:
     """C-38's shape for one chat-completions chunk: `("model", name)` when
     the chunk names the model that answered, then the first choice's delta
-    as `("thinking", …)` and `("content", …)` pieces. Pure, so the parse is
-    testable without an endpoint."""
+    as `("thinking", …)` and `("content", …)` pieces, then an error the
+    chunk holds (UI-1). Pure, so the parse is testable without an endpoint."""
     out: list[tuple[str, str]] = []
     model = chunk.get("model")
     if isinstance(model, str) and model:
@@ -72,7 +72,7 @@ def openai_chunk_pieces(chunk: dict, *, separate: bool) -> list[tuple[str, str]]
     if choices:
         delta = (choices[0] or {}).get("delta") or {}
         out += openai_delta_pieces(delta, separate=separate)
-    return out
+    return out + (error_pieces(chunk) if separate else [])
 
 
 class OpenAICompatProvider(LLMProvider):

@@ -24,6 +24,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from backend import classification as marking
+from backend import one_level as _one_level
 from backend.data_root import paths_under
 from backend.kb import as_of as _as_of
 from backend.kb.assertion import HUMAN_SOURCE, assertion_triples, looks_like_assertion
@@ -55,7 +57,9 @@ class RecordNotWritten(RuntimeError):
 SERVER_NAME = "nexus"
 # The `mcp` contract's version. 1 = MCP-2; 2 = W0b: `nexus_status` carries
 # `replay_capture` (the switches in force and the kept request bytes).
-MCP_CONTRACT_VERSION = 5      # 3 = W6; 4 = W9 (nexus_commit, identity); 5 = W10b (nexus_record_action)
+# 3 = W6; 4 = W9 (nexus_commit, identity); 5 = W10b (nexus_record_action); 6 = UI-0 (`classification` on
+# nexus_retrieve; `classification` and `reliability` on nexus_assert_confirm, and the `marks` it wrote)
+MCP_CONTRACT_VERSION = 6
 HOUSEKEEPING_INTERVAL_SECONDS = 300.0       # KAIROS's poll: the seal's own cadence
 DAEMON_FREE = ("no HTTP server runs in this process, no bearer token exists, and NEXUS "
                "calls no model: the client's model answers between nexus_retrieve and "
@@ -143,7 +147,7 @@ class NexusRuntime:
 
     # -- the two halves --------------------------------------------------------
     async def retrieve(self, question: str, *, scope: str = "default",
-                       work_unit: str | None = None) -> TurnHandle:
+                       work_unit: str | None = None, classification: str | None = None) -> TurnHandle:
         """The first half on the process's state. The frames the console would
         stream are dropped (no stream to carry them); the handle is kept."""
         self.expire_handles()
@@ -154,7 +158,7 @@ class NexusRuntime:
                 retriever=s.retriever, hippocampus=s.hippocampus, procedural=s.procedural,
                 vector_store=s.vector, predictive=s.predictive,
                 scope=scope, work_units=s.work_units, session_id=MCP_SESSION_ID,
-                work_unit=work_unit, accountable=self.owner):
+                work_unit=work_unit, accountable=self.owner, classification=classification):
             if frame is None:
                 handle = payload
         assert handle is not None
@@ -354,6 +358,7 @@ class AssertConfirmOut(BaseModel):
     beliefs: list[dict]
     shaped: bool
     admitted_to_unit: int
+    marks: dict | None = None        # UI-0 — what the claims were marked with; None when nothing was declared
 
 
 # ---------------------------------------------------------------------------
@@ -372,12 +377,19 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
 
     @server.tool()
     async def nexus_retrieve(question: str, scope: str = "default",
-                             work_unit: str | None = None) -> RetrieveOut:
+                             work_unit: str | None = None, classification: str | None = None) -> RetrieveOut:
         """Call BEFORE answering. Returns the context block NEXUS would inject
         for this question — put it, verbatim, into the context you answer
         from — and a retrieval_id to pass to nexus_record after you answer.
+        `classification` is the protective marking of the request, if it has
+        one: UNOFFICIAL, OFFICIAL, OFFICIAL: Sensitive, PROTECTED, SECRET or
+        TOP SECRET, spelled exactly; anything else is refused.
         """
-        handle = await runtime.retrieve(question, scope=scope, work_unit=work_unit)
+        try:
+            declared = marking.level(classification)
+        except marking.MarkRefused as e:
+            raise ToolError(f"refused: {e}") from None
+        handle = await runtime.retrieve(question, scope=scope, work_unit=work_unit, classification=declared)
         return RetrieveOut(
             block=handle.dynamic_block, retrieval_id=handle.retrieval_id,
             injected=[rt.triple.id for rt in handle.hits if rt.triple.id is not None],
@@ -401,23 +413,19 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
             coverage=runtime.coverage.counters())
 
     @server.tool()
-    def nexus_recall(belief_id: int, limit: int = 100, offset: int = 0) -> dict:
+    def nexus_recall(belief_id: int, limit: int = 100, offset: int = 0, classification: str = "") -> dict:
         """Every sealed answer that rested on a claim, oldest first (read-only).
         Rows name each record's accountable identity and how it was established.
+        One classification at a time: refused by name when the answers carry
+        several, until `classification` asks for one.
         """
-        s = runtime.services
-        triple = s.store.get_by_id(belief_id)
-        limit = max(1, min(int(limit), 500))
-        offset = max(0, int(offset))
-        rows, total = s.lineage.records_injecting(belief_id, limit=limit, offset=offset)
+        try:
+            at_one_level = _one_level.recall(runtime.services, belief_id, classification,
+                                             limit=max(1, min(int(limit), 500)), offset=max(0, int(offset)))
+        except _one_level.ViewRefused as e:
+            raise ToolError(f"refused: {e}") from None
         return {
-            "belief_id": belief_id,
-            "resolved": triple is not None,
-            "claim": (None if triple is None else {
-                "subject": triple.subject, "relation": triple.relation,
-                "object": triple.object, "source": triple.source,
-                "archived": bool(getattr(triple, "archived", False))}),
-            "records": rows, "total": total, "limit": limit, "offset": offset,
+            **at_one_level,
             "sorted_by": "ts ascending", "read_from": "injected",
             "per_person": RECALL_PER_PERSON,
             "note": ("built from the injected set, not the cited flag: the flag "
@@ -429,10 +437,11 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
 
     @server.tool()
     def nexus_asof(date: str, subject: str | None = None, relation: str | None = None,
-                   source: str | None = None, limit: int = 100, offset: int = 0) -> dict:
+                   source: str | None = None, limit: int = 100, offset: int = 0, classification: str = "") -> dict:
         """What the store held at an instant (read-only). `date` must be an
         instant with a UTC offset, e.g. 2026-03-12T23:59:59+08:00; a bare
-        date is refused by name.
+        date is refused by name. One classification at a time: refused by name
+        when the claims carry several, until `classification` asks for one.
         """
         try:
             instant = _as_of.resolve_instant(date)
@@ -445,8 +454,11 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
         conn = s.store.conn
         earliest = _as_of.earliest_admission(conn)
         ledger = _as_of.archival_ledger_from(conn)
-        rows, total = _as_of.held_at(conn, instant["ts"], subject=subject, relation=relation,
-                                     source=source, limit=limit, offset=offset)
+        try:
+            rows, total, level = _one_level.held_claims(s, instant["ts"], classification, subject=subject,
+                                                        relation=relation, source=source, limit=limit, offset=offset)
+        except _one_level.ViewRefused as e:
+            raise ToolError(f"refused: {e}") from None
         if earliest is None:
             reason = "the store holds no claim"
         elif instant["ts"] < earliest:
@@ -454,7 +466,7 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
         else:
             reason = None
         return {
-            "as_of": instant, "claims": rows, "total": total, "limit": limit, "offset": offset,
+            "as_of": instant, "claims": rows, "total": total, **level, "limit": limit, "offset": offset,
             "sorted_by": "admitted_at ascending, then claim key (subject, relation, object, source)",
             "filters": {"subject": subject, "relation": relation, "source": source},
             "earliest_admitted_at": earliest, "reason": reason,
@@ -485,20 +497,28 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
 
     @server.tool()
     def nexus_assert_confirm(sentence: str, confirmed: bool = False, scope: str = "default",
-                             work_unit: str | None = None) -> AssertConfirmOut:
+                             work_unit: str | None = None, classification: str | None = None,
+                             reliability: str | None = None) -> AssertConfirmOut:
         """Store the statement as the user's own belief. Law 3: nothing is
         stored unless confirmed is true; a call without it is refused and
-        recorded as a declined governed act.
+        recorded as a declined governed act. `classification` is the
+        statement's protective marking and `reliability` the grade of its
+        source, each only as the user gave it.
         """
         s = runtime.services
+        route = "mcp:nexus_assert_confirm"
         text = (sentence or "").strip()
         if not text:
             raise ToolError("refused: empty_sentence — send the sentence the user asserted")
+        try:
+            marks = marking.marks_of(classification, reliability, route)
+        except marking.MarkRefused as e:
+            raise ToolError(f"refused: {e}") from None
         if not confirmed:
             rec = None
             if getattr(s, "recalibration", None) is not None:
                 rec = s.recalibration.record_refusal(
-                    route="mcp:nexus_assert_confirm", rule="law3_unconfirmed",
+                    route=route, rule="law3_unconfirmed",
                     detail="confirmed=true required", scope=scope,
                     request={"sentence_sha256": _sha(text), "confirmed": False, "work_unit": work_unit})
             tail = f" (recorded, event {rec['event_id']})" if rec else " (refusal ledger off: declared, not recorded)"
@@ -517,7 +537,7 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
                 try:
                     bid = s.store.add(subject=t.subject, relation=t.relation, object=t.object,
                                       weight=t.weight, tier=t.tier, granularity=Granularity.TOPIC,
-                                      source=HUMAN_SOURCE)
+                                      source=HUMAN_SOURCE, marks=marks)
                 except BeliefRejected as e:
                     stored.append({"refused": str(e), "subject": t.subject})
                     continue
@@ -533,7 +553,8 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
             junction = s.work_units.admit(admitted, unit["work_unit_id"], turn=s.state.turn_count, lineage_id=None)
         return AssertConfirmOut(sentence=text, stored=sum(1 for b in stored if "belief_id" in b),
                                 refused=sum(1 for b in stored if "refused" in b),
-                                beliefs=stored, shaped=True, admitted_to_unit=junction)
+                                beliefs=stored, shaped=True, admitted_to_unit=junction,
+                                marks=marks.declared(len(set(admitted))) if marks else None)
 
     @server.tool()
     def nexus_commit(content: str, confirmed: bool = False) -> CommitOut:

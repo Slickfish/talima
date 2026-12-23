@@ -97,6 +97,7 @@ async def seed_conceptnet(
     granularity: Granularity = Granularity.TOPIC,
     action_store=None,
     trigger=None,
+    marks=None,
 ) -> SeedResult:
     """Fetch ConceptNet edges for each concept and persist as triples.
 
@@ -149,7 +150,7 @@ async def seed_conceptnet(
                     store.add(
                         subject=start, relation=rel, object=end,
                         weight=weight, tier=2, granularity=granularity,
-                        source="conceptnet",
+                        source="conceptnet", marks=marks,
                     )
                 except BeliefRejected as rej:
                     _record(refusals, concept, rej)
@@ -167,6 +168,7 @@ async def seed_wikidata(
     granularity: Granularity = Granularity.TOPIC,
     action_store=None,
     trigger=None,
+    marks=None,
 ) -> SeedResult:
     """Fetch Wikidata triples for each concept via SPARQL.
 
@@ -282,6 +284,7 @@ async def seed_wikidata(
                         tier=2,
                         granularity=granularity,
                         source="wikidata",
+                        marks=marks,
                     )
                 except BeliefRejected as rej:
                     _record(refusals, concept, rej)
@@ -296,6 +299,7 @@ def seed_offline_fixture(
     *,
     confirmed: bool,
     granularity: Granularity = Granularity.TOPIC,
+    marks=None,
 ) -> SeedResult:
     """Tiny offline fixture so tests + first-run UX work without network.
     Mirrors the shape of ConceptNet output.
@@ -327,7 +331,7 @@ def seed_offline_fixture(
         try:
             store.add(
                 subject=s, relation=r, object=o, weight=w,
-                tier=1, granularity=granularity, source="offline_fixture",
+                tier=1, granularity=granularity, source="offline_fixture", marks=marks,
             )
         except BeliefRejected as rej:
             _record(refusals, "offline_fixture", rej)

@@ -14,12 +14,13 @@ WHAT IS NOT HELD
 """
 from __future__ import annotations
 
-import os
+from pathlib import Path
 
 import pytest
 
 from backend.learn import questions
 from scripts import cl_question_rig as rig
+from tests._open_files import LISTED, held, held_at_last, under, under_at_last
 from tests._tracked import REPO
 from tests.fixtures import cl_worlds
 
@@ -207,13 +208,11 @@ def test_witness_a_page_with_another_figure_or_without_its_paragraph_is_named():
 
 
 
-@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"),
+@pytest.mark.skipif(not LISTED,
                     reason="open files are counted from the process's own list, which this platform does not give")
 def test_a_served_store_closes_every_file_it_opened(tmp_path):
     """Forty worlds, two arms each: a store that kept its files would pass the usual limit of 1,024 open files
     before the measurement finished (it did, at world 35)."""
-    def held() -> int:
-        return len(os.listdir("/proc/self/fd"))
     (tmp_path / "first").mkdir()
     with cl_worlds.served(tmp_path / "first"):               # the first loads modules and their own caches
         pass
@@ -224,8 +223,9 @@ def test_a_served_store_closes_every_file_it_opened(tmp_path):
             claim = live.claim("amber anchor", "requires", "weekly inspection")
             live.record([claim])
             assert live.outcome("confirming", belief_ids=[claim]).status_code == 200
-            during = held()
-    assert during >= before + 5, "non-vacuity: a served store holds files open while it is served"
-    # The vector store's own file is released when its client is collected, so the last store's one or two may
-    # still be counted: a bound that does not grow with the stores (five kept open would be seventy-five).
-    assert held() <= before + 2, (before, held())
+            during = {Path(name).name for name in under(tmp_path / str(n))}        # on Postgres its claims are in no file
+            assert {"chroma.sqlite3", "kb.db.lock"} <= during, ("non-vacuity: a served store holds files open", during)
+    # The vector store closes its own file from a thread of its own, some time after its client is collected, so both are
+    # given time: the stores' own files to none, and everything open to a bound that does not grow with the stores.
+    assert under_at_last(tmp_path) == []
+    assert held_at_last(before + 2) <= before + 2, (before, held())

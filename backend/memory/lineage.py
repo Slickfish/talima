@@ -19,7 +19,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import secrets
+from backend.classification import NOT_DECLARED, above as _above, highest as _highest_marking
 from backend.memory import commitments as _commitments
 from backend.store import Database, Error, Row, StoreTarget, connect as store_connect
 import time
@@ -305,7 +307,20 @@ CREATE TABLE IF NOT EXISTS lineage_records (
     -- with nothing installed or the switch off, and every earlier record.
     -- Hashed into the record only when present, the LS rule, so every
     -- earlier record recomputes unchanged.
-    learned_components  TEXT
+    learned_components  TEXT,
+    -- UI-0: the highest protective marking of what the model was shown: what
+    -- the request declared, the injected sources' and the history's. NULL =
+    -- not declared, which is not a level: every record nobody marked, and
+    -- every earlier one. Hashed into the record only when present, the LS
+    -- rule, so every earlier record recomputes unchanged.
+    classification      TEXT,
+    -- UI-1: what the reference gateway did with this turn's search results,
+    -- as canonical JSON: how many it admitted and withheld, by which rule,
+    -- and the rank and rules of each one withheld. No text of a result and
+    -- no address. NULL when the gateway was off or judged nothing: nearly
+    -- every record, and every earlier one. Hashed into the record only when
+    -- present, the LS rule, so every earlier record recomputes unchanged.
+    reference_gateway   TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_lineage_ts ON lineage_records(ts);
 
@@ -387,6 +402,18 @@ CREATE INDEX IF NOT EXISTS idx_injections_lineage ON lineage_injections(lineage_
 
 RECALL_INDEX_TABLE = "lineage_injections"
 
+#: UI-0 B4 — a record is at the level its sources are at now: the one in `records_raised` when a claim it was shown
+#: has been marked higher since, else the one it was sealed at. A statement joins `RAISED` and reads `x.level` first.
+RAISED = "LEFT JOIN records_raised x ON x.lineage_id = r.lineage_id"
+#: Keeps the records at one level ("not declared": those nobody marked), or every record when the level is None. Its
+#: parameters are `at_level`'s.
+AT_LEVEL = "COALESCE(x.level, r.classification, ?) = COALESCE(?, x.level, r.classification, ?)"
+
+
+def at_level(level: "str | None") -> tuple:
+    return NOT_DECLARED, level, NOT_DECLARED
+
+
 # MCP-2 — the record's scope vocabulary. `full_turn` is the console's turn,
 # the default, stored as NULL and never hashed; `mcp_block` is a turn split
 # at the model call across a client's model, stored and sealed.
@@ -417,8 +444,9 @@ IDENTITY_MECHANISMS = {
 # describes. 1 = AR; 2 = W4: each row's `identity_label` reads the record's
 # `identity_mechanism` (NULL is `asserted`) where version 1 printed the
 # literal `asserted` on every row, and the declaration says what each label
-# means. The keys did not change.
-RECALL_CONTRACT_VERSION = 2
+# means. The keys did not change. 3 = UI-0: the view is bound to one level
+# (`classification=`, `other_levels`, `claim_withheld`), refused when mixed.
+RECALL_CONTRACT_VERSION = 3
 RECALL_PER_PERSON = {
     "declared": True,
     "field": "accountable",
@@ -455,6 +483,35 @@ def learned_components_value(value) -> "dict | None":
     return {kind: value[kind] for kind in sorted(value)}
 
 
+GATEWAY_VERDICT_KEYS = frozenset({"state", "admitted", "withheld", "by_rule", "withheld_results"})
+_RULE_NAME = re.compile(r"[a-z_]{1,40}")
+
+
+def reference_gateway_value(value) -> "dict | None":
+    """UI-1 — what `record_turn` stores for `reference_gateway`: None when the gateway judged nothing, else exactly
+    the declaration it made on the turn's `rag_injected` frame. Anything else is refused, so nothing a search result
+    said can be put in a record under this name: the values are counts, ranks and the names of rules."""
+    if value is None:
+        return None
+
+    def count(n) -> bool:
+        return type(n) is int and n >= 0
+
+    def rules(names) -> bool:
+        return all(isinstance(n, str) and _RULE_NAME.fullmatch(n) for n in names)
+
+    ok = (isinstance(value, dict) and set(value) == GATEWAY_VERDICT_KEYS and value["state"] == "on"
+          and count(value["admitted"]) and count(value["withheld"])
+          and isinstance(value["by_rule"], dict) and rules(value["by_rule"]) and all(map(count, value["by_rule"].values()))
+          and isinstance(value["withheld_results"], (list, tuple))
+          and all(isinstance(w, dict) and set(w) == {"rank", "rules"} and count(w["rank"])
+                  and isinstance(w["rules"], (list, tuple)) and rules(w["rules"]) for w in value["withheld_results"]))
+    if not ok:
+        raise ValueError("reference_gateway is not the gateway's declaration: its state, its counts, and the rank and "
+                         "rules of each result withheld, and nothing else")
+    return json.loads(json.dumps(value, sort_keys=True))
+
+
 def forecast_from_text(text):
     """W6 — the record's forecast as its column holds it: None for NULL; the
     dict when the text is exactly the writer's form of it (sorted keys,
@@ -476,8 +533,9 @@ def forecast_from_text(text):
 
 # W8 (D9) — what a tombstone keeps of a record's hashed fields, and how it
 # marks the rest. A NOT NULL column holds the mark (self-describing, never a
-# plausible value); a nullable one holds NULL.
-TOMBSTONE_KEPT_FIELDS = ("lineage_id", "ts", "learning_mode", "injected")
+# plausible value); a nullable one holds NULL. UI-0 — `classification` is
+# kept: a disposed record that read as undeclared would have lost its marking.
+TOMBSTONE_KEPT_FIELDS = ("lineage_id", "ts", "learning_mode", "injected", "classification")
 TOMBSTONE_MARK = "tombstoned"
 # Each dropped field's statement, spelled whole so every one is a statement the
 # dialect guard prepares on Postgres; a hashed field with no entry here is
@@ -507,6 +565,7 @@ _TOMBSTONE_DROP = {   # field -> (the statement that drops it, the value it leav
     "envelope_version": ("UPDATE lineage_records SET envelope_version = ? WHERE lineage_id = ?", None),
     "forecast": ("UPDATE lineage_records SET forecast = ? WHERE lineage_id = ?", None),
     "learned_components": ("UPDATE lineage_records SET learned_components = ? WHERE lineage_id = ?", None),
+    "reference_gateway": ("UPDATE lineage_records SET reference_gateway = ? WHERE lineage_id = ?", None),
 }
 
 
@@ -611,6 +670,10 @@ def _hash_payload_from_row(row: Row) -> dict:
         # exactly the writer's form, otherwise the text itself, which no
         # record was hashed over and is named.
         "learned_components": forecast_from_text(opt("learned_components")),
+        # UI-0 — row-tolerantly like the rest.
+        "classification":     opt("classification"),
+        # UI-1 — the same reader as the two JSON fields above.
+        "reference_gateway":  forecast_from_text(opt("reference_gateway")),
     }
 
 
@@ -686,6 +749,12 @@ class LineageRecord:
     # (hashed when present): {"scorer": version} and, when the scorer names
     # one, {"projection": version}. None = no learned component was applied.
     learned_components: dict | None = None
+    # UI-0 — the highest protective marking of what the model was shown
+    # (hashed when present). None = not declared, never a default level.
+    classification:     str | None = None
+    # UI-1 — the reference gateway's verdicts on this turn's search results
+    # (hashed when present). None = it was off, or judged nothing.
+    reference_gateway:  dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -711,6 +780,8 @@ class LineageRecord:
             "envelope_version":   self.envelope_version,        # W6 — None: no policy installed, or before W6
             "forecast":           self.forecast,                # W6 — None: no forecast ran
             "learned_components": self.learned_components,      # CL-3 — None: no learned component was applied
+            "classification":     self.classification,          # UI-0 — None: not declared
+            "reference_gateway":  self.reference_gateway,       # UI-1 — None: the gateway judged nothing
             "boundary_asserted":  self.boundary_asserted,
             "boundary_asserted_by": self.boundary_asserted_by,
             "attribution_flags":  list(self.attribution_flags),
@@ -750,12 +821,16 @@ class LineageStore:
         self.conn.executescript(HELD_COMMITMENTS_DDL)    # W9 (D8): commit now, reveal later
         from backend.memory.record_schema import ACTION_RECORDS_DDL
         self.conn.executescript(ACTION_RECORDS_DDL)      # W10b (D1): governed actions
+        from backend.memory.record_schema import RECORDS_RAISED_DDL, SOURCE_MARKS_DDL
+        self.conn.executescript(SOURCE_MARKS_DDL)        # UI-0 B4: a record's level is read from its claims' marks
+        self.conn.executescript(RECORDS_RAISED_DDL)      # UI-0 B4: this store and the claims' both write it
         self._migrate_scope()
         self.conn.commit()
         # AR — index rows for records written before the index existed. A
         # derived write, idempotent (INSERT OR IGNORE), declared on the
         # coverage block; the sealed record is not touched.
         self.recall_index_backfilled = self._index_backfill()
+        self.raise_at_open()
         # W8 — salts and a commitment root for every record that has none
         # (written before W8). A derived write; the records are not touched.
         self.commitments_backfilled = self._commitments_backfill()
@@ -835,6 +910,13 @@ class LineageStore:
         # new records only when present. NULL on every earlier record.
         if "learned_components" not in cols:
             self.conn.execute("ALTER TABLE lineage_records ADD COLUMN learned_components TEXT")
+        # UI-0 — one column more, additive and nullable, after CL-3's and in
+        # the DDL's order; hashed into new records only when present.
+        if "classification" not in cols:
+            self.conn.execute("ALTER TABLE lineage_records ADD COLUMN classification TEXT")
+        # UI-1 — one more, the same way: after UI-0's, in the DDL's order.
+        if "reference_gateway" not in cols:
+            self.conn.execute("ALTER TABLE lineage_records ADD COLUMN reference_gateway TEXT")
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS scope_meta ("
             "id INTEGER PRIMARY KEY CHECK (id = 1), "
@@ -966,6 +1048,15 @@ class LineageStore:
         # column is named, whatever it is.
         if payload.get("learned_components") is not None:
             body["learned_components"] = payload["learned_components"]
+        # UI-0 — the marking, by the same rule: absent means NULL and nothing
+        # else, so every record nobody marked recomputes byte for byte, and a
+        # marking written into a sealed record's NULL column, changed in it or
+        # taken away is named, whatever it is.
+        if payload.get("classification") is not None:
+            body["classification"] = payload["classification"]
+        # UI-1 — what the reference gateway withheld, by the same rule.
+        if payload.get("reference_gateway") is not None:
+            body["reference_gateway"] = payload["reference_gateway"]
         return body
 
     @staticmethod
@@ -1010,6 +1101,8 @@ class LineageStore:
         envelope_version: str | None = None,
         forecast: dict | None = None,
         learned_components: dict | None = None,
+        classification: str | None = None,
+        reference_gateway: dict | None = None,
         lineage_id: str | None = None,
         response_bytes: bytes | None = None,
         in_transaction=None,
@@ -1051,6 +1144,15 @@ class LineageStore:
         # empty one says nothing and is stored as NULL; anything that names
         # no component is refused here, before a row is written.
         lc = learned_components_value(learned_components)
+        # UI-0 — the record takes the highest marking of what the model was
+        # shown: what the caller declares (the request's and the history's)
+        # and what each injected source carries. Here, so every record says it
+        # by one rule whichever door wrote it. A value that is none of the six
+        # levels is refused before a row is written.
+        marking = _highest_marking((classification, *(item.get("classification") for item in injected
+                                                      if isinstance(item, dict))))
+        # UI-1 — the gateway's verdicts, or a refusal: no other shape is kept.
+        gv = reference_gateway_value(reference_gateway)
         # C-38 — the reply separated. `response_text` is the content stream
         # as delivered (response_hash, continuity); `answer_text` is the
         # stated answer and `reasoning_text` the reasoning, each hashed and
@@ -1123,6 +1225,8 @@ class LineageStore:
             "envelope_version":   ev,
             "forecast":           fc,
             "learned_components": lc,
+            "classification":     marking,
+            "reference_gateway":  gv,
         }
         record_hash = self.compute_record_hash(payload)
         # W0b part 5 — the record, its companions and its index rows commit
@@ -1152,9 +1256,9 @@ class LineageStore:
                 " answer_hash, reasoning_hash, answer_chars, reasoning_chars, answer_empty_reason, "
                 " record_scope, inference_seed, model_digest, inference_config_hash, "
                 " environment_hash, capture_notes, identity_mechanism, "
-                " envelope_version, forecast, learned_components) "
+                " envelope_version, forecast, learned_components, classification, reference_gateway) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (payload["lineage_id"], payload["ts"], payload["query_hash"],
                  json.dumps(payload["injected"], sort_keys=True),
                  json.dumps(payload["contradictions"], sort_keys=True),
@@ -1171,7 +1275,9 @@ class LineageStore:
                  seed, payload["model_digest"], config_hash, env_hash, notes_json,
                  payload["identity_mechanism"],
                  ev, (json.dumps(fc, sort_keys=True, separators=(",", ":")) if fc is not None else None),
-                 (json.dumps(lc, sort_keys=True, separators=(",", ":")) if lc is not None else None)),
+                 (json.dumps(lc, sort_keys=True, separators=(",", ":")) if lc is not None else None),
+                 payload["classification"],
+                 (json.dumps(gv, sort_keys=True, separators=(",", ":")) if gv is not None else None)),
             )
             # AR — the backward index, written in the same transaction as the
             # record it derives from, so the two cannot disagree by a crash
@@ -1180,6 +1286,7 @@ class LineageStore:
                 f"INSERT OR IGNORE INTO {RECALL_INDEX_TABLE} (belief_id, lineage_id) VALUES (?, ?)",
                 [(int(item["belief_id"]), payload["lineage_id"]) for item in injected
                  if isinstance(item, dict) and item.get("belief_id") is not None])
+            self._raise_if_marked(payload["lineage_id"], payload["classification"])
             # W8 — the record's salted field commitments, in its transaction. A
             # value the canonical encoding refuses (a NaN) leaves the record
             # without them, as the open-time backfill does: it is recorded and
@@ -1254,6 +1361,8 @@ class LineageStore:
             identity_mechanism=payload["identity_mechanism"],
             envelope_version=payload["envelope_version"], forecast=payload["forecast"],
             learned_components=payload["learned_components"],
+            classification=payload["classification"],
+            reference_gateway=payload["reference_gateway"],
         )
 
     # ---------- W0b: the replay capture's read side ----------
@@ -1263,6 +1372,13 @@ class LineageStore:
         row = self.conn.execute("SELECT body FROM request_bodies WHERE request_hash = ?",
                                 (request_hash,)).fetchone()
         return zlib.decompress(row["body"]) if row else None
+
+    def kept_request(self, request_hash: str) -> dict | None:
+        """The kept copy as it is stored, still compressed, for a reader that must tell a copy it cannot read from
+        one that is not there (`backend/request_view.py`)."""
+        row = self.conn.execute("SELECT encoding, body, raw_bytes FROM request_bodies WHERE request_hash = ?",
+                                (request_hash,)).fetchone()
+        return dict(row) if row else None
 
     def inference_config(self, config_hash: str) -> dict | None:
         row = self.conn.execute("SELECT config_json FROM inference_configs WHERE config_hash = ?",
@@ -1443,15 +1559,121 @@ class LineageStore:
         ).fetchone()
         return self._row_to_record(row) if row else None
 
-    def recent(self, limit: int = 20) -> list[LineageRecord]:
+    def recent(self, limit: int = 20, *, level: str | None = None) -> list[LineageRecord]:
         rows = self.conn.execute(
-            "SELECT * FROM lineage_records ORDER BY ts DESC LIMIT ?", (limit,),
+            f"SELECT r.* FROM lineage_records r {RAISED} WHERE {AT_LEVEL} ORDER BY r.ts DESC LIMIT ?",
+            (*at_level(level), limit),
         ).fetchall()
         return [self._row_to_record(r) for r in rows]
 
-    def count(self) -> int:
+    def page(self, *, level: str | None = None, before: "tuple[float, str] | None" = None, limit: int = 200,
+             since: float | None = None, until: float | None = None, scope: str | None = None,
+             work_unit: str | None = None, model: str | None = None, record_scope: str | None = None) -> list[Row]:
+        """UI-1 — records newest first, from past `before` (an instant and an id)
+        in that order, with the columns a list is made of. Each value narrows
+        by one recorded column; none is a person's."""
+        ever = float("inf")
+        at, past = before or (ever, "")
+        narrow = [x for value in (scope, work_unit, model, record_scope) for x in (int(value is not None), value)]
+        return self.conn.execute(
+            "SELECT r.lineage_id, r.ts, r.query_hash, r.injected_json, r.model_id, r.record_scope, r.scope, "
+            "r.work_unit_id, r.request_hash, r.sealed_block, r.reference_gateway, b.raw_bytes FROM lineage_records r "
+            "LEFT JOIN request_bodies b ON b.request_hash = r.request_hash "
+            f"{RAISED} WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ? AND r.ts <= ? AND (r.ts < ? OR r.lineage_id < ?) "
+            "AND (? = 0 OR r.scope = ?) AND (? = 0 OR r.work_unit_id = ?) AND (? = 0 OR r.model_id = ?) "
+            f"AND (? = 0 OR COALESCE(r.record_scope, '{FULL_TURN}') = ?) "
+            "ORDER BY r.ts DESC, r.lineage_id DESC LIMIT ?",
+            (*at_level(level), -ever if since is None else since, ever if until is None else until, at, at, past,
+             *narrow, int(limit))).fetchall()
+
+    def request_bodies(self, request_hashes) -> "dict[str, bytes]":
+        """UI-1 — `{request_hash: the kept copy, still compressed}` for those kept."""
+        wanted, out = sorted({h for h in request_hashes if h}), {}
+        for at in range(0, len(wanted), 500):
+            part = wanted[at:at + 500]
+            out.update((r["request_hash"], r["body"]) for r in self.conn.execute(
+                f"SELECT request_hash, body FROM request_bodies WHERE request_hash IN ({','.join('?' * len(part))})",
+                part).fetchall())
+        return out
+
+    def count(self, *, level: str | None = None) -> int:
+        if level is None:
+            return int(self.conn.execute(
+                "SELECT COUNT(*) AS n FROM lineage_records").fetchone()["n"])
         return int(self.conn.execute(
-            "SELECT COUNT(*) AS n FROM lineage_records").fetchone()["n"])
+            f"SELECT COUNT(*) AS n FROM lineage_records r {RAISED} WHERE {AT_LEVEL}", at_level(level)).fetchone()["n"])
+
+    # ---------- UI-0 B4: the records' levels, which a view is bound by ----------
+    #
+    # Each is the level a record is at now. What it was sealed at is its own
+    # `classification`, which nothing here changes.
+
+    def _raise_if_marked(self, lineage_id: str, sealed: "str | None") -> None:
+        """A claim marked while the turn ran puts its record at that marking from the start: the mark's own step
+        raised the records it found, and this one was not there yet. In the record's transaction, on its index rows."""
+        now = _highest_marking(r["classification"] for r in self.conn.execute(
+            f"SELECT DISTINCT m.classification FROM {RECALL_INDEX_TABLE} i JOIN source_marks m ON m.triple_id = i.belief_id "
+            "WHERE i.lineage_id = ?", (lineage_id,)).fetchall())
+        if _above(now, sealed):
+            from backend.memory.record_schema import raise_records
+            raise_records(self.conn, [lineage_id], now)
+
+    def raise_at_open(self) -> int:
+        """UI-0 B4 — a build from before the markings may have opened this store since this one did, and what it wrote
+        is at the level it was sealed at, whatever its sources carry. It is put at theirs before anything reads it, from
+        what the index and the marks hold. Returns how many records that was: none, on nearly every open."""
+        marked = _highest_marking(r["classification"] for r in self.conn.execute(
+            "SELECT DISTINCT classification FROM source_marks").fetchall())
+        if marked is None:
+            return 0
+        now: dict[str, str] = {}
+        # The records below the highest mark first, and their claims after: where every record is at that mark there is
+        # nothing to follow. CROSS JOIN is what keeps SQLite to the order written; it would start from the claims.
+        for r in self.conn.execute(
+                "SELECT DISTINCT r.lineage_id, COALESCE(x.level, r.classification) AS level, m.classification AS mark "
+                f"FROM lineage_records r {RAISED} CROSS JOIN {RECALL_INDEX_TABLE} i CROSS JOIN source_marks m "
+                "WHERE COALESCE(x.level, r.classification, ?) <> ? AND i.lineage_id = r.lineage_id "
+                "AND m.triple_id = i.belief_id", (NOT_DECLARED, marked)).fetchall():
+            if _above(r["mark"], now.get(r["lineage_id"], r["level"])):
+                now[r["lineage_id"]] = r["mark"]
+        from backend.memory.record_schema import raise_records
+        for level in sorted(set(now.values())):
+            raise_records(self.conn, [i for i, at in now.items() if at == level], level)
+        self.conn.commit()
+        return len(now)
+
+    def levels(self) -> list:
+        """Each level the records are at, once; None for those nobody marked."""
+        return [r["level"] for r in self.conn.execute(
+            f"SELECT DISTINCT COALESCE(x.level, r.classification) AS level FROM lineage_records r {RAISED}").fetchall()]
+
+    def levels_injecting(self, belief_id: int) -> list:
+        """The same over the records that injected one claim."""
+        return [r["level"] for r in self.conn.execute(
+            f"SELECT DISTINCT COALESCE(x.level, r.classification) AS level FROM {RECALL_INDEX_TABLE} i "
+            f"JOIN lineage_records r ON r.lineage_id = i.lineage_id {RAISED} WHERE i.belief_id = ?",
+            (int(belief_id),)).fetchall()]
+
+    def levels_of(self, lineage_ids) -> dict:
+        """`{lineage_id: the level it is at}` for the records that exist."""
+        ids, out = sorted(set(lineage_ids)), {}
+        for at in range(0, len(ids), 500):
+            part = ids[at:at + 500]
+            out.update((r["lineage_id"], r["level"]) for r in self.conn.execute(
+                f"SELECT r.lineage_id, COALESCE(x.level, r.classification) AS level FROM lineage_records r {RAISED} "
+                f"WHERE r.lineage_id IN ({','.join('?' * len(part))})", part).fetchall())
+        return out
+
+    def levels_asked(self, queries) -> dict:
+        """`{question: the levels of the records that asked it}`; a question no record holds is absent."""
+        out: dict = {}
+        for q in queries:
+            found = self.conn.execute(
+                f"SELECT DISTINCT COALESCE(x.level, r.classification) AS level FROM lineage_records r {RAISED} "
+                "WHERE r.query_hash = ?", (_sha256(q),)).fetchall()
+            if found:
+                out[q] = [r["level"] for r in found]
+        return out
 
     # ---------- AR: the backward read (claim -> records) ----------
     #
@@ -1761,7 +1983,7 @@ class LineageStore:
         return max(0, int(cur.rowcount))
 
     def records_injecting(self, belief_id: int, *, limit: int = 100,
-                          offset: int = 0) -> tuple[list[dict], int]:
+                          offset: int = 0, level: str | None = None) -> tuple[list[dict], int]:
         """Every record that INJECTED `belief_id`, oldest first, paginated.
 
         `accountable` is the identity recorded as answerable for that turn,
@@ -1774,9 +1996,9 @@ class LineageStore:
         information; it does not select.
         """
         bid = int(belief_id)
-        total = int(self.conn.execute(
-            f"SELECT COUNT(*) AS n FROM {RECALL_INDEX_TABLE} WHERE belief_id = ?",
-            (bid,)).fetchone()["n"])
+        total = self.count_injecting(bid) if level is None else int(self.conn.execute(
+            f"SELECT COUNT(*) AS n FROM {RECALL_INDEX_TABLE} i JOIN lineage_records r ON r.lineage_id = i.lineage_id "
+            f"{RAISED} WHERE i.belief_id = ? AND {AT_LEVEL}", (bid, *at_level(level))).fetchone()["n"])
         # W3b D4 — the injected item is read from `injected_json` in Python
         # (a page of at most `limit` rows, each parsed once) where it was
         # `json_each`/`json_extract` in SQL, which has no backend-neutral
@@ -1785,10 +2007,10 @@ class LineageStore:
             f"SELECT r.lineage_id, r.ts, r.work_unit_id, r.accountable_identity, r.identity_mechanism, "
             f"r.scope, r.response_hash, r.sealed_block, r.injected_json "
             f"FROM {RECALL_INDEX_TABLE} i "
-            f"JOIN lineage_records r ON r.lineage_id = i.lineage_id "
-            f"WHERE i.belief_id = ? "
+            f"JOIN lineage_records r ON r.lineage_id = i.lineage_id {RAISED} "
+            f"WHERE i.belief_id = ? AND {AT_LEVEL} "
             f"ORDER BY r.ts ASC, r.lineage_id ASC LIMIT ? OFFSET ?",
-            (bid, max(1, int(limit)), max(0, int(offset)))).fetchall()
+            (bid, *at_level(level), max(1, int(limit)), max(0, int(offset)))).fetchall()
         out = []
         for r in rows:
             try:
@@ -1976,6 +2198,26 @@ class LineageStore:
         rows = self.conn.execute("SELECT * FROM action_records WHERE lineage_id = ?", (lineage_id,)).fetchall()
         return sorted((dict(r) for r in rows), key=lambda r: (r["requested_at"], r["action_id"]))
 
+    def searches_for(self, lineage_ids) -> "dict[str, list[dict]]":
+        """UI-1 — the web searches this instance made for each of these turns, oldest first; a turn with none is absent.
+        One a client reports is not among them: what it found was neither seen here nor judged."""
+        ids, out = sorted(set(lineage_ids)), {}
+        for at in range(0, len(ids), 500):
+            part = ids[at:at + 500]
+            for r in self.conn.execute("SELECT lineage_id, action_id, state, status, requested_at FROM action_records "
+                                       "WHERE kind = 'web_search' AND evidence_class = 'runtime' "
+                                       f"AND lineage_id IN ({', '.join('?' * len(part))})",
+                                       part).fetchall():
+                out.setdefault(r["lineage_id"], []).append(dict(r))
+        return {lid: sorted(made, key=lambda r: (r["requested_at"], r["action_id"])) for lid, made in out.items()}
+
+    def disposal_of(self, lineage_id: str) -> "dict | None":
+        """UI-1 — when and why a record's content was disposed of, and the fields it keeps. Who did it is in the
+        governance record."""
+        row = self.conn.execute("SELECT ts, reason, kept_fields FROM record_tombstones WHERE lineage_id = ?",
+                                (lineage_id,)).fetchone()
+        return None if row is None else {"at": row["ts"], "reason": row["reason"], "keeps": json.loads(row["kept_fields"])}
+
     def unsealed_actions(self) -> list[tuple[str, str]]:
         """W10b (D6) — `(action_id, record_hash)` for each action whose outcome
         is written and no seal covers yet, by record hash (ordered here, not in
@@ -2115,6 +2357,9 @@ class LineageStore:
             forecast           = forecast_from_text(row["forecast"] if "forecast" in row.keys() else None),
             learned_components = forecast_from_text(row["learned_components"]
                                                     if "learned_components" in row.keys() else None),
+            classification     = (row["classification"] if "classification" in row.keys() else None),
+            reference_gateway  = forecast_from_text(row["reference_gateway"]
+                                                    if "reference_gateway" in row.keys() else None),
         )
 
 

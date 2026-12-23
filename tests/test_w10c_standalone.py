@@ -59,6 +59,7 @@ from tests._tracked import REPO, tracked_backend
 # The standalone set: what a recorder with no memory engine may load, and why each is there.
 STANDALONE = {
     "backend": "the package (a docstring)",
+    "backend.classification": "the marking vocabulary the record takes its highest from; standard library only",
     "backend.data_root": "where a store's files live under a root; reads the environment, imports nothing of ours",
     "backend.env": "the .env loader",
     "backend.identity": "W4's identity boundary (who a request is taken to be from); standard library only",

@@ -134,9 +134,10 @@ table after the list follows it, row for row.
   returns store content (`/events/recent`, `/graph/snapshot`,
   `/memory/column`, `/curiosity/recent`, `/kb/index/pending`,
   `/kb/dedup/pending`, `/search/pending`, `/kb/trails`, `/cortex/stats`,
-  `/kairos/status`, `/chain/status`; W16), thirty gated reads (A-2, W4, W6,
+  `/kairos/status`, `/chain/status`; W16), thirty-two gated reads (A-2, W4, W6,
   W8's proof, W9's credential and commitment receipt, W10b's action receipt,
-  W16's eleven and its key revocations, and the learned components); every other GET (`/kb/stats` and `/state/summary`, which
+  W16's eleven and its key revocations, the learned components, and UI-1's kept request
+  and record search); every other GET (`/kb/stats` and `/state/summary`, which
   count; `/cortex/drift`; `/eval/recent`, which scores; the status, identity
   and API pages; the UI pages) is open. What is left is that sentence's second half: the reads that count, score or
   describe the instance answer anyone who reaches the port. Mitigated by the localhost bind;
@@ -259,10 +260,11 @@ table after the list follows it, row for row.
 - **What ships is what resolved on the day.** *Status: reduced.* An image is whatever its requirements resolved to
   when it was built. What the built image ships is listed, audited against the advisory database and described by
   an SBOM at each release, and an advisory that nothing answers for stops the release. The image's base is named
-  by digest, and a check says when its tag has moved on. What is left: eight advisories have no fixed version, four
-  in chromadb (in Chroma's HTTP server, which NEXUS never starts) and four in orjson (in its `loads` and `dumps`,
-  which nothing NEXUS runs calls), and tests hold both; and nothing rebuilds the image when its base moves: the
-  check is run by hand, and a rebuild is a release.
+  by digest, and a check says when its tag has moved on. What is left: nine advisories have no fixed version, four
+  in chromadb (in Chroma's HTTP server, which NEXUS never starts), four in orjson (in its `loads` and `dumps`, which
+  nothing NEXUS runs calls) and one in Pillow (in its `ImageMath`, which nothing in the image but Pillow names), and
+  tests hold all three reasons; and nothing rebuilds the image when its base moves: the check is run by hand, and a
+  rebuild is a release.
 - **No independent review.** *Status: declared.* Nobody outside the project has reviewed NEXUS's security, and the
   release notes say so until someone has. The supported answer is your own review, and what there is to review it
   with is open to anyone: the tests this page names, the OpenSSF Scorecard run on the public repository, and a
@@ -368,7 +370,7 @@ around it. `docs/SECURITY_MAPPING.md` sets the same work beside the strategies o
 
 | Limitation | Status | What is built, or the answer | Its tests |
 |---|---|---|---|
-| Open reads in token mode | reduced | Every read that returns belief or store content needs the token or the console's session: thirty gated reads, listed in `SECURITY.md` and derived from the router, eleven of them the reads that return store content (W16 part 4b), which the console reads with its session cookie. In proxy mode every path but `/health` and `/healthz` needs the proxy's identity | `tests/test_auth_coverage.py`, `tests/test_w16_store_content_reads.py` |
+| Open reads in token mode | reduced | Every read that returns belief or store content needs the token or the console's session: thirty-two gated reads, listed in `SECURITY.md` and derived from the router, eleven of them the reads that return store content (W16 part 4b), which the console reads with its session cookie. In proxy mode every path but `/health` and `/healthz` needs the proxy's identity | `tests/test_auth_coverage.py`, `tests/test_w16_store_content_reads.py` |
 | No TLS of its own | reduced | The bind rule (W16 part 3b): in token mode a bind that is not loopback is refused at start on a host, stating the rule; the image's own scope is the one exception, behind Caddy or an identity proxy. Under the hosted profile the identity proxy terminates HTTPS; under the `stub`, `ollama` and `api` profiles Caddy serves it (`docs/DEPLOY.md`) | `tests/test_w16_bind_rule.py`, `tests/test_w16_s5_containers_still_bind.py` |
 | One shared operator token, no per-user identity | reduced | One narrower role, the optional read-only token (W16 part 4c), refused on every route that could change state. One owner a process under proxy mode | `tests/test_w16_read_token.py`, `tests/test_w16_s4_no_right_lost.py` |
 | No logins and no second factor of its own | declared | Proxy mode behind an identity provider that enforces multi-factor authentication. Built around it: an owner declared in token mode is refused at start (W16 part 7d), and the shipped hosted profile is held to proxy mode with an owner each | `tests/test_w16_mfa.py`, `tests/test_w4_hosted.py` |

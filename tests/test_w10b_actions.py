@@ -899,7 +899,7 @@ def test_t9_the_turns_record_lists_its_actions(console):
     listed = client.get(f"/lineage/{done['lineage_id']}", headers=bearer).json()["actions"]
     row = _rows(svc)[0]
     assert listed == [{"action_id": row["action_id"], "kind": "web_search", "target": row["target"],
-                       "evidence_class": "runtime", "state": "completed"}], listed
+                       "evidence_class": "runtime", "state": "completed", "status": "200"}], listed
 
 
 # ---------- T10 to T14 (part 2: sealed, proved, verified offline) ----------

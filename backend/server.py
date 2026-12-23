@@ -50,10 +50,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt
 
+from backend import classification as _marking          # UI-0
+from backend import one_level as _one_level            # UI-0 B4: a view is bound to one level
+from backend import request_view as _request_view      # UI-1 (B-56): the request a record keeps
+from backend import traces as _traces                  # UI-1: the flags of a record, and the list of them
 from backend.cortex.contradiction import (
     ContradictionDetector, load_pairs, pairs_source)
 from backend.cortex.curiosity import CuriosityEngine
@@ -131,6 +135,15 @@ LOADED_ENV_FILES = load_env_files()
 DEFAULT_THREAD_ID = "default"
 EVAL_LOG_PATH = "data/turn_metrics.jsonl"
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "nexus_ui.html"
+# Amendment 14 (UI-0; run/specs/UI-0.md, B2 and B5) — the enterprise console's built page, served at APP_PATHS; its
+# source is console/ and its build is committed beside it. The Phase 8 console, FRONTEND, is served at LEGACY_PATH,
+# byte for byte as `/` served it before (tests/test_ui_base_pins.py, U2). Each built asset is served with its type
+# from ASSET_TYPES and never from `mimetypes`, which on Windows reads the registry, while every response says
+# `nosniff`.
+APP_PAGE = Path(__file__).resolve().parent.parent / "frontend" / "app" / "index.html"
+APP_PATHS = ("/", "/trace", "/recalls")
+LEGACY_PATH = "/legacy"
+ASSET_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
 # Packet O.1 — `logging` was imported but no module logger was ever bound,
 # while TWO sites already called `logger.*`. Both sit on paths that a fresh
@@ -226,7 +239,7 @@ def _holds_console_session(request) -> bool:
 # slows attempts (THREAT_MODEL.md). The form names its own referrer policy, `same-origin`: its POST is a navigation,
 # and under the console's `Referrer-Policy: no-referrer` a browser sends `Origin: null` on it, which the Host rule
 # refuses (W16-B31's verifier, M1; tests/test_w16_session_cookie.py K10, in a real browser).
-CONSOLE_PAGES = ("/", "/memory")
+CONSOLE_PAGES = APP_PATHS + (LEGACY_PATH, "/memory")
 EXCHANGE_PATH = "/console/session"
 EXCHANGE_BODY_LIMIT = 4096
 NO_TOKEN_GIVEN = "Enter the console's token (NEXUS_API_TOKEN)."
@@ -365,11 +378,11 @@ RECENT_EVENTS_CAP = 200
 def _record_event(services: "NexusServices", event_name: str, payload: dict) -> None:
     """Append a loop event to the per-app ring buffer (memory-column poll)."""
     import time
-    services.recent_events.append({
+    services.recent_events.append(_one_level.settle(services, {      # UI-0 B4: and the level it is at
         "event":     event_name,
         "data":      payload,
         "timestamp": time.time(),
-    })
+    }))
     if len(services.recent_events) > RECENT_EVENTS_CAP:
         services.recent_events = services.recent_events[-RECENT_EVENTS_CAP:]
 
@@ -476,6 +489,8 @@ class NexusServices:
     # Phase 2A — ring buffer of recent loop events for memory-column
     # subscribers polling /events/recent. Capped at 200; purely additive.
     recent_events:          list = field(default_factory=list)
+    # UI-0 B4 — how many frames the turns' streams left out because the turns carry several levels.
+    frames_withheld:        int = 0
     # R.2 — the startup probe's outcome, declared (I-6). A probe that quietly
     # never runs is worse than one that costs five seconds, so the state is
     # reportable on /healthz rather than inferable from whether routing
@@ -559,6 +574,10 @@ def create_services(
     snapshots_dir_p = Path(snapshots_dir) if snapshots_dir else Path("data/snapshots")
     snapshots_dir_p.mkdir(parents=True, exist_ok=True)
     lineage = LineageStore(kb_target) if kb_target else LineageStore()
+    # UI-0 B4 — a turn that a build from before the markings ran here kept no level, and its words are in the graph.
+    # Its record is at its sources' level since the line above, and that level counts as any turn's does.
+    for level in lineage.levels() if store.marked() else ():
+        store.turn_at(level)
     recalibration = (RecalibrationStore(kb_target) if kb_target
                      else RecalibrationStore())
     # S.2 — the store reads its own recalibrations at ranking time.
@@ -765,6 +784,11 @@ class ChatRequest(BaseModel):
     actor_id: str = ""
     actor_role: str = ""
     actor_source: str = ""
+    # UI-0 — the protective marking the caller declares for this request: one
+    # of the six PSPF levels, refused by name otherwise. Empty = not declared.
+    # The record takes the highest of this, the injected sources' and the
+    # history's.
+    classification: str = ""
 
 
 class SeedConceptNetRequest(BaseModel):
@@ -777,6 +801,12 @@ class SeedConceptNetRequest(BaseModel):
     # seed routes' junction writes would have been retired as a side
     # effect). Empty = no unit named = no junction row, declared.
     work_unit: str = ""
+    # UI-0 — what the admitted claims are marked with: a PSPF level, closed
+    # and refused by name outside the six, and the caller's grade of the
+    # source, opaque and capped as `scope` is. Empty = not declared; never a
+    # default level.
+    classification: str = ""
+    reliability: str = ""
 
 
 class SeedWikidataRequest(BaseModel):
@@ -785,6 +815,8 @@ class SeedWikidataRequest(BaseModel):
     confirmed: bool = False
     per_concept_limit: int = 20
     work_unit: str = ""     # v3.1 Phase 1b — see SeedConceptNetRequest
+    classification: str = ""     # UI-0 — see SeedConceptNetRequest
+    reliability: str = ""
 
 
 class OverrideReq(BaseModel):
@@ -900,6 +932,8 @@ class AssertConfirmReq(BaseModel):
     sentence: str
     confirmed: bool
     work_unit: str = ""     # v3.1 Phase 1b — see SeedConceptNetRequest
+    classification: str = ""     # UI-0 — see SeedConceptNetRequest
+    reliability: str = ""
 
 
 class DedupConfirmReq(BaseModel):
@@ -1121,7 +1155,25 @@ def _clean_field(raw: str | None) -> str | None:
     return (raw or "").strip() or None
 
 
+def _marking_refusal(classification: str | None, reliability: str | None = None) -> "JSONResponse | None":
+    """UI-0 — a marking or a grade that is not one, refused by name in scope's
+    position: the caps first, so no answer echoes what was too long, then the
+    closed vocabulary. A client error: declared, recorded nowhere (AT)."""
+    refuse = _field_too_long("classification", classification or "") or _field_too_long("reliability", reliability or "")
+    if refuse is not None:
+        return refuse
+    try:
+        _marking.level(classification)
+    except _marking.UnknownClassification as e:
+        return JSONResponse({"error": _marking.UNKNOWN, "classification": e.value, "valid": list(_marking.LEVELS)},
+                            status_code=422)
+    return None
+
+
 def _attribution_refusal(req) -> "JSONResponse | None":
+    refuse = _marking_refusal(getattr(req, "classification", ""), getattr(req, "reliability", ""))      # UI-0
+    if refuse is not None:
+        return refuse
     for name in ATTRIBUTION_FIELDS:
         refuse = _field_too_long(name, getattr(req, name, "") or "")
         if refuse is not None:
@@ -1317,6 +1369,12 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     if vendor_dir.is_dir():
         app.mount("/vendor", StaticFiles(directory=vendor_dir), name="vendor")
 
+    # UI-0 B4 — a view that would mix classifications, or is asked for a level
+    # that is none, is refused here: one answer for every route that reads one.
+    @app.exception_handler(_one_level.ViewRefused)
+    async def _view_refused(request: Request, refusal: _one_level.ViewRefused):
+        return JSONResponse(refusal.payload(), status_code=refusal.status)
+
     # Phase 2A — record loop events into this app's ring buffer alongside SSE
     # emission. Module-global hook; rebound per create_app() to this services.
     set_event_recorder(lambda name, payload: _record_event(services, name, payload))
@@ -1376,6 +1434,11 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             out["unit_closed_at_time_of_turn"] = True
         return out
 
+    def _marks_declared(marks, admitted: list) -> dict:
+        """UI-0 — what the route wrote beside the claims, on the response
+        only when the request declared something."""
+        return {"marks": marks.declared(len(set(admitted)))} if marks else {}
+
     # ---- routes (closures over `services`) ----
 
     # H.3b — `/health` is an ALIAS, not the canonical path. The UI has polled
@@ -1398,7 +1461,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         import hashlib
         if not FRONTEND.exists():
             return {"path": str(FRONTEND), "exists": False,
-                    "note": "no page — GET / returns the JSON stub"}
+                    "note": f"no page — GET {LEGACY_PATH} returns the JSON stub"}
         raw = FRONTEND.read_bytes()
         return {
             "path":   str(FRONTEND),
@@ -1407,6 +1470,17 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "mtime":  round(FRONTEND.stat().st_mtime, 3),
             "sha256": hashlib.sha256(raw).hexdigest()[:16],
         }
+
+    def _app_status() -> dict:
+        """The enterprise console's built page (APP_PAGE), as `_frontend_status` declares the Phase 8 page: read per
+        call, so a pull of a new build shows on the next read."""
+        import hashlib
+        if not APP_PAGE.exists():
+            return {"path": str(APP_PAGE), "exists": False, "paths": list(APP_PATHS),
+                    "note": "no built page — GET / returns the JSON stub"}
+        raw = APP_PAGE.read_bytes()
+        return {"path": str(APP_PAGE), "exists": True, "paths": list(APP_PATHS), "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest()[:16]}
 
     def _key_refusal(e: Exception) -> JSONResponse:
         """W9 — a key file that is not its seed's (`key_mismatch`) or that the process cannot read
@@ -1520,6 +1594,9 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             #     print(hashlib.sha256(pathlib.Path('frontend/nexus_ui.html')
             #     .read_bytes()).hexdigest()[:16])"
             "frontend": _frontend_status(),
+            # Amendment 14 (UI-0) — the page `/` serves now, declared the same way: the built page's file on disk,
+            # whose sha256 pins the whole build, since the page names each asset by its content's hash.
+            "console_app": _app_status(),
         })
 
     def console_page(request: Request, text: str, page: str):
@@ -1541,11 +1618,45 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             _set_console_session(response, app)
         return response
 
+    def page_file(request: Request, file: Path, page: str):
+        """A page of the console's from its file, through the console's page path; an install without the file says so."""
+        if file.exists():
+            return console_page(request, file.read_text(encoding="utf-8"), page)
+        return JSONResponse({"status": "NEXUS", "ui": "missing"})
+
+    def app_page(request: Request, page: str):
+        """The enterprise console's built page (Amendment 14): the same page at each of APP_PATHS, which reads its own
+        address."""
+        return page_file(request, APP_PAGE, page)
+
     @app.get("/")
     async def index(request: Request):
-        if FRONTEND.exists():
-            return console_page(request, FRONTEND.read_text(encoding="utf-8"), "/")
-        return JSONResponse({"status": "NEXUS", "ui": "missing"})
+        return app_page(request, "/")
+
+    @app.get("/trace", include_in_schema=False)
+    async def trace_page(request: Request):
+        return app_page(request, "/trace")
+
+    @app.get("/recalls", include_in_schema=False)
+    async def recalls_page(request: Request):
+        return app_page(request, "/recalls")
+
+    @app.get(LEGACY_PATH, include_in_schema=False)
+    async def legacy_page(request: Request):
+        """The Phase 8 console, as `/` served it until Amendment 14 (Ruling 1): kept until the new console reaches
+        parity, and its retirement is a ruling of its own."""
+        return page_file(request, FRONTEND, LEGACY_PATH)
+
+    @app.get("/app/assets/{asset}", include_in_schema=False)
+    async def app_asset(asset: str):
+        """One file the console's build wrote, by its exact name, with its type from ASSET_TYPES; any other name is
+        404, so nothing outside the build's folder is reachable here."""
+        folder = APP_PAGE.parent / "assets"
+        built = {f.name: f for f in folder.iterdir() if f.is_file()} if folder.is_dir() else {}
+        kind = ASSET_TYPES.get(Path(asset).suffix)
+        if asset not in built or kind is None:
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        return Response(built[asset].read_bytes(), media_type=kind)
 
     @app.post(EXCHANGE_PATH, include_in_schema=False)
     async def console_session(request: Request):
@@ -1624,23 +1735,25 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         })
 
     @app.get("/events/recent", dependencies=[Depends(require_token)])
-    async def events_recent(since: float = 0.0):
+    async def events_recent(since: float = 0.0, classification: str = ""):
         """Loop events recorded since `since` (unix timestamp).
 
         Drives the memory-column animations from real cognitive events
         without subscribing to the chat SSE stream. Purely additive.
+        UI-0 B4 — one level's turns: refused over several until one is asked for.
         """
         import time
-        events = [e for e in services.recent_events if e["timestamp"] > since]
         return JSONResponse({
-            "events":      events,
+            **_one_level.recent_events(services, classification, since),
             "now":         time.time(),
             "buffer_size": len(services.recent_events),
         })
 
     @app.post("/kb/seed/offline", dependencies=[Depends(require_token)])
-    async def kb_seed_offline(confirmed: bool = False, work_unit: str = ""):
-        refuse = _field_too_long("work_unit", work_unit)   # v3.1 Phase 1b, scope's position
+    async def kb_seed_offline(confirmed: bool = False, work_unit: str = "", classification: str = "",
+                              reliability: str = ""):
+        refuse = (_field_too_long("work_unit", work_unit)   # v3.1 Phase 1b, scope's position
+                  or _marking_refusal(classification, reliability))         # UI-0
         if refuse is not None:
             return refuse
         if not confirmed:
@@ -1648,11 +1761,13 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             return _law3_refusal("/kb/seed/offline",
                                  request={"confirmed": confirmed},
                                  hint="POST /kb/seed/offline?confirmed=true")
+        marks = _marking.marks_of(classification, reliability, "/kb/seed/offline")
         with services.store.admissions() as admitted:
-            res = seed_offline_fixture(services.store, confirmed=True)
+            res = seed_offline_fixture(services.store, confirmed=True, marks=marks)
         return JSONResponse({"seeded": res.seeded, "source": "offline_fixture",
                              "refusals": res.refusals,
-                             "attribution": _admit_outside_turn(admitted, work_unit)})
+                             "attribution": _admit_outside_turn(admitted, work_unit),
+                             **_marks_declared(marks, admitted)})
 
     @app.get("/kb/trails", dependencies=[Depends(require_token)])
     async def kb_trails():
@@ -1662,7 +1777,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         if services.trails is None:
             return JSONResponse({"enabled": False})
         return JSONResponse({
-            **services.trails.status(),
+            **_one_level.trails(services),                                 # UI-0 B4
             "confirm": _confirm_block(
                 "/kb/trails/backfill/confirm",
                 {"confirmed": True},
@@ -1688,7 +1803,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             return JSONResponse({"error": "trails_unavailable"},
                                 status_code=503)
         result = services.trails.backfill()
-        return JSONResponse({**result, "status": services.trails.status()})
+        return JSONResponse({**result, "status": _one_level.trails(services)})
 
     @app.post("/kb/seed/conceptnet", dependencies=[Depends(require_token)])
     async def kb_seed_conceptnet(req: SeedConceptNetRequest, identity=Depends(established_identity)):
@@ -1701,6 +1816,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                                  request=req.model_dump(),
                                  hint="set confirmed: true in body")
         from backend.memory import actions as _actions
+        marks = _marking.marks_of(req.classification, req.reliability, "/kb/seed/conceptnet")
         try:
             with services.store.admissions() as admitted:
                 res = await seed_conceptnet(
@@ -1709,6 +1825,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     action_store=services.lineage,
                     trigger=_actions.Trigger(route="/kb/seed/conceptnet", accountable_identity=_login_of(identity),
                                              identity_mechanism=_identity_mechanism_of(identity)),
+                    marks=marks,
                 )
         except _actions.ActionNotRecorded as e:
             return _action_not_recorded(e)
@@ -1719,6 +1836,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "warnings": res.warnings,  # Fix 3 — per-concept HTTP / network failures
             "refusals": res.refusals,  # rows the ingest gate declined
             "attribution": _admit_outside_turn(admitted, req.work_unit),
+            **_marks_declared(marks, admitted),
         })
 
     @app.post("/kb/seed/wikidata", dependencies=[Depends(require_token)])
@@ -1733,6 +1851,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                                  request=req.model_dump(),
                                  hint="POST with confirmed=true")
         from backend.memory import actions as _actions
+        marks = _marking.marks_of(req.classification, req.reliability, "/kb/seed/wikidata")
         try:
             with services.store.admissions() as admitted:
                 res = await seed_wikidata(
@@ -1741,6 +1860,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     action_store=services.lineage,
                     trigger=_actions.Trigger(route="/kb/seed/wikidata", accountable_identity=_login_of(identity),
                                              identity_mechanism=_identity_mechanism_of(identity)),
+                    marks=marks,
                 )
         except _actions.ActionNotRecorded as e:
             return _action_not_recorded(e)
@@ -1751,6 +1871,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "warnings": res.warnings,  # P1/F-10 — parity with ConceptNet
             "refusals": res.refusals,  # rows the ingest gate declined
             "attribution": _admit_outside_turn(admitted, req.work_unit),
+            **_marks_declared(marks, admitted),
         })
 
     def _embedder_block() -> dict:
@@ -1793,7 +1914,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         }
 
     @app.get("/kb/index/pending", dependencies=[Depends(require_token)])
-    async def kb_index_pending():
+    async def kb_index_pending(classification: str = ""):
         """W.1 — how much of the store retrieval can reach semantically.
 
         The read half of the Law 3 pair, in the same shape as
@@ -1802,13 +1923,9 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         the surface distinguishes them: a store with 867 beliefs and 0
         embeddings answers every question lexically and reports no error.
         """
-        stats = _semantic_index_stats()
-        sample = (services.semantic.unindexed(limit=10)
-                  if services.semantic is not None else [])
         return JSONResponse({
-            **stats,
-            "sample_unindexed": [{"triple_id": i, "surface": s}
-                                 for i, s in sample],
+            **_semantic_index_stats(),
+            **_one_level.unindexed_sample(services, classification),       # UI-0 B4
             "confirm": _confirm_block(
                 "/kb/index/confirm",
                 {"confirmed": True, "limit": 200},
@@ -1973,6 +2090,9 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # the methods that check it, and the skips counted since this
             # process started — so frozen and broken read differently.
             "learning": learning_status(),
+            # UI-0 B4 / I-6 — the levels this instance's turns carry, and what
+            # is not shown because they are several.
+            "classification": _one_level.declaration(services),
             # AL / I-6 — the archival act ledger's coverage, the fourth
             # instance of the records_begin_at class. An empty ledger must
             # read as "nothing recorded yet", never as "nothing ever
@@ -2066,7 +2186,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # closure vetoes, and declared coverage. The backfill is Law 3;
             # the confirm block names its route (T.1).
             "relation_trails": {
-                **services.trails.status(),
+                **_one_level.trails(services),
                 "confirm_backfill": _confirm_block(
                     "/kb/trails/backfill/confirm",
                     {"confirmed": True},
@@ -2082,7 +2202,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         return JSONResponse({
             "is_idle": services.kairos.is_idle,
             "session_active": services.kairos.session_active,
-            "last_cycle": last.__dict__ if last else None,
+            "last_cycle": _one_level.cycle(services, last.__dict__ if last else None),            # UI-0 B4
         })
 
     @app.post("/kairos/cycle", dependencies=[Depends(require_token)])
@@ -2093,7 +2213,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         # interval. Pass ?force_snapshot=false to exercise the gate manually.
         services.kairos.session_ended()
         res = await services.kairos.run_one_cycle(force_snapshot=force_snapshot)
-        return JSONResponse(res.__dict__)
+        return JSONResponse(_one_level.cycle(services, res.__dict__))                             # UI-0 B4
 
     @app.get("/chain/status", dependencies=[Depends(require_token)])
     async def chain_status(audit: bool = False):
@@ -2107,7 +2227,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         verification = chain.verify_chain()
         body = {
             "n_blocks":     chain.count(),
-            "latest_block": latest.to_dict() if latest else None,
+            **_one_level.hub_names(services, latest.to_dict() if latest else None),               # UI-0 B4
             "verification": verification.to_dict(),
         }
         if audit:
@@ -2125,8 +2245,12 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
           neocortex:  consolidated triples (tier <= 2 OR fire_count >= 7)
           archive:    sealed blocks with fingerprints
           procedural: cross-cutting patterns
+
+        UI-0 B4 — the surface is the association graph: refused while the
+        turns behind it carry several levels, for nothing can split it.
         """
         import time
+        view = _one_level.graph_view(services)
 
         # Surface — current hippocampus state
         try:
@@ -2242,6 +2366,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "archive":    archive,
             "procedural": procedural_list,
             "timestamp":  time.time(),
+            **view.declared(),
         }
 
     @app.get("/memory", response_class=HTMLResponse)
@@ -2286,21 +2411,46 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
 
     @app.get("/curiosity/recent", dependencies=[Depends(require_token)])
     async def curiosity_recent(top_k: int = 5):
+        """Questions about the association graph's nodes; refused while its turns carry several levels (UI-0 B4)."""
+        view = _one_level.graph_view(services)
         nodes = services.curiosity.find_curious_nodes(
             services.hippocampus, top_k=top_k,
         )
-        return JSONResponse({"nodes": [n.to_dict() for n in nodes]})
+        return JSONResponse({"nodes": [n.to_dict() for n in nodes], **view.declared()})
 
     # ---------- P3 / L2: answer lineage (auth — evidence records are ----------
     # ---------- more sensitive than the open read posture; pack-mandated) ----
 
     @app.get("/lineage/recent", dependencies=[Depends(require_token)])
-    async def lineage_recent(limit: int = 20):
-        recs = services.lineage.recent(limit=max(1, min(limit, 200)))
+    async def lineage_recent(limit: int = 20, classification: str = ""):
+        """The latest records, newest first, at one level: refused while they
+        are at several and none is asked for. `total` counts that level's. A
+        record whose source was marked since is listed at that marking, which
+        its row says beside the `classification` it was sealed with."""
+        view = _one_level.bind(services.lineage.levels(), classification)           # UI-0 B4
+        recs = services.lineage.recent(limit=max(1, min(limit, 200)), level=view.level)
         return JSONResponse({
-            "records": [r.to_dict() for r in recs],
-            "total":   services.lineage.count(),
+            "records": [{**r.to_dict(), "marking_in_force": view.level} for r in recs],
+            "total":   services.lineage.count(level=view.level),
+            **view.declared(),
         })
+
+    @app.get(_traces.ROUTE, dependencies=[Depends(require_token)])
+    async def lineage_search(q: str = "", flag: str = "", review: str = "", record_scope: str = "", scope: str = "",
+                             work_unit: str = "", model: str = "", since: str = "", until: str = "", cursor: str = "",
+                             limit: int = 25, classification: str = ""):
+        """UI-1 — the records to look through, newest first, at one level: a
+        row each with its question, its flags and whether it was reviewed. One
+        request reads a bounded number and says how far back it got; `next`
+        reads on. No filter, search or count is by a person. Read-only."""
+        try:
+            want = _traces.asked(q=q, flag=flag, review=review, record_scope=record_scope, scope=scope,
+                                 work_unit=work_unit, model=model, since=since, until=until, cursor=cursor, limit=limit)
+        except _traces.Refused as e:
+            return JSONResponse(e.said, status_code=422)
+        except _as_of.AsOfRefused as e:
+            return JSONResponse(e.payload(), status_code=422)
+        return JSONResponse(_traces.page(services, _one_level.bind(services.lineage.levels(), classification), want))
 
     # H.1 — the two-layer tamper result, exposed. REGISTERED BEFORE
     # `/lineage/{lineage_id}`: FastAPI matches in declaration order, so a
@@ -2334,7 +2484,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
 
     @app.get("/belief/{belief_id}/provenance",
              dependencies=[Depends(require_token)])
-    async def belief_provenance(belief_id: int):
+    async def belief_provenance(belief_id: int, classification: str = ""):
         """S.3 — why this belief weighs what it weighs.
 
         A query over `recalibration_events`, indexed by belief, each step
@@ -2351,15 +2501,18 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         404'd — H.2's discipline, and the reason is the same: an unresolved
         belief in an answer's evidence is a finding, and a surface that hides
         it makes the answer look better supported than it was.
+
+        One level at a time (UI-0 B4): what a person wrote when they acted on
+        a record is at that record's level.
         """
-        trace = provenance_for(services.store, services.recalibration,
-                               belief_id=belief_id)
+        trace = _one_level.provenance(services, belief_id, classification)
         # CL-1 — what people have said of the claim, counted from the confirmed
         # acts on this read and stored nowhere: confirmations, refutations and
         # a confidence, or `never checked` and no number. It moves no weight
         # and no rank; the weights above are a different object.
-        return JSONResponse({**trace.to_dict(),
-                             "evidence": _evidence.evidence_for(services.store.conn, [belief_id])[belief_id].to_dict()})
+        untold = _one_level.untold(services, [belief_id], _one_level.View(trace["classification"]))
+        return JSONResponse({**trace, "evidence": _evidence.evidence_for(
+            services.store.conn, [belief_id], untold)[belief_id].to_dict()})
 
     # ---- AR (advice recall): the backward read ----
     #
@@ -2378,32 +2531,23 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     # per-person rows says so here, in CLAUDE.md and in the ratchet
     # (PER_PERSON_ROWS), because a consumer can aggregate them in one line
     # and the declaration is what makes that a choice, not a surprise.
-    # W4 — the contract's version (2) and the declaration are defined once,
-    # beside the rows, for this route and MCP's `nexus_recall`.
+    # W4 — the contract's version and the declaration are defined once,
+    # beside the rows, for this route and MCP's `nexus_recall`; UI-0 B4 — so
+    # is the binding to one level (`_one_level.recall`).
     from backend.memory.lineage import RECALL_CONTRACT_VERSION, RECALL_PER_PERSON
 
     def recall_route_for(belief_id: int) -> str:
         return f"/belief/{int(belief_id)}/recall"
 
     @app.get("/belief/{belief_id}/recall", dependencies=[Depends(require_token)])
-    async def belief_recall(belief_id: int, limit: int = 100, offset: int = 0):
+    async def belief_recall(belief_id: int, limit: int = 100, offset: int = 0, classification: str = ""):
         """AR — every sealed answer that rested on this claim: the injected
-        set read backwards, oldest first, paginated. Read-only."""
-        triple = services.store.get_by_id(belief_id)
-        limit = max(1, min(int(limit), 500))
-        offset = max(0, int(offset))
-        rows, total = services.lineage.records_injecting(belief_id, limit=limit, offset=offset)
+        set read backwards, oldest first, paginated. Read-only. UI-0 B4 — at
+        one level: refused while the answers carry several and none is asked
+        for, and the claim's words are withheld from a view below its own."""
         return JSONResponse({
-            "belief_id": belief_id,
-            "resolved": triple is not None,
-            "claim": (None if triple is None else {
-                "subject": triple.subject, "relation": triple.relation,
-                "object": triple.object, "source": triple.source,
-                "archived": bool(getattr(triple, "archived", False))}),
-            "records": rows,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
+            **_one_level.recall(services, belief_id, classification, limit=max(1, min(int(limit), 500)),
+                                offset=max(0, int(offset))),
             "sorted_by": "ts ascending",
             "read_from": "injected",
             "per_person": RECALL_PER_PERSON,
@@ -2421,13 +2565,14 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     # column has a timed history. The fixed sentence rides every response.
     @app.get(_as_of.ROUTE, dependencies=[Depends(require_token)])
     async def kb_as_of(date: str, subject: str | None = None, relation: str | None = None,
-                       source: str | None = None, limit: int = 100, offset: int = 0):
+                       source: str | None = None, limit: int = 100, offset: int = 0, classification: str = ""):
         """AS-1 — every claim held at the instant `date` names, under the
         predicate: a claim is held at D if it was first admitted on or before
         D, and, reading its archival events up to D in order, its last event
-        is not an archival; a claim whose supersede act is dated on or before
-        D is held and superseded. Read-only; paginated; ordered by admitted-at
-        then claim key."""
+        is not an archival; a claim whose supersede act, at the view's level
+        or below, is dated on or before D is held and superseded. Read-only;
+        paginated; ordered by admitted-at then claim key. UI-0 B4 — at one level: refused while the claims carry
+        several and none is asked for."""
         try:
             instant = _as_of.resolve_instant(date)
         except _as_of.AsOfRefused as e:
@@ -2440,8 +2585,8 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         conn = services.store.conn
         earliest = _as_of.earliest_admission(conn)
         ledger = _as_of.archival_ledger_from(conn)
-        rows, total = _as_of.held_at(conn, instant["ts"], subject=subject, relation=relation,
-                                     source=source, limit=limit, offset=offset)
+        rows, total, level = _one_level.held_claims(services, instant["ts"], classification, subject=subject,
+                                                    relation=relation, source=source, limit=limit, offset=offset)
         if earliest is None:
             reason = "the store holds no claim"
         elif instant["ts"] < earliest:
@@ -2453,6 +2598,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "as_of": instant,
             "claims": rows,
             "total": total,
+            **level,
             "limit": limit,
             "offset": offset,
             "sorted_by": "admitted_at ascending, then claim key (subject, relation, object, source)",
@@ -2468,6 +2614,20 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "note": _as_of.FIXED_SENTENCE + " " + _as_of.ledger_sentence(ledger["iso"]),
             "contract_version": _as_of.CONTRACT_VERSION,
         })
+
+    @app.get("/lineage/{lineage_id}/request", dependencies=[Depends(require_token)])
+    async def lineage_request(lineage_id: str):
+        """UI-1 (B-56) — the exact request the record keeps: the bytes, whether
+        they are the ones it sealed, what they cover, and their parts, each
+        checked by the record's own hash where it has one. Or `kept: false`
+        with the reason. Gated, as every /lineage read is.
+        PER-PERSON: it names the record's accountable identity, as recorded."""
+        rec = services.lineage.get(lineage_id)
+        if rec is None:
+            return JSONResponse({"error": "unknown lineage_id"}, status_code=404)
+        return JSONResponse({**_request_view.view(services.lineage, rec),
+                             "marking_in_force": _one_level.in_force(services, rec),
+                             "per_person": _request_view.PER_PERSON})
 
     @app.get("/lineage/{lineage_id}/proof", dependencies=[Depends(require_token)])
     async def lineage_proof(lineage_id: str):
@@ -2617,11 +2777,18 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         # alias (the P2 pattern).
         now = time.time()
         resolved = []
+        # UI-1 — what each source is now, beside what the record sealed of it,
+        # and at the record's level: an act above it is counted nowhere here.
+        at = _one_level.in_force(services, rec)
+        shown = [item["belief_id"] for item in rec.injected if item.get("belief_id") is not None]
+        untold = _one_level.untold(services, shown, _one_level.View(at))
         # CL-1 — each row's counts, the claim's NOW and not at the answer's
         # time: one derivation for the record's rows, read from the confirmed
         # acts and stored nowhere.
-        counted = _evidence.evidence_for(
-            services.store.conn, [item["belief_id"] for item in rec.injected if item.get("belief_id") is not None])
+        counted = _evidence.evidence_for(services.store.conn, shown, untold)
+        held = _traces.claims_now(services.store.conn, [item.get("belief_id") for item in rec.injected],
+                                  _one_level.superseded(services, _one_level.View(at)))
+        marks = services.store.marks_in_force(held)
         for item in rec.injected:
             bid = item.get("belief_id")
             t = services.store.get_by_id(bid) if bid is not None else None
@@ -2648,6 +2815,15 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     "archived":           bool(t.archived),
                     "archive_reason":     t.archive_reason,
                     "archived_at":        t.archived_at,
+                    # UI-1 — `classification` and `reliability` on this row are
+                    # the record's: what the model was given. These two are the
+                    # claim's now, and a supersede is told as before or since.
+                    "evidence_class":     held[int(bid)].evidence_class,
+                    "superseded_at":      held[int(bid)].superseded_at,
+                    "superseded_since_record": (None if held[int(bid)].superseded_at is None
+                                                else held[int(bid)].superseded_at > rec.ts),
+                    "classification_now": marks.get(int(bid), {}).get("classification"),
+                    "reliability_now":    marks.get(int(bid), {}).get("reliability"),
                 })
                 # S.3 — learning provenance, where the belief is already
                 # shown. A COMPACT form: the numbers that changed and how many
@@ -2658,18 +2834,34 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 # cannot show that the ground moved underneath it.
                 prov = provenance_for(services.store, services.recalibration,
                                       belief_id=bid, now=now)
+                moved = [st for st in prov.steps if st.outcome_ref not in untold]
                 entry["provenance"] = {
                     "effective_weight":         round(prov.effective_weight, 6),
                     "recalibration_adjustment": round(prov.adjustment, 6),
-                    "recalibrations":           len(prov.steps),
-                    "refused":                  len(prov.refused),
-                    "sealed":                   sum(1 for st in prov.steps
+                    "recalibrations":           len(moved),
+                    "refused":                  sum(1 for st in prov.refused
+                                                    if st.outcome_ref not in untold),
+                    "sealed":                   sum(1 for st in moved
                                                     if st.sealed_block is not None),
                     "detail":                   f"/belief/{bid}/provenance",
                 }
             resolved.append(entry)
         payload = rec.to_dict()
         payload["injected"] = resolved
+        # UI-0 B4 — `classification` is what was sealed; a source marked since
+        # is shown in this answer too, which is at the higher of the two.
+        payload["marking_in_force"] = at
+        payload["higher_levels"] = _one_level.higher_levels(services, _one_level.View(at))
+        # UI-1 — what stands out in what the model was shown, by the rule the
+        # list uses, and what the latest act on this record says of it.
+        actions = services.lineage.actions_for(lineage_id)
+        searches = services.lineage.searches_for([lineage_id]).get(lineage_id, [])
+        payload["web_search"] = _traces.search_of(searches, rec.reference_gateway)
+        payload["disposed"] = services.lineage.disposal_of(lineage_id)
+        payload["use_tested"] = _traces.use_tested(rec.record_scope, rec.injected, payload["disposed"] is not None)
+        payload["flags"] = _traces.flags_of(rec.injected, rec.ts, rec.reference_gateway, held, payload["web_search"])
+        payload["flag_meaning"] = _traces.FLAGS
+        payload["review"] = _traces.reviews(services.store.conn).get(lineage_id, _traces.UNREVIEWED)
         payload["verify"] = services.lineage.verify_record(lineage_id)
         # MCP-2 — which scope the record has, and what that scope declares:
         # `full_turn` (the console) or `mcp_block` (a turn split across a
@@ -2682,9 +2874,10 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         # the exact request is kept (its size, never its text — the text is
         # one call away for whoever re-runs it, not on every read).
         payload["replay_capture"] = services.lineage.replay_capture_view(rec)
-        # W10b (D8) — the actions this turn triggered, by id, kind, target, class and state.
-        payload["actions"] = [{k: a[k] for k in ("action_id", "kind", "target", "evidence_class", "state")}
-                              for a in services.lineage.actions_for(lineage_id)]
+        # W10b (D8) — the actions this turn triggered, by id, kind, target, class, state and (UI-1) status: an
+        # exchange its model's server answered with 500 is `completed`, and its state alone reads as an answer.
+        payload["actions"] = [{k: a[k] for k in ("action_id", "kind", "target", "evidence_class", "state", "status")}
+                              for a in actions]
         # CL-1 — how each row's `evidence` is counted, said once.
         payload["evidence_rule"] = _evidence.RULE
         payload["weight_vocabulary"] = {
@@ -2730,13 +2923,14 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     # ---------- Fix A: dedup pending + confirm ----------
 
     @app.get("/kb/dedup/pending", dependencies=[Depends(require_token)])
-    async def dedup_pending():
+    async def dedup_pending(classification: str = ""):
         """Near-duplicate candidates flagged by KAIROS for user review. CL-5: with the plausibility report on and a
-        model installed, also the claims whose reverse it finds more plausible (`reversed`), a flag for a person."""
+        model installed, also the claims whose reverse it finds more plausible (`reversed`), a flag for a person.
+        UI-0 B4 — at one level: refused while they carry several and none is asked for."""
         _reversed = services.plausibility.reversed() if services.plausibility is not None else None
         return JSONResponse({
-            **({"reversed": _reversed} if _reversed is not None else {}),
-            "candidates": [vars(c) for c in services.last_dedup_candidates],
+            **_one_level.review_pairs(services, [vars(c) for c in services.last_dedup_candidates], _reversed,
+                                      classification),
             "confirm": _confirm_block(
                 "/kb/dedup/confirm",
                 {"subject_a": "…", "relation_a": "…", "object_a": "…",
@@ -2879,16 +3073,14 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     # whom" is an aggregate of work by the person doing it, which the
     # clause forbids, and here the guard forbids it.
     @app.get("/work-units/events", dependencies=[Depends(require_token)])
-    async def work_unit_events(work_unit: str | None = None, limit: int = 200):
+    async def work_unit_events(work_unit: str | None = None, limit: int = 200, classification: str = ""):
         """A unit's closes and reopens, oldest first (every unit's when none
         is named). A close lists the ids of the unit's lineage records at
         the act; a reopen names the close it reverses. `consistency` says
-        whether the ledger agrees with the unit rows."""
-        events = services.work_units.events(_clean_field(work_unit))
+        whether the ledger agrees with the unit rows. UI-0 B4 — at one level,
+        an act taking the highest of the records it names."""
         return JSONResponse({
-            "events": events[-max(1, min(limit, 1000)):],
-            "total": len(events),
-            "consistency": services.work_units.verify_events(),
+            **_one_level.unit_events(services, _clean_field(work_unit), classification, max(1, min(limit, 1000))),
             "note": ("an act asserted on a turn is made after that turn's record is written: "
                      "asserted_on names the record, and a close's lineage_ids include it. A turn "
                      "whose record could not be written makes no act"),
@@ -3447,6 +3639,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                         "as a statement with a verb, e.g. 'X was 11.4ms'"})
 
         stored = []
+        marks = _marking.marks_of(req.classification, req.reliability, "/kb/assert/confirm")
         _admission_scope = services.store.admissions()
         admitted = _admission_scope.__enter__()
         for t in triples:
@@ -3454,7 +3647,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 bid = services.store.add(
                     subject=t.subject, relation=t.relation, object=t.object,
                     weight=t.weight, tier=t.tier,
-                    granularity=Granularity.TOPIC, source=HUMAN_SOURCE)
+                    granularity=Granularity.TOPIC, source=HUMAN_SOURCE, marks=marks)
                 # AR.3 — the response reports what was STORED, read back
                 # from the row `add()` returned, not the parsed triple:
                 # `add()` normalises (K.3), so an integrator handed the
@@ -3481,6 +3674,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "shaped": True,
             "source": HUMAN_SOURCE,
             "attribution": _admit_outside_turn(admitted, req.work_unit),
+            **_marks_declared(marks, admitted),
             "detected_as_assertion": candidate,
             "detection_reason": why,
         })
@@ -3507,14 +3701,14 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         return JSONResponse({
             "query":   key,
             "status":  recorded,
-            "pending": list(services.search_consents.keys()),
+            **_one_level.pending_queries(services, own=key),                 # UI-0 B4: at this question's level
         })
 
     @app.get("/search/pending", dependencies=[Depends(require_token)])
-    async def search_pending():
-        """Inspect outstanding consents (UI debugging)."""
+    async def search_pending(classification: str = ""):
+        """Inspect outstanding consents (UI debugging), at one level (UI-0 B4)."""
         return JSONResponse({
-            "pending": list(services.search_consents.keys()),
+            **_one_level.pending_queries(services, classification),
             "confirm": _confirm_block(
                 "/search/confirm",
                 {"query": "the query as the user typed it", "confirmed": True},
@@ -3614,6 +3808,8 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
 
     @app.get("/graph/snapshot", dependencies=[Depends(require_token)])
     async def graph_snapshot():
+        """The association graph; refused while the turns behind it carry several levels (UI-0 B4)."""
+        view = _one_level.graph_view(services)
         nodes = []
         for nid in services.hippocampus.nodes:
             n = services.hippocampus.get_node(nid)
@@ -3651,6 +3847,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 # P2/F-02 — node payloads carry evidential_weight; the
                 # "confidence" node key is a deprecated alias, one release.
                 "confidence_deprecated": True,
+                **view.declared(),
             },
         })
 
@@ -3838,6 +4035,8 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     for a in req.attachments
                 ))
             services.kairos.session_started()
+            # UI-0 B4 — a card about a claim marked above this turn waits for a turn at its level.
+            _held_cards = _one_level.hold_cards(services, _clean_field(req.classification))
             # CL-2 — this turn is about to bridge the queue, so the label
             # questions that wait in it are SHOWN now: their time is now. An
             # idle cycle keeps a waiting question's time while it waits, but a
@@ -3851,7 +4050,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             if _shown:
                 services.kairos.label_asker.still_waiting(_shown, time.time())
             try:
-                async for frame, state_after in run_turn(
+                async for frame, state_after in _one_level.turn_frames(services, _clean_field(req.classification), run_turn(
                     working, req.message,
                     retriever=services.retriever,
                     hippocampus=services.hippocampus,
@@ -3877,13 +4076,16 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     actor=actor,
                     decision_boundary=_clean_field(req.decision_boundary),
                     identity_mechanism=identity_mechanism,         # W4 part 1b: the record's word
-                ):
+                    classification=_clean_field(req.classification),       # UI-0
+                )):
                     # W6 — a turn whose record failed leaves the session as it
                     # was before the request: not the first half's state, and
                     # not the request's attachments pinned above.
                     working = before if frame.startswith("event: record_failed\n") else state_after
-                    yield frame
+                    if frame:                                   # empty: withheld (UI-0 B4), and counted
+                        yield frame
             finally:
+                services.pending_alerts.extend(_held_cards)
                 services.state = working
                 services.checkpointer.put(DEFAULT_THREAD_ID, services.state)
                 # E.3 — persist the association graph the turn just mutated,

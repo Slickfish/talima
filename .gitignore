@@ -68,3 +68,5 @@ Open questions_backlog/
 chat thread *.txt
 searxng_settings.yml
 docs/*.pdf
+# Amendment 14 (UI-0): the console's packages, installed from console/package-lock.json by `npm ci`; never committed.
+console/node_modules/

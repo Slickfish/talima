@@ -88,6 +88,16 @@
       "why": "The advisory is a heap overflow in orjson.dumps: nested arrays can push a closing bracket past the buffer. orjson stays because chromadb requires it unconditionally and imports it whenever chromadb is imported; FastAPI imports it when it is installed. It is removed only by removing chromadb, or by an unreviewed import shim, neither taken for v1.2.0. NEXUS's code never imports it, and neither importer calls loads or dumps in the console, the MCP server or the interceptor: measured on the built image over every test and the three processes, and held for every test by tests/conftest.py (Ruling 17). chromadb calls it in two parts only. chromadb's server parses request bodies with orjson.loads, and is never started: NEXUS opens chromadb's local PersistentClient and runs no Chroma server (held by tests/test_w16_release_audit.py's A3). chromadb's HTTP client writes requests with orjson.dumps and reads replies with orjson.loads, and is never configured: NEXUS's client uses it only if the operator sets chromadb's own CHROMA_API_IMPL setting, which NEXUS neither sets nor documents.",
       "held_by": "tests/test_oj_orjson.py::test_oj1_orjson_is_never_called_where_untrusted_input_enters",
       "answered": "2026-12-20"
+    },
+    {
+      "package": "pillow",
+      "ids": [
+        "CVE-2026-137940",
+        "GHSA-rr9w-vmjp-9cg9"
+      ],
+      "why": "The advisory is a crash in Pillow's ImageMath: an integer divide or modulo of the lowest 32-bit number by -1 stops the process. Pillow is in the image because llama-index-core requires it. Nothing in the image but Pillow itself names ImageMath, or the extension it is made of, in Python or in compiled code, and NEXUS's own code does not name Pillow at all.",
+      "held_by": "tests/test_w16_release_audit.py::test_a5_nothing_but_pillow_names_imagemath",
+      "answered": "2026-12-23"
     }
   ]
 }

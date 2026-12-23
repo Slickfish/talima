@@ -76,6 +76,12 @@ from backend.kb.schema import (
 
 PSEUDO_UNIT_PREFIX = "session:"
 PSEUDO_UNIT_TYPE = "session"
+# UI-0 — a mission or an operation, spanning many claims and turns, so an
+# after-action view can group by it. A NAME the console knows and nothing more:
+# `work_unit_type` stays the caller's label, no type is refused and no schema
+# changes.
+OPERATION_UNIT_TYPE = "operation"
+KNOWN_UNIT_TYPES = (PSEUDO_UNIT_TYPE, OPERATION_UNIT_TYPE)
 STATUS_ATTRIBUTED = "attributed"
 STATUS_UNATTRIBUTED = "unattributed"
 # The boundary values honoured: `close` since 1b, and since Phase 2 (W6) its

@@ -550,8 +550,9 @@ def test_the_mcp_contract_lists_every_tool_with_its_schema(tmp_path):
     print(f"\nMCP2-9 ({sys.platform}) contract v{c['contract_version']}: tools {names}; resources "
           f"{[r['uri_template'] for r in c['resources']]}")
     # 1 = MCP-2; 2 = W0b (`nexus_status.replay_capture`), a recorded bump; 3 = W6; 4 = W9 (`nexus_commit`,
-    # `nexus_status.identity`); 5 = W10b (`nexus_record_action`).
-    assert c["contract_version"] == MCP_CONTRACT_VERSION == 5
+    # `nexus_status.identity`); 5 = W10b (`nexus_record_action`); 6 = UI-0 (the marking on `nexus_retrieve`, the
+    # marking and the grade on `nexus_assert_confirm`).
+    assert c["contract_version"] == MCP_CONTRACT_VERSION == 6
     assert "identity" in next(t["output_schema"] for t in c["tools"] if t["name"] == "nexus_status")["properties"]
     status_schema = next(t["output_schema"] for t in c["tools"] if t["name"] == "nexus_status")
     assert "replay_capture" in status_schema["properties"], "W0b: the kept bytes' size rides nexus_status"
@@ -578,7 +579,7 @@ def test_asof_refuses_a_bare_date_and_recall_reads_the_record(tmp_path):
     assert recall["resolved"] and recall["total"] == 1 and recall["records"][0]["lineage_id"] == rec["lineage_id"]
     assert recall["records"][0]["accountable"] == "alice" and recall["per_person"]["declared"] is True
     asof = json.loads(asyncio.run(srv.call_tool("nexus_asof", {"date": "2099-01-01T00:00:00+00:00"})).model_dump()["content"][0]["text"])
-    assert asof["total"] == 2 and asof["contract_version"] == 2
+    assert asof["total"] == 2 and asof["contract_version"] == 3
 
 
 def test_the_http_surfaces_read_the_scope_and_the_counters(tmp_path, monkeypatch):
@@ -593,7 +594,7 @@ def test_the_http_surfaces_read_the_scope_and_the_counters(tmp_path, monkeypatch
                           archive_db_path=root / "archive.db", snapshots_dir=root / "snapshots")
     client = TestClient(create_app(svc))
     before = client.get("/cortex/stats").json()["mcp"]
-    assert before["coverage"]["present"] is False and before["contract_version"] == 5   # W0b 1 -> 2; W6 2 -> 3; W9 3 -> 4; W10b 4 -> 5
+    assert before["coverage"]["present"] is False and before["contract_version"] == 6   # W0b 1 -> 2; W6 2 -> 3; W9 3 -> 4; W10b 4 -> 5; UI-0 5 -> 6
     rt = NexusRuntime.open(root=root, owner="alice")
     rt.services.store.add(subject="python", relation="is_a", object="programming_language", weight=0.8,
                           tier=1, granularity=Granularity.TOPIC, source="human_assertion")

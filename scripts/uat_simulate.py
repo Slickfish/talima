@@ -880,9 +880,9 @@ def section_console(run: Run) -> None:
         recall = http_.call("GET", f"/belief/{belief_id}/recall").json() or {}
         ids = [r.get("lineage_id") for r in recall.get("records") or []]
         run.check("tester", "recall: GET /belief/{id}/recall on the confirmed claim", f"belief {belief_id}",
-                  expected="the turn-3 record, read from the injected set, contract version 2",
+                  expected="the turn-3 record, read from the injected set, contract version 3",
                   ok=ids == [done3["lineage_id"]] and recall.get("read_from") == "injected"
-                  and recall.get("contract_version") == 2,
+                  and recall.get("contract_version") == 3,
                   seen=f"records {ids}, total {recall.get('total')}, read_from {recall.get('read_from')}, "
                        f"contract_version {recall.get('contract_version')}")
     else:
@@ -1559,10 +1559,10 @@ def section_mcp(run: Run) -> None:
         recall, why = mcp_tool(server, "nexus_recall", belief_id=belief_id)
         rows = recall.get("records") or []
         run.check("tester", "nexus_recall on the confirmed claim", f"belief {belief_id}",
-                  expected=f"the record, accountable {owner}, labelled asserted, contract version 2",
+                  expected=f"the record, accountable {owner}, labelled asserted, contract version 3",
                   ok=not why and [r.get("lineage_id") for r in rows] == [lineage_id]
                   and rows[0].get("accountable") == owner and rows[0].get("identity_label") == "asserted"
-                  and recall.get("contract_version") == 2,
+                  and recall.get("contract_version") == 3,
                   seen=f"{short(rows, 300)}; contract_version {recall.get('contract_version')}{why}")
     else:
         run.not_run("tester", "nexus_recall on the confirmed claim", "-", expected="the record",

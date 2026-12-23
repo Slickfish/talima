@@ -83,7 +83,7 @@ def test_the_digest_is_not_of_the_served_response(client):
     accident, not the injection. Substring presence measures the injection
     and nothing else, on any platform.
     """
-    response = client.get("/")
+    response = client.get("/legacy")               # Amendment 14: the page `frontend` declares is served here
     served = response.text
     file_text = FRONTEND.read_text(encoding="utf-8")
     # The marker is the nonce ATTRIBUTE WITH THIS RESPONSE'S VALUE, read from

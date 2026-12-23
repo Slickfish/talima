@@ -326,7 +326,8 @@ HEX_FORM = re.compile(r"[0-9a-f]{64}")
 #: The text orders whose values sort as their bytes under every default
 #: collation by construction (the module docstring's reason; pinned by C5).
 CONSTRUCTIONS = {
-    "uuid": "the recall page's tie-break (GET /belief/{id}/recall, MCP nexus_recall): lineage_id is "
+    "uuid": "the tie-break of the recall page (GET /belief/{id}/recall, MCP nexus_recall) and of the record "
+            "search (GET /lineage/search, UI-1): lineage_id is "
             "str(uuid.uuid4()), minted by LineageStore.record_turn alone",
     "hex": "the order of /lineage/verify's request_bodies report: request_hash is a sha256 hexdigest, kept only "
            "when the bytes hash to it",
@@ -343,6 +344,7 @@ TEXT_ORDERS = {
      "j.first_seen_turn, j.work_unit_id"): "a claim's units",
     ("backend/kb/trails.py", "TrailStore._classified", "rel_a, rel_b"): "recorded trail pairs",
     ("backend/memory/lineage.py", "LineageStore.records_injecting", "r.ts ASC, r.lineage_id ASC"): "uuid",
+    ("backend/memory/lineage.py", "LineageStore.page", "r.ts DESC, r.lineage_id DESC"): "uuid",
     ("backend/memory/lineage.py", "LineageStore.verify_request_bodies", "request_hash"): "hex",
 }
 

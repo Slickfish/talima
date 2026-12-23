@@ -77,6 +77,7 @@ import json
 import os
 from typing import TYPE_CHECKING, Iterable
 
+from backend.classification import LEVELS
 from backend.kb.retriever import render_kb_line
 from backend.kb.schema import SUBSTRATE_RELATIONS
 from backend.kb.source_policy import gateway_on, provenance_of
@@ -185,18 +186,19 @@ def kb_sections(hits: Iterable, unconfirmed=frozenset()) -> list[str]:
     return out
 
 
-def select_cortex(activation, store: "TripleStore",
-                  k: int = MAX_CORTEX_LINES) -> list[tuple[str, float, str]]:
+def select_cortex(activation, store: "TripleStore", k: int = MAX_CORTEX_LINES, *,
+                  level: "str | None" = LEVELS[-1]) -> list[tuple[str, float, str]]:
     """The first `k` firing nodes, by activation, that have a live claim
     behind them, each with the strongest evidence class among its claims
     (BA fix 4). Walks the whole activation map rather than its top ten, so
     query tokens (always at 1.00) do not consume the slots they no longer
-    fill."""
+    fill. `level` (UI-1) is what the turn carries: no class, and no name,
+    comes from a claim marked above it (`TripleStore.surface_classes`)."""
     if activation is None or not activation.activations:
         return []
     ranked = activation.peak_activations
     classes = store.surface_classes(
-        [n for n, _ in ranked], exclude_relations=SUBSTRATE_RELATIONS)
+        [n for n, _ in ranked], exclude_relations=SUBSTRATE_RELATIONS, level=level)
     out = []
     for node, act in ranked:
         if node in classes:
@@ -225,7 +227,7 @@ def legacy_cortex_section(activation, hippocampus) -> str | None:
     if activation is None or not activation.activations:
         return None
     tagged = []
-    for nid, act in activation.top_k(10):
+    for nid, act in activation.top_k(MAX_CORTEX_LINES):
         node = hippocampus.get_node(nid)
         tagged.append(
             f"  {nid} {node.epistemic_state.render(confidence=node.confidence)} "

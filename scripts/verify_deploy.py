@@ -123,6 +123,7 @@ import ssl
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -368,6 +369,22 @@ class Console:
             return status, json.loads(raw or b"null")
         except ValueError:
             return status, {"_raw": raw[:300].decode("utf-8", "replace")}
+
+
+def recent_records(console) -> "tuple[int, list]":
+    """(the status, the instance's recent records of every level): a list is bound to one level (UI-0), so where the
+    instance refuses to mix them, each level it names is read on its own."""
+    status, body = console.json("GET", "/lineage/recent?limit=200")
+    levels = (body or {}).get("levels") if status == 409 else None
+    if not levels:
+        return status, ((body or {}).get("records") or []) if status == 200 else []
+    records = []
+    for level in levels:
+        status, body = console.json("GET", "/lineage/recent?" + urllib.parse.urlencode({"limit": 200, "classification": level}))
+        if status != 200:
+            break
+        records += (body or {}).get("records") or []
+    return status, records
 
 
 def say(check: str, ok: bool, detail: str) -> bool:
@@ -917,9 +934,9 @@ def stand_in_checks(args, keys: list[str]) -> list[bool]:
         if console is None:
             results.append(say(f"V13 no other tester's record {key}", False, f"the stand-in publishes no port for {key}"))
             continue
-        status, recent = console.json("GET", "/lineage/recent?limit=200")
+        status, recent = recent_records(console)
         others = {o: (logins[o], turns.get(o)) for o in keys if o != key}
-        ok, detail = isolation_verdict(key, logins[key], (recent or {}).get("records") or [], turns.get(key), others)
+        ok, detail = isolation_verdict(key, logins[key], recent, turns.get(key), others)
         results.append(say(f"V13 no other tester's record {key}", status == 200 and ok, f"HTTP {status}; {detail}"))
     port, presented, reached = SIM_MISMATCH
     mismatch, missing = console_at(port), console_at(SIM_NO_IDENTITY[0])

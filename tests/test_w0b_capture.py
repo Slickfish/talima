@@ -277,8 +277,8 @@ def test_an_mcp_record_carries_the_capture_null_and_declared(mcp_runtime):
                                            (rec.request_hash,)).fetchone()[0]
     assert enc == REQUEST_ENCODING_BLOCK
     assert status["replay_capture"]["with_request_kept"] == 1
-    assert status["contract_version"] == 5      # W6: 2 -> 3 (record_failed); W9: 3 -> 4 (nexus_commit, identity);
-    #                                            W10b: 4 -> 5 (nexus_record_action)
+    assert status["contract_version"] == 6      # W6: 2 -> 3 (record_failed); W9: 3 -> 4 (nexus_commit, identity);
+    #                                            W10b: 4 -> 5 (nexus_record_action); UI-0: 5 -> 6 (the marking)
 
 
 def test_companion_a_defaulted_capture_value_on_an_mcp_record_is_named(mcp_runtime):

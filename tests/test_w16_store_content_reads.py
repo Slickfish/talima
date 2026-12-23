@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._tracked import built_console_script
+
 TOKEN = "w16-g-token"
 MARKERS = {"subject": "zqxsubjectmarker", "object": "zqxobjectmarker", "kind": "zqxkindmarker",
            "relation": "zqxrelmarker", "query": "zqxquerymarker", "answer": "zqxanswermarker",
@@ -45,8 +47,8 @@ class _Stub:
 @pytest.fixture(scope="module")
 def planted(tmp_path_factory):
     """The app, with marker content in every channel, and a client that carries no token and no cookie."""
-    import types
     from fastapi.testclient import TestClient
+    from backend.kb.deduplicator import DuplicateCandidate
     from backend.kb.granularity import Granularity
     from backend.server import create_app, create_services
     env = pytest.MonkeyPatch()
@@ -71,7 +73,8 @@ def planted(tmp_path_factory):
                 r = client.post("/chat", json={"message": step}, headers=auth)
             assert r.status_code == 200, (step, r.text[:300])
         # After the cycles, which rescan duplicates and lay trails over what they find.
-        services.last_dedup_candidates = [types.SimpleNamespace(subject_a=MARKERS["dedup"], object_a="x")]
+        a, b = ({"id": n, "subject": MARKERS["dedup"], "relation": "contains", "object": "x"} for n in (1, 2))
+        services.last_dedup_candidates = [DuplicateCandidate(a, b, 0.97, "a", "a near duplicate")]
         services.search_consents[f"{MARKERS['search']} latest news"] = object()
         services.trails.conn.execute(
             "INSERT INTO relation_trails (rel_a, rel_b, event_count, recurrence_count, last_counted_at, "
@@ -83,14 +86,16 @@ def planted(tmp_path_factory):
 
 
 def answers(app, client, headers: "dict | None" = None) -> "tuple[dict, list]":
-    """({open path: the markers its answer carries}, [gated paths]) over every GET route without a path parameter."""
+    """({open path: the markers its answer carries}, [gated paths]) over every GET route without a path parameter,
+    and the console's asset route, its parameter the built script's name."""
     found, gated = {}, []
     for route in app.routes:
         path = getattr(route, "path", "")
-        if "GET" not in (getattr(route, "methods", None) or ()) or "{" in path:
+        url = path.replace("{asset}", built_console_script()) if "{asset}" in path else path
+        if "GET" not in (getattr(route, "methods", None) or ()) or "{" in url:
             continue
         client.cookies.clear()
-        r = client.get(path, headers=headers or {})
+        r = client.get(url, headers=headers or {})
         if r.status_code == 401:
             gated.append(path)
             continue

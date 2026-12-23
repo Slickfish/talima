@@ -292,9 +292,9 @@ class Interceptor:
         sent_headers = forwardable(headers, self.config)
         request = protocols.read_request(protocol, body)
         notes = {"request": request.note} if request.note else {}
-        forwarded, context, injected = body, None, []
+        forwarded, context, injected, marking = body, None, [], None
         if self._inject is not None:                     # off by default: then `forwarded` IS `body`
-            forwarded, context, injected, said = await self._inject.apply(protocol, body)
+            forwarded, context, injected, marking, said = await self._inject.apply(protocol, body)
             notes["injection"] = said
 
         # 2. the request's row, before anything leaves
@@ -329,7 +329,7 @@ class Interceptor:
             raise
         try:
             await self._relay(receive, send, upstream, row, protocol, path, hashlib.sha256(body).hexdigest(), notes,
-                              context, injected)
+                              context, injected, marking)
         except StreamCut:
             raise
         except Exception as e:
@@ -346,7 +346,7 @@ class Interceptor:
             self._unclosed.append((row, outcome))
 
     async def _relay(self, receive, send, upstream, row, protocol, path, harness_hash, notes, context,
-                     injected) -> None:
+                     injected, marking) -> None:
         streamed = upstream.content_type.startswith("text/event-stream")
         encoding = upstream.content_encoding
         decoder = protocols.decoder_for(encoding) if streamed else None
@@ -427,7 +427,8 @@ class Interceptor:
             self.recorder.exchange_recorded(
                 row, protocol=protocol, path=path, harness_hash=harness_hash, response=response, facts=facts,
                 state="completed" if cut is None else "incomplete",
-                status=str(upstream.status) if cut is None else cut, notes=notes, context=context, injected=injected)
+                status=str(upstream.status) if cut is None else cut, notes=notes, context=context, injected=injected,
+                classification=marking)
         except NotRecorded as e:
             self.stats["incomplete"] += 1
             reason, _, why_not = str(e).partition(": ")

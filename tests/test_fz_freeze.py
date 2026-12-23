@@ -51,8 +51,8 @@ from backend.kb.tiered_store import TripleStore
 from backend.memory.neocortex import DEFAULT_RECURRENCE_THRESHOLD
 from tests import _fz_trace
 from tests._fz_trace import (LEARNING_PAIRS, ROUTE_EXEMPTIONS, WriteTrace, classify, done_frames,
-                             drive_boundary_turns, drive_routes, drive_scripts, drive_turns_and_cycles, plant_counters,
-                             store_scripts, write_routes)
+                             drive_boundary_turns, drive_marked_turn, drive_routes, drive_scripts,
+                             drive_turns_and_cycles, plant_counters, store_scripts, write_routes)
 from tests.fixtures.advice_recall_fixture import HOUR, PLAN, T0, build
 from tests.fixtures.ce_rig import RigClock
 from tests.test_ba_fix2_request_hash import DONE_CONTRACT_VERSION, DONE_KEYS_V3, REINFORCEMENT_KEYS_V2
@@ -92,6 +92,10 @@ PERMITTED_UNDER_FROZEN: dict[tuple[str, str, str], tuple[str, str]] = {
     ("record_salts", "turn", "lineage._write_commitments"):      ("record", "W8: one salt per hashed field, beside the record"),
     ("record_commitments", "turn", "lineage._write_commitments"): ("record", "W8: the record's commitment root"),
     ("triples", "turn", "tiered_store.add"):                     ("claim path", "extraction through add() and the gate"),
+    ("source_marks", "turn", "tiered_store.add"):                ("claim path", "UI-0: the marking a claim takes from the answer it was read out of"),
+    ("turn_levels", "turn", "tiered_store.turn_at"):             ("record", "UI-0: a level a turn has carried, kept before its words reach the graph"),
+    ("turn_levels", "turn", "tiered_store.add"):                 ("record", "UI-0: the level of a claim already here, marked since by the answer it was read out of"),
+    ("records_raised", "turn", "record_schema.raise_records"):   ("record", "UI-0: and the level that puts the records at which were shown it"),
     # cycle — the seals only
     ("archive_blocks", "cycle", "chain.append"):                 ("record", "governance seals and snapshots"),
     ("lineage_records", "cycle", "lineage.mark_sealed"):         ("record", "sealed_block backfill"),
@@ -108,6 +112,7 @@ PERMITTED_UNDER_FROZEN: dict[tuple[str, str, str], tuple[str, str]] = {
     ("trail_cursor", "cycle", "trails._ensure_cursor"):          ("record", "the trail cursor's one-time initialisation; not advanced under frozen"),
     # routes — confirmed human acts (Law 3) and the semantic index backfill
     ("triples", "route:assert_confirm", "tiered_store.add"):     ("confirmed act", "a human assertion"),
+    ("source_marks", "route:assert_confirm", "tiered_store.add"): ("confirmed act", "UI-0: the marking and grade it was stated with"),
     ("held_commitments", "route:commit_now", "lineage.hold_commitment"): ("confirmed act", "W9 (D8): a person's note, committed"),
     ("held_commitments", "cycle", "lineage.mark_commitments_sealed"): ("record", "W9 (D8): the seal that covers it"),
     ("triples", "route:kb_seed_offline", "tiered_store.add"):    ("confirmed act", "a confirmed seed"),
@@ -207,6 +212,7 @@ def _all_drivers(tr, fx, svc, client) -> dict:
     promoted = drive_turns_and_cycles(client, H, turns=60, every=10, questions=QUESTIONS)
     boundary = drive_boundary_turns(client, H)               # W6 — a close and a reopen, on turns
     assert boundary[1]["unit_closed"] and boundary[2]["unit_reopened"], boundary
+    drive_marked_turn(client, H)                             # UI-0 — the claims read out of a marked answer
     routes = drive_routes(client, fx, H)
     scripts = drive_scripts(fx.kb_path)
     tr.__exit__(None, None, None)

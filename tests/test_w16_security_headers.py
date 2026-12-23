@@ -146,10 +146,11 @@ def nonce_failures(pages: list) -> list:
 
 def pages_of(app, times: int = 2) -> list:
     from fastapi.testclient import TestClient
+    from backend.server import CONSOLE_PAGES
     client = TestClient(app, client=("127.0.0.1", 50000))   # a local client: the console's pages (W16-B31)
     client.headers.pop("Authorization", None)
     out = []
-    for path in ("/", "/memory"):
+    for path in CONSOLE_PAGES:
         for _ in range(times):
             r = client.get(path)
             assert r.status_code == 200, (path, r.status_code)
@@ -161,7 +162,10 @@ def test_h3_each_console_page_carries_a_fresh_nonce_on_every_element_it_opens(co
     pages = pages_of(console)
     print(f"\nH3 population: {len(pages)} responses; elements opened per page: "
           f"{[(p, len(OPENING.findall(h))) for p, _c, h in pages[::2]]}")
-    assert all(len(OPENING.findall(h)) >= 2 for _p, _c, h in pages), "a page opens no script or style element"
+    # The Phase 8 pages open their own scripts and styles; the enterprise console's page (Amendment 14) opens one
+    # script, its built one, and links its stylesheet.
+    floor = {"/legacy": 2, "/memory": 2}
+    assert all(len(OPENING.findall(h)) >= floor.get(p, 1) for p, _c, h in pages), "a page opens too few elements"
     assert nonce_failures(pages) == []
     assert "window.NEXUS_TOKEN" not in pages[0][2] and nonce_failures(pages[:1]) == []   # no token since 4a
 
@@ -170,11 +174,12 @@ def test_h3_the_tokens_form_carries_a_fresh_nonce_on_its_style(console):
     """W16-B31: a client beyond loopback is given the token's form, which opens a style element and no script; the
     verifier's S14 found no H3 test of its nonce."""
     from fastapi.testclient import TestClient
+    from backend.server import CONSOLE_PAGES
     from tests.test_w16_session_cookie import FORM
     client = TestClient(console, client=("203.0.113.7", 51234))           # beyond loopback: the form
     client.headers.pop("Authorization", None)
     forms = []
-    for path in ("/", "/memory"):
+    for path in CONSOLE_PAGES:
         for _ in range(2):
             r = client.get(path)
             assert r.status_code == 200 and FORM in r.text, (path, r.status_code)

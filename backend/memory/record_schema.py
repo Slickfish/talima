@@ -90,6 +90,55 @@ CREATE TABLE IF NOT EXISTS record_tombstones (
 """
 
 
+# UI-0 (Amendment 14) — what a source was admitted with: its protective
+# marking and the caller's grade of its reliability. A JUNCTION, not columns on
+# `triples`, as `triple_work_unit` is: `add()` upserts on the claim key, so a
+# column would hold one declaration and lose the rest. Append-only, one row per
+# admission that declared something, written by `add()` in the claim's own
+# transaction. In force: the highest classification ever declared (there is no
+# way down; lowering one is a governed act nobody has built) and the latest
+# reliability supplied. `route` is the door, or `turn` for a claim read out of
+# an answer, whose record `lineage_id` names. The CHECK holds the vocabulary in
+# the store itself; `backend/classification.py` is where it is read from. It is
+# in this file because a record's level is read from it; with no memory engine
+# it stays empty.
+SOURCE_MARKS_DDL = """
+CREATE TABLE IF NOT EXISTS source_marks (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    triple_id       INTEGER NOT NULL,
+    ts              REAL NOT NULL,
+    classification  TEXT CHECK (classification IN ('UNOFFICIAL', 'OFFICIAL', 'OFFICIAL: Sensitive',
+                                                   'PROTECTED', 'SECRET', 'TOP SECRET')),
+    reliability     TEXT,
+    route           TEXT NOT NULL,
+    lineage_id      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_source_marks_triple ON source_marks(triple_id);
+"""
+
+# UI-0 B4 — the records that are at a higher level now than they were sealed
+# at, because a claim they were shown was marked since. Derived from
+# `source_marks` and `lineage_injections`, so that a list can be judged
+# without reading every claim of every record; the record's own row is never
+# touched. Written where the marking goes up (`add()`) and where a record is
+# written after a marking its turn did not know (`record_turn`), each in that
+# act's own transaction: one process holds a store, so neither misses the other.
+RECORDS_RAISED_DDL = """
+CREATE TABLE IF NOT EXISTS records_raised (
+    lineage_id  TEXT NOT NULL PRIMARY KEY,
+    level       TEXT NOT NULL CHECK (level IN ('UNOFFICIAL', 'OFFICIAL', 'OFFICIAL: Sensitive',
+                                               'PROTECTED', 'SECRET', 'TOP SECRET'))
+);
+"""
+
+
+def raise_records(conn, lineage_ids, level: str) -> None:
+    """These records are at `level` from now on. The one writer of the table; the caller has checked that each was
+    lower, and commits."""
+    conn.executemany("INSERT INTO records_raised (lineage_id, level) VALUES (?, ?) "
+                     "ON CONFLICT(lineage_id) DO UPDATE SET level = excluded.level", [(i, level) for i in lineage_ids])
+
+
 def record_tombstone_body(event_id: str, ts: float, lineage_id: str, actor_id, actor_role, actor_source,
                           reason: str, kept_fields: list) -> dict:
     """The hashed body of a tombstone act. `kept_fields` is the sorted list of

@@ -130,12 +130,13 @@ def test_s3_the_console_pages_as_this_machines_client_carry_them_too(rig):
     """W16-B31: the pages a local client is given (the test client's default peer is beyond loopback, and is given
     the token's form); each is the page, not the form, and each carries the headers."""
     from fastapi.testclient import TestClient
+    from backend.server import CONSOLE_PAGES
     from tests.test_w16_session_cookie import FORM
     _fx, client_for = rig
     local = TestClient(client_for().app, client=("127.0.0.1", 50000))
     local.headers.pop("Authorization", None)
     out = {}
-    for path in ("/", "/memory"):
+    for path in CONSOLE_PAGES:
         r = local.get(path)
         assert r.status_code == 200 and "<script" in r.text.lower() and FORM not in r.text, (
             path, r.status_code, r.text[:200])

@@ -311,7 +311,7 @@ STARTS_IN_TOKEN_MODE = re.compile(r"\b(?:starts?|runs?|comes?\s+up|launch(?:es)?
 #: says the shipped file starts so (the mutant that survived D1's first run).
 EDITED_INTO = re.compile(r"\bedit(?:ed|s|ing)?\s+(?:\w+\s+){0,3}?(?:into|to)\s+token\b", re.I)
 SHIPPED_PAGES = ("THREAT_MODEL.md", "SECURITY.md", "CLAUDE.md", "CHANGELOG.md", "docs/SECURITY_MAPPING.md",
-                 "docs/DEPLOY.md", "run/releases/v1.2.0.md")
+                 "docs/DEPLOY.md", "run/releases/v1.3.0.md")
 
 
 def unedited_token_mode_problems(pages: dict) -> list:

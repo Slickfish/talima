@@ -179,6 +179,15 @@ done                  {turn, tokens, lineage_id, reinforcement, work_unit_id,
                        #   skipped, suppressed}: reinforced counts writes MADE (0 under frozen),
                        #   skipped the attempts the freeze refused (B-43)
                        # extraction_gate = what the ingest gate refused this turn and why (K.2, BA fix 6)
+                       # answer_empty = no stated answer came and the reply says why (answer_empty_reason): it was
+                       #   reasoning alone, or an error of the model's server (UI-1), which is no answer: read for no
+                       #   claim, no part of the conversation, told here and in a `token` frame, and kept in no record,
+                       #   which says that it was an error, "whose words are not kept"; that is Ollama's error status
+                       #   and an error inside any provider's stream before any of an answer, while one that ends a part
+                       #   of an answer, and an error status of the other three, fail the turn with no `done` and no
+                       #   record; a reply of blank lines alone, with a reasoning or an error, is this too, and its
+                       #   record holds their hash and their length; and a reply of nothing at all is an answer of 0
+                       #   characters, and not this
                        # contract_version = 6: done is a versioned contract, pinned three ways
                        # (tests/test_ba_fix2_request_hash.py, this note, INTEGRATION_REFERENCE);
                        # 1 = learning (FZ-2), 2 = reinforcement.skipped (B-43),
@@ -232,7 +241,7 @@ boundary wrong and passes while being wrong.
   turned into a triple — an operator learning their claim is unstorable is
   more useful than silence.
 - `label_question` — the idle cycle asks a person whether one claim is right (CL-2; off by default). The
-  payload carries the claim, how many answers rest on it, what people have said of it, and the three request
+  payload carries the claim, how many recorded turns were given it as a source, what people have said of it, and the three request
   bodies for `POST /outcome/confirm` (`right`, `wrong`, `not_sure`). An offer writes nothing: a click is the
   confirmation (Law 3)
 
@@ -376,7 +385,9 @@ the bound and the unbound, names a stored root that does not rebuild, and reads 
 every layout-2 leaf (`leaf_mismatch` when its root is not the store's) and every binding leaf (W6-B6 closed).
 **A tombstone**
 (`LineageStore.tombstone`, no route: when and who confirms is W14's) keeps the record's id, time, learning mode,
-injected set, hash, commitment root, every `C_f` and the kept fields' salts; every other hashed field holds the
+injected set, classification, hash, commitment root, every `C_f`, the kept fields' salts, and the notes its hash does
+not cover but for `context_json` (`citation_test`, `attribution_flags`, `answer_chars`, `reasoning_chars`,
+`answer_empty_reason`), which hold no word of the turn; every other hashed field holds the
 mark `tombstoned` (NOT NULL) or NULL, each by its own spelled statement (a new hashed field with none is refused
 by name), its salt, `context_json` and an unshared request body go; the record then verifies by its kept openings,
 its root and its leaf, never by its hash. The act is a `record_tombstones` row, sealed with the governance tables
@@ -535,9 +546,302 @@ their own register lines; scope and work unit may be one concept and are
 not merged (register line). Every new column is answered for in
 `tests/test_scope_recorded.py` with this packet's name.
 
+**The marking on a record and on a source (UI-0).** A request may declare
+its protective marking (`classification` on `/chat` and on MCP's
+`nexus_retrieve`) and a source may be admitted with one, and with the
+caller's grade of it (`classification` and `reliability` on
+`/kb/assert/confirm`, the three `/kb/seed/*` routes and MCP's
+`nexus_assert_confirm`). The levels are the PSPF's six, lowest first:
+UNOFFICIAL, OFFICIAL, OFFICIAL: Sensitive, PROTECTED, SECRET, TOP SECRET.
+The vocabulary is closed: anything else, a different case or spacing
+included, is refused by name (`422 unknown_classification`, with the valid
+list) in scope's position and recorded nowhere. **Nothing declared is not a
+level**: it is stored as NULL, shown as not declared, and never read as the
+lowest. `reliability` is the caller's own label, recorded as supplied under
+scope's cap.
+
+*A record takes the highest marking of what the model was shown*: what the
+request declared, what the injected sources carry, what the names in the
+block say, and what the history carries, because the next request sends the
+earlier answers word for word. The block names concepts as well as claims
+(`vemplic mast (act=0.62)`, and the two terms of a `co_activated` row), and a
+name only SECRET claims hold is what those claims say: each name is read at
+the lowest level of the claims that hold it, so one that a claim nobody
+marked also holds says nothing marked.
+`classification` on the lineage record is that value, sealed into
+`record_hash` only when present, so every earlier record recomputes
+unchanged; the unhashed `context.classification_from` names which of
+`request`, `sources`, `concepts` and `history` it came from. Each `injected[]` item
+carries the `classification` and `reliability` its source had when the
+block was made, each only when present and sealed with the item: the grade
+the model was given, not today's, also under MCP, where the record can be
+written minutes later. A claim read out of an answer is marked as that
+answer's record is; without that a marking would be gone after one hop. A
+tombstone keeps the field.
+
+A source's marks are rows of `source_marks` beside the claim, append-only,
+written by `add()` in the claim's own transaction, so a claim is never in
+the store without the marking it was given. In force: the highest
+classification ever declared and the latest reliability supplied. **There is
+no way down**: lowering a marking is a governed act, and it is not built.
+`operation` is a unit type the console knows
+(`backend/kb/work_units.py:KNOWN_UNIT_TYPES`); `work_unit_type` stays the
+caller's label and no type is refused.
+
+An association row, and a name only the association graph lit, say that some
+turn put two words together, and nothing records which turn. A turn below the
+highest level any turn here has carried (its own is its request's and its
+history's, before retrieval) is shown none of it: no association row, no name
+but its question's and those of the claims it is shown, and beside each the
+`act=` it has in a graph that holds that turn alone, because how strongly a
+name is lit is the work of every turn that lit it. A name is shown there for a
+claim at the turn's level or below, and the class beside it (`src=`) is the
+strongest among those claims; no claim marked above the turn has a part in
+either. The model that answers is chosen from that same graph. The rows are left
+out before the claims are picked, so none takes a place from one of the turn's
+own. `context.associations_withheld` counts the association rows among the first
+rows the search for its words looks at (four times as many as the block may
+hold), not every one that matches, and the names the graph would have added. A
+citation forecast is read off the same graph, so none is formed for such a turn: its `forecast`
+is NULL, `context.forecast_withheld` says why, and `done` has no
+`citation_forecast`. Nor is it offered a web search because the graph is lit
+faintly. (An exchange through the interceptor has a forecast at no
+level, and its record never carries that key.) Where no request declares a level and the sources bring
+it, the first turn of each conversation, and an exchange through the
+interceptor, is below the highest until it is shown its sources, and goes
+without. No setting loosens this (Ruling 20); `NEXUS_TRAIL_SLOTS`, above its
+default of 0, still lets a trail that another turn laid bring in a claim
+(BACKLOG UI-B20).
+
+**This narrows what a higher turn leaves in a lower one. It does not end it.**
+One store serves every level: where a lower reader must learn nothing at all of
+a higher turn, run one instance for each level. These are known to remain, and
+the list is not shown to be complete:
+
+- **Which claims a search looks at**: so many for each word. Where more match, one
+  marked above the turn can take the place of one of the turn's own, and then
+  rank too low to be shown (UI-B39).
+- **A claim that a higher answer cited** is reinforced for every turn after, so
+  its `w=` and its place in the block say that it was used (UI-B27).
+- **Counts over every level**, each of which can confirm a guess about words
+  that were put together: `hebbian_update`, the compaction frames,
+  `context.associations_withheld`, `kairos_consolidation`, `chain_appended`,
+  the figures on a `cortex_drift` or `semantic_duplicates` card, and `rests_on`
+  and `evidence` on a question about a claim (UI-B29).
+- **A work unit is one thing at every level.** A turn that names a unit a higher
+  one opened or closed is told so (`unit_first_seen`,
+  `unit_closed_at_time_of_turn`).
+- **Leave to search is given to the words**, not to a turn: a turn at any level
+  that asks the same ones uses it up.
+- **What a person did with a higher answer**, where a setting lets it count: under
+  a policy that lets a weight move, a review of that answer moves the claims it
+  used, for every turn after; with `NEXUS_SELF_EXTRACTION_RENDER` at
+  `association` or `omit`, one that confirms a claim changes how every turn is
+  shown it.
+- **What learned**, where one is installed and switched on: it was fitted on every
+  level's records. `NEXUS_LEARNED_RANKING` orders every turn's claims by one
+  (UI-B40), and `NEXUS_PLAUSIBILITY_REPORT` puts a score of one on what a turn
+  extracted.
+
+What this does not hold. Web, gateway and vector text carries no marking
+unless the request declares one. The marking is not shown to the model, and it
+stops nothing on its way out: a marked request still goes to the model
+provider that is configured, a hosted one included, and a confirmed web
+search still sends its query. Who declared a source's marking is not
+recorded: the assertion and seed routes take no actor. A marking is not
+followed into what was read out of an answer before it was made: a claim
+extracted from that answer keeps the marking the record was sealed with, and so
+does the next turn of the conversation (BACKLOG UI-B12). Under MCP and the
+interceptor the client keeps the history, so an earlier marked answer in it is
+not known to NEXUS: the client declares the level again on each call it can
+declare one on (MCP's), and the interceptor's record carries what its injected
+sources carry and no more. Marking is not access control: anyone with the
+token reads every level.
+
+**A view is bound to one level (UI-0).** No answer of the API mixes
+classifications, and "not declared" counts as a level of its own. A list is
+over a set, and **the set is judged, never the page**: `GET /lineage/recent`,
+`/belief/{belief_id}/recall`, `/belief/{belief_id}/provenance`, `/kb/as-of`,
+`/events/recent`, `/kb/dedup/pending`, `/work-units/events` and
+`/search/pending`, and MCP's `nexus_recall` and `nexus_asof`, are refused by
+name when it carries several, `409 {"refused": "mixed_classification",
+"levels": […], "hint": …}`, and take `classification=` to show one. Each says
+which level it shows (`classification`) and which others its set holds
+(`other_levels`); a value that is no level is `422 unknown_classification` with
+the seven a view takes. What each thing is at: a record, the level it is at
+now, the higher of the classification it was sealed with and the markings its
+sources carry; a claim, its marking; a pair of claims, the higher of the two; a
+unit's act, the highest of the records it names; an outcome, the highest of the
+claim, the claims named with it and its record, and none when that record is
+not here; an event of a turn, its record's, and none until that is written.
+What is at none is withheld and counted (`withheld_events`, `withheld_acts` and
+their like). A recall below the claim's own marking leaves out its words
+(`claim_withheld`). `POST /search/confirm` answers at the level of the question
+it was about, "not declared" when no record holds that question, and is never
+refused for its levels, since the choice is made by then.
+One record's own answer (`GET /lineage/{id}`) holds what that record was shown,
+as a document holds paragraphs marked below it, and says the one level it is
+at: `marking_in_force`, which each row of `/lineage/recent` says too. A source
+marked after the turn raises it at once, in every list as in that answer
+(`records_raised`, written with the mark), and changes nothing sealed:
+`classification` stays what it was. A name the block showed whose claim was
+not itself injected raises nothing when that claim is marked later (BACKLOG
+UI-B21), and a marking that reached the turn only through an earlier answer in
+its history is not followed after the turn.
+
+**The association graph cannot be split**, because nothing records which turn
+a word of it came from. It is shown while every turn behind it carried one
+level, and not at all after: `/graph/snapshot`, `/memory/column` and
+`/curiosity/recent` are refused and take no `classification=`; `/chain/status`
+answers with its words withheld by name (`top_hub_nodes_withheld`); a turn's
+stream leaves out `graph_activating`, `prediction_generated`,
+`prediction_error` and `curiosity_surfaced`, and so does the stream of a turn
+that carries another level than the rest; and an association row in a list is
+at the graph's level, or withheld and counted. The relation trails go the same
+way: a pair is laid over every turn's claims and keeps no turn, so `/kb/trails`
+and `/cortex/stats.relation_trails` keep their counts and withhold the pairs.
+An idle cycle works over every turn's words, and a refusal or an error can
+quote one, so `/kairos/status` and `POST /kairos/cycle` keep their counts and
+withhold every text that is not on a closed list
+(`backend/one_level.py:CYCLE_SAYS`), as `<field>_withheld`. A status that does
+show such words, because the turns carry one level, says it (`classification`)
+when that level is a marking.
+
+The store keeps each level a turn carries (`turn_levels`) and never removes
+one: a marking before the turn's words can reach the graph, and "not declared"
+once the turn's request is assembled, because what it is shown can still bring
+one. So a turn that left no record counts: the model was down, the record could
+not be written, or an MCP client never sent its answer. An unmarked turn whose
+client left before that has put words in the graph that count at no level, and
+they are then shown at a level above their own. A claim marked after it was
+first admitted counts from then, since any turn may have been shown it. A
+restart, a restore or a disposed record changes none of this. A release from
+before the markings (1.2.0 or earlier) still opens such a store, and nothing
+refuses it: while it has the store it shows every level in one list, marks
+nothing it writes, and says `record_tampered` of each record that was sealed
+with a marking, a field it does not know; nothing was changed, and this build
+verifies them. When this build opens the store again, each record written
+meanwhile is put at its sources' level, and that level counts as a turn's; a
+claim read out of such an answer stays unmarked, and a turn that left no
+record is not known of (BACKLOG UI-B33).
+`/cortex/stats.classification` names the levels, says
+whether the graph is shown and counts the frames left out. A `label_question`
+card about a claim marked above the turn waits for a turn at its level, and
+`/kb/index/pending` keeps its counts and withholds its sample. There is no way
+back for an instance whose turns have carried two levels: one instance per
+level is what this rule expects. An export carries the marking its record was
+sealed with: a credential discloses `classification` when the record has one,
+asked for or not. It discloses sealed fields and no others, so a record that
+was raised since leaves with the marking it was sealed with, or with none;
+`marking_in_force`, on the record's own answer, is what to read before sending
+one on.
+
+Where nothing is marked, each answer gains its keys and changes in nothing
+else, but for one reading put right: a supersede that named an answer now counts
+in `/kb/as-of` and in `/cortex/stats.recall` (below, As-of). Held by a guard
+over every GET in the route table (`tests/test_ui0_one_level.py`), with one
+exception, on purpose: `/lineage/verify` checks the whole record, whatever its
+levels, because a check of part of it would prove less, and names a record that
+fails or awaits its seal by its id alone. What this does not hold: what a claim
+is now is the work of every level's turns and acts, and a record's own answer
+and a claim's provenance give it whole (`current_tier`, `current_prominence`,
+`archived` with its time, its reason and its count, `effective_weight` and
+`recalibration_adjustment` under a policy that lets a weight move), as they give
+the time of the first act at any level
+(`provenance_coverage.records_begin_at`); a count is over every level, and so is
+a sealed block's list of record hashes; a backup, or a script that opens the
+store's file, reads all of it; a record's own page shows what that record holds;
+and whoever writes a note on an outcome can declare no marking for it.
+The process log and `data/calibration.jsonl` are not views: they hold words of
+every level (a refused claim's, a graph node's), and are kept as the store is.
+
+**The request a record keeps, read back (UI-1).** `GET /lineage/{lineage_id}/request`
+answers with the exact bytes a record's `request_hash` covers, as they are kept
+(`NEXUS_KEEP_REQUESTS`, W0b), and with whether they hash to it. When they do
+not, `verified` is false, `why` says so, and the copy is shown for what it is.
+**What the bytes cover depends on the door**, and the answer says it in
+`complete` and `leaves_out`: a console turn's are every message that was sent;
+an MCP turn's are NEXUS's block alone, because the client's model ran elsewhere;
+an intercepted exchange's are the harness's request as it came, before any block
+was added to it. `complete` is null for a copy that does not verify: nothing is
+said of what it covers. **A copy that verifies is the one the record names**, and
+that is worth what the record is: whether the record itself verifies is
+`/lineage/{id}/verify`'s to say, and the page asks both before it says the
+request is proven. `parts` is a reading of the bytes, made on each call and stored
+nowhere: the instructions, the context, the history and the question, each
+checked against the record's own hash of it where it has one
+(`prompt_prefix_hash`, `context.hash`, `query_hash`), so the instructions end
+where the record says and not where today's constant does. A part of a harness's
+request gives in `beside` what its text blocks hold beside their words.
+`question` is the last words sent as a user's (a tool's result is sent as one
+too, and is no one's), or `question_missing` says why there are none to show, as
+`GET /lineage/search` gives them. `web_results` says whether what a web search
+found stands in what NEXUS sent, and is null where that cannot be read. What no
+part shows is named (`not_in_parts`); a body that cannot be split is given whole,
+with the reason (`unsplit`). One that gives a name twice is such a body, and its
+`question_missing` is `name_given_twice`: two readers of it can each read another
+request, so nothing is read out of it. Where nothing is kept, `kept` is false and
+`reason` is one of `keep_off`, `refused_at_write`, `disposed`, `no_request_hash`,
+`before_capture` and `removed`, each with its sentence. A request is text
+written by others: it is served as data and never interpreted. Gated, and
+declared per-person: it names the record's accountable identity. Contract
+version 1.
+
+**What the reference gateway kept from the model is on the record (UI-1).** Until
+UI-1 its verdicts were on the `rag_injected` frame alone, so a trace read later
+could not show them. `reference_gateway` is that declaration: how many of the
+turn's search results were admitted and withheld, by which rule, and the rank
+and rules of each one withheld. It holds no text of a result and no address, and
+`record_turn` refuses any other shape. It is sealed into `record_hash` only when
+present, so every earlier record, and every record made with the gateway off or
+with no result to judge, recomputes unchanged. It is a field of its own and not
+a key of the unsealed `context`, because it is the evidence that planted text
+did not reach the model. NULL on MCP's and the interceptor's records: no web
+search runs on those doors.
+
+**What stands out in a record, and the records to look through (UI-1).** Four
+flags are derived on each read, by one function for `GET /lineage/{lineage_id}` and
+for the list, and stored nowhere: `superseded_source` (a source has been
+superseded, by an act at the record's level or below; `since` counts those
+replaced after the answer), `self_sourced` (every source from this instance's
+memory is something it made out of its own earlier turns, and none of them came
+from a person or from outside; it is not raised where a recorded web search gave
+the model something, or may have, and what else the model was given is not looked
+at), `prominence_zero` (a source was shown at prominence 0.00) and
+`gateway_withheld`. Each is about what the turn was given, never about a person,
+and none says an answer is wrong. A record's own answer says too what it cannot
+tell: `higher_levels` names the levels above its own that a turn or a claim here
+has carried, and what a person did with an answer or a claim at one of them is in
+none of the record's dates, flags and counts (`superseded_at`, `flags`, `review`,
+and each source's `evidence` and its counts of acts), but for one act: a source
+archived as the duplicate of a claim at a higher level is archived at every level,
+with its time, its reason and its count (`archived_at`, `archive_reason`,
+`evidence.archivals`), and the other claim is not named; `web_search` is what
+became of the last search this instance made for the answer (one a client says it
+made is among the `actions` alone), and its `shown` is null where the
+reference gateway, which alone counts results, was off; `use_tested` is false
+where nothing looked for the sources' words in the answer (an exchange), and null
+on a disposed record in which none was found used, because it no longer says how
+it was made; `disposed` says when and why its content was disposed of and which
+fields it keeps, and names no one (who did it is in the governance record). `GET
+/lineage/search` gives a row per record, newest first and at one level: its
+question where the kept request holds one, or why there is none, its sources,
+what became of them (`cited`, null where nothing tested it; `web_search`;
+`disposed`), its flags, and the latest accepted act on it (`right`, `wrong`,
+`not_sure`, or `none`). **It reads at most 1,000
+records for one request**, and where words are looked for, kept requests that
+weigh at most 32 MiB together (`read_limit`, `read_limit_bytes`); it says how
+many it read (`read`) and how far back that got (`read_back_to`), and hands on a
+cursor (`next`), so a match further back is never reported as no match. The words asked for are looked for in the question,
+the sources, the unit, the model and the start of the record's id. A record whose
+source was marked since is found at that marking and at no lower one. An unknown
+value is refused by name. **No filter, search or count is by a person, and no row names one:** a list
+narrowed to one person's work is the aggregate the just-culture line forbids.
+Contract version 1.
+
 **Advice recall — the first backward read of the record (AR).** Given a
 claim, every sealed answer that rested on it: `GET /belief/{belief_id}/recall`
-(paginated, oldest first, contract version 2), built from the **injected**
+(paginated, oldest first, contract version 3), built from the **injected**
 set and never the cited flag — the flag under-reports by about a fifth,
 measured, and a recall that misses affected answers is wrong in the unsafe
 direction. Keyed on the claim **id**: `add()` returns the same id across
@@ -615,13 +919,18 @@ store held at an instant: a filter over timestamps the store already
 records, **gated** like every evidence read (A-2). The predicate, verbatim
 on the surface: *a claim is held at D if it was first admitted on or before
 D, and, reading its archival events up to D in order, its last event is not
-an archival; a claim whose supersede act is dated on or before D is held
-and superseded.* It reads `triples.created_at` (the first admission — the
+an archival; a claim whose supersede act, at the view's level or below, is
+dated on or before D is held and superseded.* (The view's level is UI-1's: below
+the level of an act, the claim reads as it did.) It reads `triples.created_at` (the first admission — the
 monotone upsert's SET list does not name it, measured), `archival_events`
 one row per belief per act in `(ts, rowid)` order (with `triples.archived_at`
 as the fallback for a row that has no event at all: a pre-ledger archival,
 or one made with the ledger off), and the sealed supersede selector
-`recall_count IS NOT NULL` (A-3), never `notes`. **No standing at D**
+`recall_count IS NOT NULL` (A-3), never `notes`. **An act that names an answer,
+and no claim, is about the claims that answer counted for (UI-1)**: each has a
+row of `recalibration_events` with the act's id. Until 1.3.0 such an act replaced
+nothing here: a claim it now gives as `held_superseded` read `held`, and
+`/cortex/stats.recall.superseded_claims` left it out. **No standing at D**
 (A-1): `weight` is a monotone MAX with no history, `tier` is overwritten by
 `rebalance` with no event, `fire_count` is a counter with no event row; the
 two tables that carry a weight or a tier beside a timestamp
@@ -654,8 +963,8 @@ does not say when it was created; on a store with no event it is `null`
 with `archival_ledger_reason: "no archival events recorded"`, never blank
 (the from-date pattern AS-2 will need). It rides the response and
 `/cortex/stats.as_of`. Ordered by admitted-at then claim key, paginated,
-`contract_version: 2` (1: AS-1; 2: the refusals and the ledger from-date),
-pinned three ways; a date before the earliest admission is empty with a
+`contract_version: 3` (1: AS-1; 2: the refusals and the ledger from-date; 3:
+one level at a time, UI-0), pinned three ways; a date before the earliest admission is empty with a
 declared reason, never a blank. `/cortex/stats.as_of` also carries the
 earliest admission, the archival event count and the supersede act count,
 derived on every read. Not a per-person surface: no row carries a member of

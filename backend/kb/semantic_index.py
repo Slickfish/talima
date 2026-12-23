@@ -315,8 +315,8 @@ class SemanticIndex:
         }
 
     @staticmethod
-    def _exclusion_clause(alias: str = "") -> tuple[str, list]:
-        rels = excluded_relations()
+    def _exclusion_clause(alias: str = "", also: Sequence[str] = ()) -> tuple[str, list]:
+        rels = tuple(dict.fromkeys((*excluded_relations(), *also)))
         if not rels:
             return "", []
         col = f"{alias}.relation" if alias else "relation"
@@ -370,8 +370,10 @@ class SemanticIndex:
         return str(row["surface"]) if row else ""
 
     def search(self, query_vector: Sequence[float], *, k: int,
-               min_similarity: float | None = None) -> list[tuple[int, float]]:
-        """The `k` most similar LIVE beliefs, as (triple_id, cosine).
+               min_similarity: float | None = None,
+               exclude_relations: Sequence[str] = ()) -> list[tuple[int, float]]:
+        """The `k` most similar LIVE beliefs, as (triple_id, cosine), none of
+        them of one of `exclude_relations`, whatever the index holds.
 
         Returns [] rather than raising when the index is empty or absent — a
         retrieval path must never fail because a cache has not been built.
@@ -390,7 +392,7 @@ class SemanticIndex:
         # The exclusion is applied on READ as well as on write, because an
         # index built before W.2 already holds substrate rows and re-indexing
         # is the operator's call, not a side effect of upgrading.
-        clause, params = self._exclusion_clause("t")
+        clause, params = self._exclusion_clause("t", exclude_relations)
         rows = self.store.conn.execute(
             "SELECT e.triple_id AS id, e.vec AS vec FROM triple_embeddings e "
             "JOIN triples t ON t.id = e.triple_id "

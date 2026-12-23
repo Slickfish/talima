@@ -1,0 +1,493 @@
+{
+ "captured_at_commit": "e29ea401: the run's head on 21 December 2026, after Amendment 14's records and before any UI code (its code is 7e08061's, main c5f7725's tree); captured three times, under PYTHONHASHSEED 0, 1 and 12345, and the captures agreed; its states equal tests/_cl_base_pins.json's",
+ "console": {
+  "pages": {
+   "/": {
+    "cookies": [
+     "nexus_session=VALUE; HttpOnly; Path=/; SameSite=strict"
+    ],
+    "nonced_elements": 4,
+    "policy": "default-src 'self'; script-src 'self' 'nonce-NONCE'; style-src 'self' 'nonce-NONCE'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "sha256": "c4e18a1e8c5e78e45cdec89ba092053fd94d3df9e81aadbe1b72fa51aee891ee",
+    "status": 200
+   },
+   "/memory": {
+    "cookies": [
+     "nexus_session=VALUE; HttpOnly; Path=/; SameSite=strict"
+    ],
+    "nonced_elements": 4,
+    "policy": "default-src 'self'; script-src 'self' 'nonce-NONCE'; style-src 'self' 'nonce-NONCE'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "sha256": "f9fe1512f6ba5354ba278692d96b626cb5ee68d01aa6051df518ee8a644fd3b7",
+    "status": 200
+   }
+  },
+  "vendor": {
+   "d3.v7.min.js": {
+    "sha256": "d6b03aefc9f6c44c7bc78713679c78c295028fa914319119e5cc4b4954855b1c",
+    "status": 200
+   },
+   "fonts/SpaceMono-400-italic.woff2": {
+    "sha256": "a5fb49042e7305918585561ab5fbd587d708ce74b0f54b56751e2b1151922d19",
+    "status": 200
+   },
+   "fonts/SpaceMono-400.woff2": {
+    "sha256": "fb4a81a2d0a893e5c38c394a7e716a1cef0b24610a0af49c96f6d529bd66bf2b",
+    "status": 200
+   },
+   "fonts/SpaceMono-700.woff2": {
+    "sha256": "2d46bd159b53f55c41167a4f1540a074649464194fd1e416f5b4694a6c0f282c",
+    "status": 200
+   },
+   "fonts/Syne-400.woff2": {
+    "sha256": "6d190e9b2e049958243a2c3e318527b8bae1a12e5bcd0c7ac5ecd9067e94d654",
+    "status": 200
+   },
+   "fonts/Syne-600.woff2": {
+    "sha256": "6d190e9b2e049958243a2c3e318527b8bae1a12e5bcd0c7ac5ecd9067e94d654",
+    "status": 200
+   },
+   "fonts/Syne-800.woff2": {
+    "sha256": "6d190e9b2e049958243a2c3e318527b8bae1a12e5bcd0c7ac5ecd9067e94d654",
+    "status": 200
+   },
+   "fonts/fonts.css": {
+    "sha256": "cda0a6f491afeab563953d599b475748a4a6d3651b9327d18321f21f9b7e97ac",
+    "status": 200
+   },
+   "gsap.min.js": {
+    "sha256": "28033e449a31ebcc396e5be8b13b63152bf03094288fb5867034321927bce087",
+    "status": 200
+   },
+   "three/addons/postprocessing/EffectComposer.js": {
+    "sha256": "d234e578618fa816955ebdc059c049c577e203e650e33cf22bde3f232c29e669",
+    "status": 200
+   },
+   "three/addons/postprocessing/MaskPass.js": {
+    "sha256": "328cf7db0da5d9be83ffe39d54b01d5ac1fddf108cc98182ddbb056f5c8b537f",
+    "status": 200
+   },
+   "three/addons/postprocessing/OutputPass.js": {
+    "sha256": "deb77aa9f28cfaa8c9f4d029edc04675ef33897bb9ba15fbc1465e06bba71a55",
+    "status": 200
+   },
+   "three/addons/postprocessing/Pass.js": {
+    "sha256": "b3c6128340eaa37e40a6a2f1b738e894c855239417d50959759b34a2b5e89f92",
+    "status": 200
+   },
+   "three/addons/postprocessing/RenderPass.js": {
+    "sha256": "1c90c085312871c4bcdccfcf519499c6276dd503363fcf7cb7f703add45cf4a2",
+    "status": 200
+   },
+   "three/addons/postprocessing/ShaderPass.js": {
+    "sha256": "3b28a1ee27e0eb96c0eab137a1f442ccf127a926904eced2d51e125ec44af781",
+    "status": 200
+   },
+   "three/addons/postprocessing/UnrealBloomPass.js": {
+    "sha256": "8f09315c0cec117a0ca2494d3e3586035b3c4323d6dcb037537cc51b04c3cdba",
+    "status": 200
+   },
+   "three/addons/shaders/CopyShader.js": {
+    "sha256": "4e3346db194db56a596cd074e9bdb39fb5eb52040c333e0d29dc4eb1324d3b1d",
+    "status": 200
+   },
+   "three/addons/shaders/LuminosityHighPassShader.js": {
+    "sha256": "3d841cc594a0c1767d1b0185720b32761a0133c5f1b70b56658e28f2fb9b7900",
+    "status": 200
+   },
+   "three/addons/shaders/OutputShader.js": {
+    "sha256": "c943c8fb3f6f1c3d22b475a237bc64b19160244ff3a3f617729a99dd7106202c",
+    "status": 200
+   },
+   "three/three.module.js": {
+    "sha256": "313203957197800a1dfa954cfde84103be12bcd8e33aeee07be04216002b2e6d",
+    "status": 200
+   }
+  }
+ },
+ "states": {
+  "frozen": {
+   "record_fields": [
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "learning_mode",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ]
+   ],
+   "request_hashes": [
+    "38f59d647ab40d376a8f5f38031f69957c502cc1397a5e4973e4f0adc4ed1d82",
+    "86369006ca6eeb416acea2c63ce74ca343a2856307a2037c6ab9caced82a0864",
+    "f8c3f99a20c5984171da800ba09cfc120df382656da76517da6f8660438f7ae9",
+    "82d77b155348ba51952e28d0b7d1538d1123ff035a9d7057525c17646088eee8",
+    "b1168f44b74b504c4dae125b45317d705741bdfd5b5ac6196e1fa89f513b56b8",
+    "cfa17453e3246302b3db08aba796193d82a76d1731453009757aeaa141231d33",
+    "fa4450abc03b34e608baf33a42dd7fe529eae18b52134d4f397f0580bba0eadc",
+    "6f4a858a09e25ac4c9684eaa578b7e226180a21df9d61cbc04e5b9c135559261"
+   ],
+   "store_rows_by_source": {
+    "extraction": 29,
+    "hippocampus_consolidation": 2,
+    "human_assertion": 6,
+    "wikidata": 2
+   },
+   "turns_injecting_a_zero_weight_row": [
+    1,
+    2,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  "live": {
+   "record_fields": [
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ],
+    [
+     "answer_chars",
+     "answer_hash",
+     "capture_notes",
+     "citation_test",
+     "context",
+     "environment_hash",
+     "forecast",
+     "injected",
+     "lineage_id",
+     "model_id",
+     "prompt_prefix_hash",
+     "query_hash",
+     "record_hash",
+     "request_hash",
+     "response_hash",
+     "scope",
+     "ts",
+     "work_unit_id"
+    ]
+   ],
+   "request_hashes": [
+    "38f59d647ab40d376a8f5f38031f69957c502cc1397a5e4973e4f0adc4ed1d82",
+    "86369006ca6eeb416acea2c63ce74ca343a2856307a2037c6ab9caced82a0864",
+    "f8c3f99a20c5984171da800ba09cfc120df382656da76517da6f8660438f7ae9",
+    "386430f7b0ce44b7c0fa13273d015740f7467a95b75a4eacfc768cbec70582a7",
+    "b1168f44b74b504c4dae125b45317d705741bdfd5b5ac6196e1fa89f513b56b8",
+    "cfa17453e3246302b3db08aba796193d82a76d1731453009757aeaa141231d33",
+    "ddbcc143ef210cac86f46855791b4b47e62a5a210127d380b5b4716e21943fd0",
+    "6f4a858a09e25ac4c9684eaa578b7e226180a21df9d61cbc04e5b9c135559261"
+   ],
+   "store_rows_by_source": {
+    "extraction": 29,
+    "hippocampus_consolidation": 2,
+    "human_assertion": 6,
+    "wikidata": 2
+   },
+   "turns_injecting_a_zero_weight_row": [
+    1,
+    2,
+    4,
+    5,
+    6,
+    7,
+    8
+   ]
+  }
+ }
+}

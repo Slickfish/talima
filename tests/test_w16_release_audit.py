@@ -27,12 +27,16 @@ WHAT IS HELD
         Over the compose files: every service's image is one of those answered for here.
     A4  The release's own tools (`deploy/release-tools.txt`): every line an exact pin with at least one sha256
         hash, the two tools of `deploy/release-tools.in` among them at the versions it names.
+    A5  The reason Pillow's one advisory is answered with (Ruling 23): the flaw is in its `ImageMath`, and nothing
+        but Pillow names that module or its extension. Read over every Python file and compiled file of every
+        distribution `requirements.txt` brings here, by each one's own metadata, extras followed; and NEXUS's own
+        code does not name Pillow. The audit that reported it is accepted with the answer and refused without it.
     Witnesses plant what each rule's source does not name; each asserts the refusal, or the guard's own failure.
 WHAT IS NOT HELD
     That the advisory database is complete or right. That pip-audit, run by the release, is the version locked
     (the lock is what `--require-hashes` installs; the workflow is held by tests/test_w3_ci.py and
     tests/test_public_names.py). The image's operating-system packages, which the SBOM does not list. The bundles'
-    own resolutions on their runners.
+    own resolutions on their runners. For A5, a name put together while a program runs.
 """
 from __future__ import annotations
 
@@ -40,11 +44,14 @@ import ast
 import copy
 import datetime
 import functools
+import importlib.machinery
+import importlib.metadata
 import json
 import os
 import re
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -588,3 +595,115 @@ def test_a4_witness_a_tool_that_is_not_pinned_and_hashed_is_named(what, lock, so
     with pytest.raises(AssertionError) as refused:
         assert problems == [], problems
     assert named in str(refused.value), (what, problems)
+
+
+# ---------------------------------------------------------------- A5: Pillow's ImageMath
+
+IMAGEMATH = re.compile(rb"ImageMath|_imagingmath")                    # the module, and the extension it is made of
+PILLOW = re.compile(rb"\bPIL\b|\bpillow\b", re.I)
+COMPILED = tuple({*importlib.machinery.EXTENSION_SUFFIXES, ".so", ".pyd", ".dll", ".dylib"})
+
+
+def brought_in(requirements: str) -> dict:
+    """{name: distribution} of what these requirements bring to this environment, each one's own followed, with the
+    extras asked for. One that is another platform's is not installed, and holds nothing here."""
+    from packaging.requirements import Requirement
+    normalised = load_script().normalised
+    todo = [(Requirement(line), "") for line in (raw.split("#", 1)[0].strip() for raw in requirements.splitlines()) if line]
+    found, seen = {}, set()
+    while todo:
+        asked, extra = todo.pop()
+        if asked.marker is not None and not asked.marker.evaluate({"extra": extra}):
+            continue
+        name = normalised(asked.name)
+        for extra in {"", *asked.extras} - {e for n, e in seen if n == name}:
+            seen.add((name, extra))
+            try:
+                found[name] = importlib.metadata.distribution(name)
+            except importlib.metadata.PackageNotFoundError:
+                break
+            todo += [(Requirement(line), extra) for line in found[name].requires or []]
+    return found
+
+
+def names_imagemath(distribution) -> list:
+    """The distribution's own files, Python and compiled, that name it; a distribution that lists none is an error."""
+    files = list(distribution.files or [])
+    assert files, f"{distribution.metadata['Name']} lists no file, so nothing of it was read"
+    return [str(f) for f in files if str(f).endswith((".py", *COMPILED)) and Path(distribution.locate_file(f)).is_file()
+            and IMAGEMATH.search(Path(distribution.locate_file(f)).read_bytes())]
+
+
+def a5_assert(distributions: dict, own: list) -> dict:
+    """Nothing but Pillow names its ImageMath, and no module of `own` names Pillow. What names it, by distribution."""
+    named = {name: names_imagemath(held) for name, held in sorted(distributions.items())}
+    problems = [f"{name}: {f} names Pillow's ImageMath" for name, files in named.items() if name != "pillow" for f in files]
+    problems += [f"{path.name}: NEXUS's own code names Pillow" for path in own if PILLOW.search(path.read_bytes())]
+    assert problems == [], "\n".join(problems)
+    return named
+
+
+def test_a5_nothing_but_pillow_names_imagemath():
+    from packaging.requirements import Requirement
+    distributions = brought_in((REPO / "requirements.txt").read_text(encoding="utf-8"))
+    named = a5_assert(distributions, shipped_python())
+    assert "pillow" in {Requirement(r).name.lower() for r in distributions["llama-index-core"].requires}, "why it is there"
+    print(f"\nA5 population: {len(distributions)} distributions the requirements bring, {len(shipped_python())} shipped "
+          f"modules; Pillow {distributions['pillow'].version} names it in {named['pillow']}")
+    assert len(distributions) > 100 and {"llama-index-core", "chromadb", "langgraph"} <= set(distributions)
+    assert any(name.endswith("ImageMath.py") for name in named["pillow"]) and any(
+        name.endswith(COMPILED) for name in named["pillow"]), "non-vacuity: Pillow's own two are seen"
+
+
+def planted(folder: Path, name: str, held: dict, listed: bool = True):
+    """A distribution as pip leaves one: its files, its metadata and, when `listed`, the record of them."""
+    info = folder / f"{name}-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8")
+    for path, data in held.items():
+        (folder / path).write_bytes(data)
+    if listed:
+        (info / "RECORD").write_text("".join(f"{path},,\n" for path in held), encoding="utf-8")
+    return importlib.metadata.Distribution.at(info)
+
+
+@pytest.mark.parametrize("what, path, data, listed, said", [
+    ("under another name", "sums.py", b"from PIL import ImageMath as arithmetic\n", True, "other: sums.py names"),
+    ("by a string", "late.py", b"import importlib\nm = importlib.import_module('PIL.ImageMath')\n", True, "other: late.py names"),
+    ("by its extension alone", "direct.py", b"import PIL._imagingmath as quick\n", True, "other: direct.py names"),
+    ("from compiled code", "fast" + importlib.machinery.EXTENSION_SUFFIXES[0], b"\x7fELF\x00PIL.ImageMath\x00", True,
+     "other: fast"),
+    ("in a distribution that keeps no list of its files", "sums.py", b"from PIL import ImageMath\n", False, "lists no file"),
+], ids=["under another name", "by a string", "by its extension alone", "from compiled code", "no list of its files"])
+def test_a5_witness_a_distribution_that_could_call_it_is_named(tmp_path, what, path, data, listed, said):
+    with pytest.raises(AssertionError) as refused:
+        a5_assert({"other": planted(tmp_path, "other", {path: data}, listed)}, [])
+    assert said in str(refused.value), (what, str(refused.value))
+
+
+@pytest.mark.parametrize("source", ["from PIL import Image\n", "import PIL.Image as im\n", "NEEDS = ['pillow>=13']\n",
+                                    "opener = __import__('PIL')\n"])
+def test_a5_witness_a_module_of_nexus_that_names_pillow_is_named(tmp_path, source):
+    (tmp_path / "opens_pictures.py").write_text(source, encoding="utf-8")
+    with pytest.raises(AssertionError, match="opens_pictures.py: NEXUS's own code names Pillow"):
+        a5_assert({}, [tmp_path / "opens_pictures.py"])
+
+
+def test_a5_witness_the_use_of_pillows_other_parts_is_not_a_problem(tmp_path):
+    other = planted(tmp_path, "other", {"shows.py": b"from PIL import Image\nImage.new('I', (1, 1))\n", "notes.txt": b"ImageMath"})
+    assert a5_assert({"other": other}, []) == {"other": []}
+
+
+def test_a5_the_audit_of_22_december_is_accepted_with_pillows_answer_and_refused_without_it():
+    script, frozen = load_script(), "pillow==13.0.0\n"
+    ids = ["CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"]
+    reported = lambda *fix: {"dependencies": [dep("pillow", "13.0.0", vuln(*ids, fix=fix))]}
+    held = [a for a in answers() if a["package"] == "pillow"]
+    assert [(a["ids"], a["held_by"]) for a in held] == [
+        (ids, "tests/test_w16_release_audit.py::test_a5_nothing_but_pillow_names_imagemath")]
+    code, said = decide(script, reported(), frozen=frozen, answered=held)
+    assert code == 0 and "answered  pillow 13.0.0" in said and "no longer reported" not in said, said
+    code, said = decide(script, reported(), frozen=frozen, answered=[a for a in answers() if a["package"] != "pillow"])
+    assert code == 1 and "no fixed version is published" in said, said
+    code, said = decide(script, reported("13.0.1"), frozen=frozen, answered=held)
+    assert code == 1 and "13.0.1 is published now" in said, said
