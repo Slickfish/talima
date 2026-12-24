@@ -45,10 +45,11 @@ python -m pytest tests/ -q
 ```
 
 A change is tested on a clean checkout on Linux with Python 3.11, on SQLite, and on Postgres when it touches
-`backend/store/`, `backend/kb/` or `backend/memory/`; on Windows and macOS before a release. To run it on Postgres
-yourself, set `NEXUS_TEST_STORE=postgres` and `NEXUS_TEST_DATABASE_URL` to a `postgresql://` URL of a scratch
-database whose name ends in `_test` (`tests/conftest.py` refuses any other name, because the fixture creates and
-drops schemas in it).
+`backend/store/`, `backend/kb/` or `backend/memory/`; and on Windows before a release. On macOS each release's
+workflow builds and starts what it ships there, and the suite runs only when CI is started by hand. To run it on
+Postgres yourself, set `NEXUS_TEST_STORE=postgres` and `NEXUS_TEST_DATABASE_URL` to a `postgresql://` URL of a
+scratch database whose name ends in `_test` (`tests/conftest.py` refuses any other name, because the fixture creates
+and drops schemas in it).
 
 The test discipline, in short:
 

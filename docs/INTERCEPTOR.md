@@ -150,8 +150,9 @@ python -m backend.intercept chain --out chain.json
 - `chain` writes the whole chain as one document: every block's header, the hashes each block sealed and its
   signature. It holds hashes and no content.
 
-Anyone can then check them, on any machine, with nothing of this project but the verifier
-(`scripts/talima_verify.py`, or the released `talima-verify`):
+Anyone can then check them, on any machine, with nothing of this project but the verifier. It is the released
+`talima-verify`, or one file, `scripts/nexus_verify.py`, which needs only Python and takes the same arguments
+(`scripts/talima_verify.py` runs that file under the standard's name, and needs it beside it):
 
 ```
 talima-verify credential.json --identity identity.json

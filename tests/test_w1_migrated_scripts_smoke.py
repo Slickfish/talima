@@ -108,6 +108,7 @@ RECIPES: dict[str, Recipe] = {
                    "CL-3: the fixture's store holds under 100 training labels, so the fit is refused by name "
                    "(`too_few_labels`) and no file is written; a fit that writes is tests/test_cl3_rig.py's"),
     "cl_label_count.py": R((["--db", "{kb}", "--selftest"],)),   # CL-0: the ledger counted, and a write refused
+    "server_error_claims.py": R((["--db", "{kb}"],)),            # the claims read out of a server's error, counted
     "coactivation_eligibility.py": R((["--kb", "{kb}"],)),      # the forecast path, on planted rows: test_w1_readonly_open.py (C)
     "consolidation_feedback.py": R((["--db", "{kb}"],)),
     "consolidation_sample.py": R((["--db", "{kb}", "--out", "{out}/sample.json"],)),

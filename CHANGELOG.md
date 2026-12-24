@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## Since 1.3.0
+
+- **README describes the code beside it.** Its status still said version 1.0.0, because a test held that whole section
+  as it stood in November. It names no release and no date now (the badge names the latest release), and its list of
+  what is not built is the one in `docs/CONTRACTS.md`; a test holds both. It says what the console's Traces page shows,
+  and links the website, https://slickfish.github.io.
+- **Claims read out of a server's error, counted.** Until 1.3.0 an error of Ollama's was taken for the answer and read
+  for claims, and those claims are still in the store. `python scripts/server_error_claims.py --db data/kb.db` counts
+  them; it finds each such record by the record's own hash, and changes nothing. The entry for 1.3.0 below, and that
+  release's notes, say that nothing in such a record tells the error from an answer. That is wrong: its hash does.
+- **The interceptor's page names the file a stranger needs**: `scripts/nexus_verify.py`, which is whole.
+  `scripts/talima_verify.py`, which the page named alone, runs that file and needs it beside it.
+
 ## 1.3.0
 
 - **A new console, at `/`.** It is an application of its own, built from `console/` with every dependency pinned and

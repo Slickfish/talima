@@ -741,7 +741,9 @@ def test_s_the_pinned_counts_are_deliberate_numbers():
     # CL-3: (37, 120) -> (38, 122), tests/test_cl3_rig.py's two fit-script tests: scripts/cl_fit.py run as an
     # operator runs it, on the SQLite file the fixture built, through the read-only open; the fit itself and the
     # install run on both stores in tests/test_cl3_components.py and tests/test_cl3_routes.py.
-    assert (len(marked), sum(marked.values())) == (38, 122), marked
+    # 24 December: (38, 122) -> (39, 130), tests/test_server_error_claims.py's eight tests on the store its turns wrote:
+    # scripts/server_error_claims.py reads a SQLite file, and refuses a database's URL by name.
+    assert (len(marked), sum(marked.values())) == (39, 130), marked
 
 
 def test_s_companion_a_a_module_touching_no_sqlite_name_is_named(tmp_path):

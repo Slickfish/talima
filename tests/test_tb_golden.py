@@ -17,6 +17,9 @@ WHAT IS HELD HERE
        unknown option), the same words in the same order (argparse indents its usage line's continuation by the
        name's length, and the names differ by one character).
     G5 `talima_verify.py` alone, without `nexus_verify.py` beside it: named, exit 2, no traceback.
+    G8 The verifier is one file: `nexus_verify.py` alone, under its own name or renamed `talima_verify.py`, gives the
+       base's exit and verdict and names itself as it was run. So a page that names `talima_verify.py`, which runs that
+       file, names it too: docs/INTERCEPTOR.md sent a stranger off with the first alone (the operator, 24 December).
 
 LAW 16. G1 to G3 hold the head to what the base made: they pass at the base by construction and fail on a change to a
 frozen format (`tests/test_tb_frozen_identifiers.py` T2 shows one: a respelled kind, and the base credential
@@ -38,7 +41,7 @@ from pathlib import Path
 import pytest
 
 from tests import _proc
-from tests._tracked import REPO
+from tests._tracked import REPO, tracked
 from tests.fixtures.ce_rig import CERig
 
 GOLDEN = REPO / "tests" / "fixtures" / "tb_golden"
@@ -225,3 +228,37 @@ def test_g7_a_verifier_that_cannot_be_run_is_named_and_exits_2(tmp_path, label, 
     assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
     assert "Traceback" not in proc.stderr and proc.stdout == "", proc.stdout + proc.stderr
     assert proc.stderr.startswith(said), proc.stderr
+
+
+@pytest.mark.parametrize("name", sorted(VERIFIERS))
+def test_g8_the_verifier_is_one_file_under_either_name(tmp_path, name):
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    shutil.copy2(REPO / "scripts" / "nexus_verify.py", alone / VERIFIERS[name])
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    for fixture in CLI:
+        for arg in BASE[fixture]["args"]:
+            if (GOLDEN / arg).is_file():
+                shutil.copy2(GOLDEN / arg, alone / arg)
+        proc = _proc.run([sys.executable, "-I", VERIFIERS[name], *BASE[fixture]["args"]], cwd=alone, env=env, timeout=120,
+                         capture_output=True, text=True, encoding="utf-8", errors="replace")
+        assert proc.returncode == BASE[fixture]["exit"], (fixture, proc.stdout, proc.stderr)
+        assert proc.stdout.strip().splitlines()[-1] == f"{name}: VERIFIED", (fixture, proc.stdout)
+
+
+def half_named(pages: dict) -> list:
+    """The pages that name `talima_verify.py` and not the file it needs beside it."""
+    return sorted(page for page, text in pages.items() if VERIFIERS["talima-verify"] in text
+                  and VERIFIERS["nexus-verify"] not in text)
+
+
+def test_g8_a_page_that_names_talima_verify_names_the_file_it_needs():
+    pages = {p.relative_to(REPO).as_posix(): p.read_text(encoding="utf-8")
+             for p in tracked("README.md", "SECURITY.md", "THREAT_MODEL.md", "CONTRIBUTING.md", "docs/*.md")}
+    naming = {page for page, text in pages.items() if VERIFIERS["talima-verify"] in text}
+    print(f"\nG8: of {len(pages)} pages, {sorted(naming)} name talima_verify.py")
+    assert {"README.md", "docs/INTERCEPTOR.md", "docs/TALIMA.md"} <= naming, "non-vacuity: the pages that name it"
+    assert half_named(pages) == []
+    planted = {"a handbook": "Hand over `scripts/talima_verify.py` and the credential.",
+               "another": "`talima_verify.py` runs the `nexus_verify.py` beside it."}
+    assert half_named(planted) == ["a handbook"], "the companion: a page that names half of it is named"
