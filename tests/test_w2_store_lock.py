@@ -367,6 +367,7 @@ ANSWERED = {
     ("scripts/verify_packet_f.py", "retrieval_probe"): "a temp copy",
     ("scripts/verify_packet_f.py", "citation_dry_run"): "a temp copy",
     ("scripts/who_outranks.py", "run"): "a copy of the store it ranks",
+    ("scripts/unfreeze_decision.py", "first_live_cycle"): "a copy of the store, in a temporary folder that is deleted",
     # W3 part 4 — the restore verification's R4: the product's verifiers on a
     # SECOND copy of the restored backup, in the script's own scratch folder
     # (they open read-write and migrate); never an instance's store, which

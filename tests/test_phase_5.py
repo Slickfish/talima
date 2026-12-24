@@ -1,6 +1,6 @@
 """Phase 5 tests — required coverage from CLAUDE.md:
 
-  - edges with fire_count >= 7 promote to neocortex
+  - edges that seven turns used, over three episodes, promote to neocortex (UF-3; crossings until then)
   - behavioural patterns with >= 5 instances promote to procedural
   - LangGraph checkpoint round-trips state
   - KAIROS marked idle when no session
@@ -30,7 +30,7 @@ from backend.memory.procedural import (
 )
 
 
-# =================== consolidation: fire_count >= 7 ===================
+# =================== consolidation: seven uses, over three episodes ===================
 
 def test_consolidation_threshold_constant():
     assert CONSOLIDATION_THRESHOLD == 7
@@ -39,10 +39,10 @@ def test_consolidation_threshold_constant():
 def test_edges_at_or_above_threshold_promote(tmp_path: Path):
     h = Hippocampus()
     nc = Neocortex(tmp_path / "kb.db")
-    e_hot = SynapticEdge(source="alpha", target="beta", weight=0.8, fire_count=7,
-                          recurrence_count=3)
-    e_cold = SynapticEdge(source="gamma", target="delta", weight=0.8, fire_count=3,
-                           recurrence_count=3)
+    e_hot = SynapticEdge(source="alpha", target="beta", weight=0.8, uses=7,
+                          episodes=3)
+    e_cold = SynapticEdge(source="gamma", target="delta", weight=0.8, uses=3,
+                           episodes=3)
     h.add_edge(e_hot)
     h.add_edge(e_cold)
 
@@ -58,8 +58,8 @@ def test_edges_at_or_above_threshold_promote(tmp_path: Path):
 def test_below_threshold_skips_promotion(tmp_path: Path):
     h = Hippocampus()
     nc = Neocortex(tmp_path / "kb.db")
-    h.add_edge(SynapticEdge(source="x", target="y", weight=0.9, fire_count=6,
-                             recurrence_count=3))
+    h.add_edge(SynapticEdge(source="x", target="y", weight=0.9, uses=6,
+                             episodes=3))
     promoted = nc.consolidate_from_hippocampus(h)
     assert promoted == 0
     assert nc.count() == 0
@@ -69,8 +69,8 @@ def test_below_threshold_skips_promotion(tmp_path: Path):
 def test_consolidated_triple_is_tagged_with_source_and_granularity(tmp_path: Path):
     h = Hippocampus()
     nc = Neocortex(tmp_path / "kb.db")
-    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.5, fire_count=8,
-                             recurrence_count=3))
+    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.5, uses=8,
+                             episodes=3))
     nc.consolidate_from_hippocampus(h)
     [row] = nc.all()
     assert row.source == NEOCORTEX_SOURCE
@@ -81,8 +81,8 @@ def test_consolidated_triple_is_tagged_with_source_and_granularity(tmp_path: Pat
 def test_consolidated_triples_persist_across_restart(tmp_path: Path):
     db = tmp_path / "kb.db"
     h = Hippocampus()
-    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.7, fire_count=10,
-                             recurrence_count=3))
+    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.7, uses=10,
+                             episodes=3))
 
     nc = Neocortex(db)
     nc.consolidate_from_hippocampus(h)
@@ -157,8 +157,8 @@ def test_kairos_starts_idle(tmp_path: Path):
 def test_kairos_skips_cycle_when_session_active(tmp_path: Path):
     h = Hippocampus()
     nc = Neocortex(tmp_path / "kb.db")
-    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.5, fire_count=8,
-                             recurrence_count=3))
+    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.5, uses=8,
+                             episodes=3))
     k = KairosProcess(h, nc, HebbianUpdater(), ProceduralMemory())
     k.session_started()
     res = asyncio.run(k.run_one_cycle())
@@ -171,8 +171,8 @@ def test_kairos_skips_cycle_when_session_active(tmp_path: Path):
 def test_kairos_runs_consolidation_when_idle(tmp_path: Path):
     h = Hippocampus()
     nc = Neocortex(tmp_path / "kb.db")
-    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.5, fire_count=8,
-                             recurrence_count=3))
+    h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.5, uses=8,
+                             episodes=3))
     k = KairosProcess(h, nc, HebbianUpdater(), ProceduralMemory())
     res = asyncio.run(k.run_one_cycle())
     assert res.skipped is False

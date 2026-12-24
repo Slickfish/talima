@@ -109,6 +109,13 @@ RECIPES: dict[str, Recipe] = {
                    "(`too_few_labels`) and no file is written; a fit that writes is tests/test_cl3_rig.py's"),
     "cl_label_count.py": R((["--db", "{kb}", "--selftest"],)),   # CL-0: the ledger counted, and a write refused
     "server_error_claims.py": R((["--db", "{kb}"],)),            # the claims read out of a server's error, counted
+    # UF-2: the ledger per work unit; what it prints of a store it can read is tests/test_uf2_ledger.py's (L3)
+    "unit_ledger.py": R((["--db", "{kb}"],), exit_code=2, contract="the fixture's store is from before units, disposal and "
+                        "markings were recorded: the script names it as older than the ledger, and reads nothing"),
+    # UF-3: what they say of a store they can read is tests/test_uf3_unfreeze.py's
+    "unfreeze_decision.py": R((["--db", "{kb}"],), exit_code=2, contract="the fixture's store is older than the ledger, as above"),
+    "unfreeze_after.py": R((["--db", "{kb}"],), exit_code=2, contract="the fixture's store is older than the ledger, as above"),
+    "store_hygiene_report.py": R((["--db", "{kb}"],)),          # UF-4: of a store that old it says what cannot be told
     "coactivation_eligibility.py": R((["--kb", "{kb}"],)),      # the forecast path, on planted rows: test_w1_readonly_open.py (C)
     "consolidation_feedback.py": R((["--db", "{kb}"],)),
     "consolidation_sample.py": R((["--db", "{kb}", "--out", "{out}/sample.json"],)),

@@ -35,6 +35,9 @@ SQLITE_ONLY_MODULES: dict[str, str] = {
     "tests/test_w0b_replay_check.py":
         "replay_check.py opens the store through the read-only SQLite open (law 15) and these tests "
         "build the SQLite files it reads; the URL form is W3b part 3 (D9, T8)",
+    "tests/test_uf3_unfreeze.py":
+        "unfreeze_decision.py and unfreeze_after.py read the SQLite file the rig built, copy it, and ask its lock "
+        "(UF-3); the URL form is W3b part 3's recipes",
     "tests/test_l2b_consolidation_pass.py":
         "archive_consolidation.py --kb reads the SQLite file through the read-only open and takes "
         "its lock (W2) under --confirm; the URL form is W3b part 3",

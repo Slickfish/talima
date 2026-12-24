@@ -5,6 +5,11 @@ tagged with granularity level". We use llama-index-core's SentenceSplitter
 to produce nodes; each node carries `source` and `granularity` in its
 metadata dict, and we mirror those rows into the `chunks` SQLite table so
 they survive process restart.
+
+Nothing in NEXUS calls this module, so `requirements.txt` does not ask for
+llama-index-core (UF-0): it brought 30 other packages, one of them with an
+advisory no version fixes. With it installed by hand the module works as it
+did; without it, `split_with_metadata` says so and its test is skipped.
 """
 from __future__ import annotations
 

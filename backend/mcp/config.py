@@ -14,8 +14,9 @@ time and probed by the dotenv sentinel (tests/test_dotenv_settings_take_effect.p
 
 The learning default is MCP mode's own: `frozen` unless NEXUS_LEARNING is
 set (`live` is the opt-in), applied by `apply_learning_default()` before
-anything reads the switch — a bundle ships no `.env`, and B-17 is unfixed
-(MCP-1 item 6; MCP-2 decision 3). The console's default is unchanged.
+anything reads the switch — a bundle ships no `.env`, and an unfreeze is a
+person's decision (MCP-1 item 6; MCP-2 decision 3). The console's default is
+unchanged.
 """
 from __future__ import annotations
 

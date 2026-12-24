@@ -52,6 +52,7 @@ from backend.kb.schema import SUBSTRATE_RELATIONS
 from backend.learn import evidence
 from backend.learn import labels as ledger
 
+CONTRACT_VERSION = 1                    # of `GET /outcome/questions` (UF-1)
 SETTING = "NEXUS_LABEL_QUESTIONS"
 CAP_SETTING = "NEXUS_LABEL_QUESTIONS_PER_DAY"
 ON, OFF = "on", "off"
@@ -169,6 +170,11 @@ class Asker:
     def offered_since(self, since: float) -> frozenset:
         return frozenset(claim for ts, claim in self._offers if ts > since)
 
+    def in_order_offered(self, since: float) -> list:
+        """The claims offered since an instant, each once, the one offered longest ago first, and those offered
+        together in the order they were."""
+        return list(dict.fromkeys(claim for ts, claim in sorted(self._offers, key=lambda o: o[0]) if ts > since))
+
     def in_the_last_day(self, now: float) -> int:
         return sum(1 for ts, _claim in self._offers if ts > now - DAY)
 
@@ -250,6 +256,22 @@ def due(store, lineage, asker: Asker, *, now: float, cap: "int | None" = None, o
     found = eligible(store, lineage, now=now, offered=asker.offered_since(now - QUESTION_WINDOW_DAYS * DAY))
     chosen = first(found, room, order, seed=day_seed(now) if seed is None else seed)
     return [offer(candidate, order) for candidate in chosen]
+
+
+def still_open(store, lineage, asker: "Asker | None", *, now: float) -> list:
+    """UF-1 — the questions this process put within the window that nobody has answered since, the one put longest ago
+    first: each as `due` would offer it now. Reads, and puts none: what was never offered is not here, so the day's cap
+    and the switch hold for this too."""
+    since = now - QUESTION_WINDOW_DAYS * DAY
+    asked = asker.in_order_offered(since) if asker is not None else []
+    if not asked:
+        return []
+    answered = ledger.asked_since(store.conn, since)
+    rows = [row for row in (store.get_by_id(claim) for claim in asked if claim not in answered)
+            if row is not None and not row.archived]
+    rests_on = lineage.injection_counts()
+    known = evidence.evidence_for(store.conn, [row.id for row in rows])
+    return [offer(Candidate(claim=row, rests_on=rests_on.get(row.id, 0), evidence=known[row.id]), order()) for row in rows]
 
 
 def declaration(asker: "Asker | None", *, now: float) -> dict:

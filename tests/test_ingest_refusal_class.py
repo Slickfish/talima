@@ -83,9 +83,9 @@ def _hippocampus_with(bad: str, good: str) -> Hippocampus:
         h.upsert_node(node)
     # Both clear E.2's two-stage gate: intensity AND refractory recurrence.
     h.add_edge(SynapticEdge(source=SRC_BAD, target=bad, weight=0.9,
-                            fire_count=9, recurrence_count=5))
+                            uses=9, episodes=5))
     h.add_edge(SynapticEdge(source=SRC_GOOD, target=good, weight=0.9,
-                            fire_count=9, recurrence_count=5))
+                            uses=9, episodes=5))
     return h
 
 
@@ -174,9 +174,9 @@ def test_the_kairos_cycle_completes_with_a_refused_belief(tmp_path, monkeypatch)
     for node in (SRC_BAD, TOO_LONG, SRC_GOOD, FINE):
         h.upsert_node(node)
     h.add_edge(SynapticEdge(source=SRC_BAD, target=TOO_LONG, weight=0.9,
-                            fire_count=9, recurrence_count=5))
+                            uses=9, episodes=5))
     h.add_edge(SynapticEdge(source=SRC_GOOD, target=FINE, weight=0.9,
-                            fire_count=9, recurrence_count=5))
+                            uses=9, episodes=5))
 
     svc.kairos.session_ended()
     r = asyncio.run(svc.kairos.run_one_cycle(force_snapshot=True))
@@ -281,8 +281,8 @@ def test_the_kairos_cycle_scopes_the_two_counters_separately(tmp_path, monkeypat
     for node in (SRC_BAD, TOO_LONG, SRC_GOOD, FINE):
         svc.hippocampus.upsert_node(node)
     svc.hippocampus.add_edge(SynapticEdge(source=SRC_BAD, target=TOO_LONG,
-                                          weight=0.9, fire_count=9,
-                                          recurrence_count=5))
+                                          weight=0.9, uses=9,
+                                          episodes=5))
     svc.kairos.session_ended()
     r = asyncio.run(svc.kairos.run_one_cycle(force_snapshot=True))
 
@@ -308,10 +308,10 @@ def test_the_refusal_log_is_one_line_per_pass_not_one_per_belief(tmp_path, caplo
         s = f"source{i}"
         h.upsert_node(s), h.upsert_node(TOO_LONG)
         h.add_edge(SynapticEdge(source=s, target=TOO_LONG, weight=0.9,
-                                fire_count=9, recurrence_count=5))
+                                uses=9, episodes=5))
     h.upsert_node(SRC_GOOD), h.upsert_node(FINE)
     h.add_edge(SynapticEdge(source=SRC_GOOD, target=FINE, weight=0.9,
-                            fire_count=9, recurrence_count=5))
+                            uses=9, episodes=5))
 
     with caplog.at_level(logging.WARNING, logger="nexus.neocortex"):
         neo.consolidate_from_hippocampus(h)

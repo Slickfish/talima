@@ -89,7 +89,9 @@ _RECORD_TABLES = {"lineage_records", "lineage_injections", "scope_meta", "work_u
                   "record_salts", "record_commitments",
                   # W0b — the replay capture's companions, written by
                   # `record_turn` in the record's own transaction.
-                  "request_bodies", "inference_configs", "environments"}
+                  "request_bodies", "inference_configs", "environments",
+                  # UF-1 — the answer's words, by the same writer, while its setting is on.
+                  "answer_bodies"}
 
 
 class WriteTrace:
@@ -453,14 +455,14 @@ def drive_scripts(kb_path: Path, extra_env: dict | None = None) -> dict:
 
 
 def plant_counters(svc, pairs=None) -> int:
-    """Edges at fire_count 9 / recurrence 4, the shape the operator's store
-    has; the fresh-store gate admits nothing in 60 turns (FZ S1.2)."""
+    """Edges used nine times over four episodes, which the gate admits (UF-3;
+    crossings, planted in the operator's store's shape, until then)."""
     pairs = pairs or [("interval training", "vo2 max"), ("interval training", "resting heart rate"),
                       ("caffeine", "endurance"), ("sleep", "recovery"), ("creatine", "strength")]
     for s, o in pairs:
         svc.hippocampus.ingest_triple(s, "co_activated", o, weight=0.6)
         e = svc.hippocampus.get_edge(s, o)
-        e.fire_count, e.recurrence_count = 9, 4
+        e.uses, e.episodes = 9, 4
     return len(pairs)
 
 

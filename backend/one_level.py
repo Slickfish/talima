@@ -394,6 +394,13 @@ def review_pairs(services, candidates: list, flagged: "list | None", selector: "
             **view.declared(), **counted("withheld_pairs", withheld)}
 
 
+def open_questions(services, offers: list, selector: "str | None") -> dict:
+    """The questions about claims that nobody has answered (UF-1), at one level: each is at its claim's."""
+    levels = claim_levels(services, {o["belief_id"]: o["relation"] for o in offers})
+    shown, view, withheld = pick(offers, [levels[o["belief_id"]] for o in offers], selector)
+    return {"questions": shown, **view.declared(), **counted("withheld_questions", withheld)}
+
+
 def unindexed_sample(services, selector: "str | None", n: int = 10) -> dict:
     """The first few claims no question can reach by meaning, at one level.
     With several and none asked for, the counts beside it still answer: the

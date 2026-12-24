@@ -78,6 +78,7 @@ NEXUS_DATABASE_URL=                        # under postgres: a postgresql:// URL
 NEXUS_MCP_HANDLE_TIMEOUT=600               # seconds a retrieval waits for its record before it counts as retrieved-without-record (MCP-2)
 NEXUS_REPLY_SEPARATION=on                  # on | off — off is the rollback: the pre-C-38 reply path, content is the answer and nothing is parsed (C-38)
 NEXUS_KEEP_REQUESTS=on                     # on | off — on keeps the exact text NEXUS sent the model so a decision can be re-run; off keeps none, and each record says so (W0b)
+NEXUS_KEEP_ANSWERS=off                     # off | on (UF-1) — on keeps the words of each answer beside its record, so whoever reviews it can read it; off, the default, keeps none, and the record's bytes and hash are the same either way
 NEXUS_INFERENCE_SEED=on                    # on | off — off is the rollback: no seed sent, the pre-W0b request exactly; each record says why its seed is NULL (W0b)
 NEXUS_ANCHOR=off                           # off | rfc3161 (W9) — off sends nothing; rfc3161 sends each signed block's 32-byte hash to an RFC 3161 authority on the idle cycle
 NEXUS_ANCHOR_URL=                          # the authority's URL under rfc3161 (FreeTSA: https://freetsa.org/tsr)
@@ -186,7 +187,8 @@ done                  {turn, tokens, lineage_id, reinforcement, work_unit_id,
                        #   and an error inside any provider's stream before any of an answer, while one that ends a part
                        #   of an answer, and an error status of the other three, fail the turn with no `done` and no
                        #   record; a reply of blank lines alone, with a reasoning or an error, is this too, and its
-                       #   record holds their hash and their length; and a reply of nothing at all is an answer of 0
+                       #   record holds an answer of nothing (until 1.4.0 it held the blank lines' hash and length, and
+                       #   response_hash is still of what came); and a reply of nothing at all is an answer of 0
                        #   characters, and not this
                        # contract_version = 6: done is a versioned contract, pinned three ways
                        # (tests/test_ba_fix2_request_hash.py, this note, INTEGRATION_REFERENCE);
@@ -546,6 +548,48 @@ their own register lines; scope and work unit may be one concept and are
 not merged (register line). Every new column is answered for in
 `tests/test_scope_recorded.py` with this packet's name.
 
+**The ledger per work unit (UF-2).** `GET /work-units/ledger` says what the
+turns of each unit were shown and what their answers used of it, over a window
+of the record's own time (`since`, `until`: instants with an offset) and at one
+level. It is counted from the record on every read and stored nowhere, because
+a ledger that is kept is a second record that can drift from the first. **Each
+row**: the unit's records, `live` and `frozen`; its sources shown, split without
+remainder into `used`, `not_used`, `not_recorded` (a record that says nothing of
+use) and `not_tested` (an exchange's, where nobody looked, and a turn's that got
+no answer to look in), and the same split again by where each source came from
+(`by_class`); how many different claims were shown, judged and used, and how many
+were `new`, which
+one of these turns was the first of its unit to read out of an answer (a claim
+the unit already had, or one a person asserted under it, is not); the records
+that had a source, those whose use was judged and those that used one; and the
+reviews in force on its records. Turns that named no unit, the exchanges an
+application sent, records from before units were recorded and disposed ones,
+which keep what they were shown and not whose they were, each have a row of
+their own, so the records, sources, uses and reviews of the rows add up to the
+record; claims do not, because one can be shown under two units. With
+`work_unit`, that row alone and its claims, the most used first. Counts only: a
+rate hides a denominator of nothing. **`used` is the record's flag**, a
+whole-word test that misses about one use in five. There have been two such
+tests, and `judged_by` names the one behind each record: the older also called
+an association used, and today's never does (AU), so compare only windows that
+one test judged, and read what learning adds in what was shown. **It is
+reconciled two ways, and a difference is named with its size and never
+adjusted**: `reconciliation` counts the records again by a statement of their
+own, and the sources and the uses in the text each record stores, with no parse;
+`counters` holds each claim's `fire_count` against the records that used it and
+are not marked frozen (AS-2's rule, over the whole record), and is withheld,
+with the reason, over 5,000 records or where the records hold several levels,
+because every level's turns move a counter. **A unit's type and its dates are not
+in the ledger**: a turn of any level may have written them, one that left no
+record among them. What can part a counter from the record, and is no defect of
+either: counts from before a use
+was what moved them, a freeze by the operator's word alone, reinforcement
+switched off, and a turn cut short after its record. **No figure is by a
+person, and no row names one**: who opened a unit or answers for it is read by
+nothing here. A window of more than 5,000 records is refused by name
+(`window_too_large`); `scripts/unit_ledger.py --db data/kb.db` gives the same
+ledger with no such bound, read-only. Gated. Contract version 1.
+
 **The marking on a record and on a source (UI-0).** A request may declare
 its protective marking (`classification` on `/chat` and on MCP's
 `nexus_retrieve`) and a source may be admitted with one, and with the
@@ -662,7 +706,8 @@ token reads every level.
 classifications, and "not declared" counts as a level of its own. A list is
 over a set, and **the set is judged, never the page**: `GET /lineage/recent`,
 `/belief/{belief_id}/recall`, `/belief/{belief_id}/provenance`, `/kb/as-of`,
-`/events/recent`, `/kb/dedup/pending`, `/work-units/events` and
+`/events/recent`, `/kb/dedup/pending`, `/work-units/events`,
+`/work-units/ledger`, `/lineage/search`, `/outcome/questions` and
 `/search/pending`, and MCP's `nexus_recall` and `nexus_asof`, are refused by
 name when it carries several, `409 {"refused": "mixed_classification",
 "levels": […], "hint": …}`, and take `classification=` to show one. Each says
@@ -837,6 +882,43 @@ the sources, the unit, the model and the start of the record's id. A record whos
 source was marked since is found at that marking and at no lower one. An unknown
 value is refused by name. **No filter, search or count is by a person, and no row names one:** a list
 narrowed to one person's work is the aggregate the just-culture line forbids.
+Contract version 2 (2: `review=awaiting` and `order`, UF-1).
+
+**A review that can count (UF-1).** A review of an answer is worth making when
+the answer can be read, and a record holds none of its words: it seals their
+hash. `GET /lineage/{lineage_id}/answer` finds the words and proves them by
+that hash (`hash`, of the `answer`, or on a record from before the two were kept
+apart of the whole `reply`). They are looked for in the copy kept beside the
+record while `NEXUS_KEEP_ANSWERS` was on, in the next 8 requests kept of the
+conversation at the record's own level, and in the file
+`NEXUS_CITATION_CAPTURE` writes; `held_in` says which held them (`kept`,
+`later_request`, with the later record in `carried_by`, or `capture`). Whose
+copy it is does not matter, because `sha256(words)` is `hash` or they are not
+the answer's: check it yourself, as the console does. A copy kept beside the
+record that no longer hashes to it is given with `verified` false and `why`, and
+is not the answer. Where there are no words `kept` is false and `reason` is one
+of `disposed`, `no_answer`, `exchange`, `hash_only` (an MCP client's), `too_long`
+(over 1,800 characters: a later request holds only its beginning) and
+`not_kept`, each with its sentence; a request kept at a higher level is not
+looked in, and nothing says that there is one. **`NEXUS_KEEP_ANSWERS` is off by
+default** and changes no request and no record: on, the answer's bytes are kept
+in `answer_bodies`, one row a record, in the record's own transaction, checked
+against the hash it seals by `/lineage/verify` (`answer_bodies`), and deleted
+when the record is disposed of. Disposal does not reach the words that a
+request kept of a later turn carries: that request is the later record's, and
+stays as long as a record has it; nor those in the capture's file. No row is
+shared: a copy kept for a turn above a record's level is never looked at for it.
+Gated; it names no person. Contract version 1.
+**The review queue** is the record search asked for `review=awaiting` and
+`order=oldest`: the answers nobody has reviewed whose review would count for a
+claim, by the rule `POST /outcome/confirm` counts by (a claim the record was
+given and did not mark unused), the oldest first; a turn that got no answer has
+none to judge and is not among them; `next` then goes forward, and
+each row says whether its answer can be read (`answer_readable`). **The
+questions nobody answered** are `GET /outcome/questions`: the claims this process
+asked about within the window (`NEXUS_LABEL_QUESTIONS`, CL-2) and nobody has
+answered since, each with the three bodies its answer takes, at one level. It
+puts no question of its own, so the switch and the day's cap hold for it. Gated.
 Contract version 1.
 
 **Advice recall — the first backward read of the record (AR).** Given a
@@ -876,9 +958,14 @@ places. Two derived guards hold the line
 (`tests/test_just_culture_guard.py`): the person-field population is
 derived — every DDL column ending `_by`, every actor-vocabulary field as
 `actor_<field>`, every column or request field beginning `accountable`
-(eight members today, printed) — and no exposed surface may group, count,
-rank or order by one, in SQL-string or Python form, over every route
-endpoint plus one resolved call level; and every GET whose response
+(eight members today, printed) — and nothing in the backend may group, count,
+rank or order by one, in SQL-string or Python form. Every module is read whole,
+whether or not a route reaches it (until UF-1, each route's endpoint and one call
+level under it). It reads the forms that its tests plant, and proves nothing of a
+form it does not know. Among those it is known not to see: a member read through
+more than one name; a field whose name is put together at run time; a field, or a
+key, handed to a function that counts by whatever it is given; an order that a
+class gives its own objects; and every GET whose response
 carries a member must carry the three declarations, found by calling the
 routes on a populated fixture. **The work/authority clause (B-40, ruled
 by Fable, 30 September), verbatim:** *"Aggregates of cognition, turns,
@@ -894,7 +981,9 @@ exemption is **derived, not listed**: a surface is an *authority surface*
 iff it is served by the governance router (the `APIRouter` the app
 exposes as `app.state.governance_router` — the object, never a path
 string), gated with the token dependency, and declared per-person; a
-person-field aggregate is allowed there and forbidden everywhere else,
+person-field aggregate is allowed where every route that leads to its function,
+by any chain of names, is such a surface and nothing else names it, and forbidden
+everywhere else,
 and no route path appears in the rule (the guard's own source is checked
 for both by AST). The set derives to exactly three today, printed: those two and the learned components' read
 (CL-3), whose acts each name the actor who made them.
@@ -1195,8 +1284,59 @@ nothing else moved, and a contradicting one moved the one traced edge that exist
 `max_delta` 0.1 and `cumulative_max` 0.05 nothing passed either (17 refused, the largest applied total 0.04); frozen,
 nothing was written and every attempt was counted. `association.MEASURED` holds the figures and
 `tests/test_cl4_rig.py` re-runs the rig to the digit. **What it does not show**: that an outcome makes the graph
-better; the rig proves the mechanism with planted outcomes and measures against no null. The consolidation recurrence
-fix and the unfreeze procedure stay their own items, and nothing here unfreezes an instance.
+better; the rig proves the mechanism with planted outcomes and measures against no null. Nothing here unfreezes an
+instance.
+
+**Consolidation counts uses (UF-3).** An idle cycle turns a pair of the association graph into an association, a
+`co_activated` row, when turns have used the pair often enough: 7 turns in which each of the two terms stands as whole
+words in the question or in the answer as the model stated it, both in one of them or one in each, over 3 episodes half a
+day apart (`NEXUS_RECURRENCE_THRESHOLD`, `NEXUS_REFRACTORY_HOURS`). Each term must say something, which the claim gate's
+filler words do not, and neither may be part of the other: `interval training` said once is not also `interval`. A turn
+counts a pair once, after its record is written, whatever it retrieved; an error's words and a model's reasoning are no
+answer, and count for nothing. The test reads a to z and digits, as the record's own does, so a term written in another
+script is never counted.
+`count_uses` (`backend/cortex/uses.py`) is the one place that counts, and `clears` (`backend/memory/neocortex.py`) the one
+that decides. The counts are `uses`, `episodes`, `first_used_at` and `last_episode_at` on `hebbian_edges`, written with the
+graph, so a frozen instance keeps none. **Until 1.4.0 the gate read `fire_count` and `recurrence_count`**, which every
+signal moves when it crosses an edge, and a signal crosses an edge because one of its ends was reached: they counted what
+is near (B-17), and on one instance 44,547 pairs had cleared them. They are kept under their names, count crossings,
+and decide nothing; no row was rewritten, and every pair starts from nothing. `GET /kairos/status` carries `counting`
+(`since`, `pairs_used`, `pairs_that_clear`, `uses_needed`, `episodes_needed`, `kept`, `display`), so that a gate that
+admits nothing for weeks reads as one that counts. *On the rig, registered before the fix*: 32 pairs on the fourth live
+day, where the old gate gave 475 on the third and the claims shown fell from 76 a day to 40; under the fix the claims shown
+and used do not move. **What it does not say**: that two terms belong together. A use is company and not meaning, and
+whether associations should be rows at all is still an open question. Retrieving an association uses nothing, so it can no
+longer earn its own place (B-18); the weight of a pair still rises with what is near, and a row keeps the highest weight it
+was offered at.
+
+**What an unfreeze leaves to the order of writing (C-48, answered on the rig).** A search takes its share of rows by tier,
+then stored weight, then id, so where more claims match a word than the share holds, and they stand level, the one written
+first is taken first. While learning is frozen only a claim that is said again moves up, because the claim path stays on:
+an answer, a person or a seed run that states it once more can raise its weight or its tier. The others beyond the share are not shown.
+Once learning is live the id still chooses among claims that stand level, but which those are moves: each cycle sets the
+tiers by how far a claim has faded since it was last used or first read, and one read out of an answer falls within days, one
+from an outside source within months, a person's in most of a year. So of one kind the longest unused fall first, a claim
+that is used stays, and younger ones come forward. On the rig, with 20 places and a question a
+day: of 100 claims made six hours apart, 15 of the 20 shown gave way to younger ones on the second live day, and the 5 that
+answers use stayed; of 40 claims of one age, which fall together, the same 20 were shown every day. An unfreeze therefore
+changes what is shown from its first cycle, before anything is learned.
+
+**The unfreeze procedure (UF-3)** is in `docs/OPERATOR_RUNBOOK.md`. `scripts/unfreeze_decision.py` says before what an
+unfreeze would do, and `scripts/unfreeze_after.py` what it did, a turn, beside the 30 days of the record up to the last
+frozen one, which is the baseline the first printed. Both read one instance's store read-only, refuse while a process holds
+its lock (`held_now` in `backend/store_lock.py` asks for it and gives it back at once; a lock it may not ask for is said and
+not taken for a free one) or something listens where NEXUS serves, and answer in words, exit 0 or 1. The first finds what
+the first live cycle writes by running the product's own four methods on a copy, which it deletes; of a hosted store, which
+is not copied, it counts the pairs that clear and are no association yet. At several levels the second tells no
+association's words, because nothing says at which a pair was said. **Neither unfreezes anything, and no release does.**
+
+**What still stands between CL-4 and being switched on**, after UF-3: (1) learning must be live, which is the operator's
+decision above, because a frozen instance refuses its traces and its moves; (2) an envelope that names `association` among
+its movable classes, installed by a confirmed act, because the shipped one permits nothing and with the switch on nothing
+else moves an edge; (3) reviews that say right or wrong, because they are its only teacher, and the queue on Traces is
+where they are made; (4) three of its own open findings, a move made without the graph's lock, one committed before the
+edge it names is there, and traces that are never pruned; (5) its half-life of seven days, which is fitted to nothing. It
+stays off.
 
 ## Not built yet
 
@@ -1208,11 +1348,6 @@ AS-2, Phase 4) where they say what a contract does not yet cover.
 
 - **The remote connector**: NEXUS on a server, reached by a desktop app over the network (MCP over streamable HTTP,
   behind OAuth). MCP is stdio only.
-- **The work-unit ledger**: a ledger of each work unit's cognition, reconciled with the record and never aggregated
-  by person.
-- **The unfreeze decision**: the fix for consolidation's recurrence defect, measured before and after, and the
-  operator's procedure for deciding whether an instance's learning is switched back on. This release unfreezes no
-  instance.
 - **Retiring the legacy prompt render**: whether the earlier prompt render (`NEXUS_PROMPT_RENDER=legacy`, kept today
   as the rollback) is retired, and where what it still carries goes.
 - **Retention by policy, and what follows it**: disposal by policy under the tombstone rule (a disposed record keeps

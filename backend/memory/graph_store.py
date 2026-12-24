@@ -1,8 +1,8 @@
 """Persistent Hebbian association graph (Packet E.3).
 
 The graph was in-memory only (`hippocampus.py`, a bare `nx.DiGraph`), so
-consolidation — which reads `SynapticEdge.fire_count` — could only ever see
-WITHIN-PROCESS firing. An association reinforced weekly for six months
+consolidation — which then read `SynapticEdge.fire_count` (since UF-3 it reads
+`uses` and `episodes`) — could only ever see WITHIN-PROCESS firing. An association reinforced weekly for six months
 consolidated never; 25 query-scaffolding terms co-firing in one debugging
 afternoon produced 555 of the store's 787 triples. On a volatile graph that
 is the only output the mechanism can produce. Persisting the graph is what
@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS hebbian_edges (
     -- reloaded edge silently reverts to the class default and forgets at a
     -- different rate than it did before the restart.
     decay_per_day    REAL    NOT NULL DEFAULT 0.02,
+    -- UF-3: the turns that used both terms, which is what consolidation's gate
+    -- reads. fire_count and recurrence_count above count the signals that
+    -- crossed the edge: kept as they were, and read by no decision.
+    uses             INTEGER NOT NULL DEFAULT 0,
+    episodes         INTEGER NOT NULL DEFAULT 0,
+    first_used_at    REAL    NOT NULL DEFAULT 0.0,
+    last_episode_at  REAL    NOT NULL DEFAULT 0.0,
     PRIMARY KEY (source, target)
 );
 CREATE INDEX IF NOT EXISTS idx_hebbian_recurrence
@@ -65,8 +72,8 @@ _UPSERT_SQL = """
     INSERT INTO hebbian_edges
         (source, target, weight, fire_count, recurrence_count,
          last_counted_at, last_seen, demoted, activation_type,
-         decay_per_day)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         decay_per_day, uses, episodes, first_used_at, last_episode_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(source, target) DO UPDATE SET
         weight           = excluded.weight,
         fire_count       = MAX(hebbian_edges.fire_count, excluded.fire_count),
@@ -77,7 +84,15 @@ _UPSERT_SQL = """
         last_seen        = MAX(hebbian_edges.last_seen, excluded.last_seen),
         demoted          = excluded.demoted,
         activation_type  = excluded.activation_type,
-        decay_per_day    = excluded.decay_per_day
+        decay_per_day    = excluded.decay_per_day,
+        uses             = MAX(hebbian_edges.uses, excluded.uses),
+        episodes         = MAX(hebbian_edges.episodes, excluded.episodes),
+        first_used_at    = CASE
+            WHEN hebbian_edges.first_used_at = 0.0 OR excluded.first_used_at = 0.0
+            THEN MAX(hebbian_edges.first_used_at, excluded.first_used_at)
+            ELSE MIN(hebbian_edges.first_used_at, excluded.first_used_at) END,
+        last_episode_at  = MAX(hebbian_edges.last_episode_at,
+                               excluded.last_episode_at)
     """
 
 
@@ -88,7 +103,9 @@ def _edge_row(edge) -> tuple:
             float(edge.last_fired),          # last_seen
             1 if edge.demoted else 0,
             getattr(edge.activation_type, "value", "excitatory"),
-            float(edge.decay_per_day))
+            float(edge.decay_per_day),
+            int(edge.uses), int(edge.episodes),
+            float(edge.first_used_at), float(edge.last_episode_at))
 
 
 class HebbianGraphStore:
@@ -114,6 +131,11 @@ class HebbianGraphStore:
             ("demoted",          "INTEGER NOT NULL DEFAULT 0"),
             ("activation_type",  "TEXT NOT NULL DEFAULT 'excitatory'"),
             ("decay_per_day",    "REAL NOT NULL DEFAULT 0.02"),
+            # UF-3 — additive: every stored edge starts with no use
+            ("uses",             "INTEGER NOT NULL DEFAULT 0"),
+            ("episodes",         "INTEGER NOT NULL DEFAULT 0"),
+            ("first_used_at",    "REAL NOT NULL DEFAULT 0.0"),
+            ("last_episode_at",  "REAL NOT NULL DEFAULT 0.0"),
         ):
             if name not in cols:
                 self.conn.execute(
@@ -175,6 +197,10 @@ class HebbianGraphStore:
         # activation tie-break, the Hebbian top-k, `select_cortex` and
         # collapse. On SQLite it is the scan order the bare SELECT returned
         # (measured); on Postgres `rowid` is an explicit insertion ordinal.
+        # UF-3 — a table that this version never opened for writing, which is
+        # what a read-only script meets before the instance's first start, has
+        # no column of uses: none has been counted.
+        used = lambda row, name: row[name] if name in row.keys() else 0      # noqa: E731
         for r in self.conn.execute("SELECT * FROM hebbian_edges ORDER BY rowid"):
             try:
                 atype = ActivationType(r["activation_type"])
@@ -188,6 +214,9 @@ class HebbianGraphStore:
                 last_counted_at=r["last_counted_at"],
                 recurrence_count=r["recurrence_count"],
                 demoted=bool(r["demoted"]),
+                uses=used(r, "uses"), episodes=used(r, "episodes"),
+                first_used_at=float(used(r, "first_used_at")),
+                last_episode_at=float(used(r, "last_episode_at")),
             )
             hippocampus.add_edge(edge)
             n += 1

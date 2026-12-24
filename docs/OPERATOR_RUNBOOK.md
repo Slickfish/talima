@@ -344,20 +344,110 @@ missing requirement, exit 4, and verifies the archive chain), then
 `/lineage/verify` and `/governance/verify` once it serves; the changelog's
 entry for what was merged says what to do first.
 
-## The unfreeze decision (not built yet)
+## The unfreeze decision (UF-3)
 
-A new instance is frozen, and the switch is
-`NEXUS_LEARNING` in `.env`: `frozen`, or `live` to switch learning on
-(`docs/FIRST_RUN.md`, step 10; restart to apply). The project keeps every new
-instance frozen until the recurrence defect B-17 is fixed and the operator
-unfreezes deliberately, with a before/after script that shows what
-switching on would change. **That script (`scripts/unfreeze_decision.py`)
-and the fix are not built yet (the unfreeze decision, in
-`docs/CONTRACTS.md`'s "Not built yet"): neither exists.** Until they do, nothing measures what an unfreeze would do to
-this instance, and the run recommends leaving it frozen. The decision is
-yours; the run never unfreezes an instance. Whatever you set, every record
-carries the learning state it was written in, and `/cortex/stats.learning`
-counts the writes the freeze stopped since the process started.
+A new instance is frozen: it answers, records and takes in claims, and it learns nothing by itself. Whether to switch
+learning on is your decision, and nothing here makes it for you. This is how to take it, and how to go back.
+
+**What was wrong, and what is right now.** Consolidation turns two terms that keep company into an association. Until
+1.4.0 it counted a pair whenever a signal crossed it in the association graph, and every question lights everything near
+its words, so it counted what was near and not what you used: on one instance 44,547 pairs had cleared its count. Now a
+pair counts when a turn says both terms, each in your question or in the answer, once a turn, and it becomes an
+association after 7 such turns over 3 separate half days. Every pair starts from nothing, whatever was counted before, so
+expect no associations for the first days of learning, or weeks. `GET /kairos/status` says since when it counts, under
+`counting`.
+
+**1. Use it frozen until there is something to compare with**: at least 30 turns that were shown a claim, in the last 30
+days, all of them frozen. Review some answers meanwhile ("Reviewing answers so that they count", below).
+
+**2. Stop NEXUS, and make a backup.** It is the only thing that undoes everything. The instance's key is not in it: it
+stays in `data/instance_key.json`.
+
+    python scripts/backup.py --data-root data --out backups
+
+**3. Ask what an unfreeze would do, and keep what it says.** It reads, writes nothing, and refuses to run while NEXUS
+serves.
+
+    python scripts/unfreeze_decision.py --db data/kb.db
+
+- **by your settings** and by the record: whether learning is frozen now, in your word and in the marks on the records.
+- **pairs of terms in the association graph**: everything the graph holds. Its size says nothing about what will be added.
+- **let through by the old count, of signals that crossed a pair**: up to so many an unfreeze would have added before
+  1.4.0. It is shown so that you can see what the freeze held back. It decides nothing now, however large it is.
+- **let through by the count of uses, which decides now**: 0 on an instance that was never live, because a frozen instance
+  keeps no count. One that was live, and then frozen again, still has what it counted, and its associations.
+- **what the record's own flags say of such a count**: how many of your claims were used that often, over the whole
+  record. It counts claims and not pairs of terms, so it is no forecast: on the test instance it said 7, and 32 pairs then
+  cleared the count of uses in as long again.
+- **associations added**: what the first live cycle adds. It must be 0.
+- **rows moved to another tier**: the change you will see at once. Tiers do not move by themselves while learning is
+  frozen, so the first cycle moves every claim and association that has faded since, or been read in anew. A claim read
+  out of an answer falls within days of its last use, one from an outside source within months, and one you asserted in
+  most of a year. Where many claims match a question's words, that can change all of the claims an answer is given, on
+  the first day and before anything is learned: read a few answers on Traces that day.
+- **trails laid between relations**: what the freeze put off. Nothing you are shown rests on it unless you switched
+  `NEXUS_TRAIL_SLOTS` on.
+- **live claims stand level with another in tier and stored weight**: where more claims match a word than a search
+  takes, the one written first is taken first. While learning is frozen only a claim that an answer, you or a seed run
+  says again moves up, and the others are left out every time. Once it is live the tiers move, and younger claims come
+  forward.
+- **THE BASELINE**: what the last 30 days of the record were shown and used. The script of step 5 reads the same days again
+  and holds the time after against them, a turn.
+
+**What says do not unfreeze.** The last lines say `DO NOT UNFREEZE`, and why. Learning is live already: go to step 5.
+The baseline counted a second way is not the same, so it cannot be believed: run `scripts/unit_ledger.py`. Some of its
+turns are not marked frozen, so what learning does may be in it already: name fewer days with `--days`, or use it frozen
+for longer. Fewer than 30 turns to compare with: use it frozen for longer. Your settings ask a pair for more episodes
+than can happen in that time: `.env` still holds `NEXUS_RECURRENCE_THRESHOLD=999`, or another high figure, which is how
+consolidation was muted before there was a freeze switch. Take the line out and run the script again. The first cycle
+would add an association: do not go on until you know what counted those uses. "Nothing here says not to" is not advice
+to do it: if you see no use for associations, leave learning frozen, and nothing is lost by that.
+
+**4. Switch it on.** In `.env` set `NEXUS_LEARNING=live`, and start NEXUS.
+
+**5. After a week, and 30 turns or more, stop NEXUS and look at what it did.** If you gave the first script another
+`--days`, give this one the same.
+
+    python scripts/unfreeze_after.py --db data/kb.db
+
+- **BEFORE AND AFTER**: the time since, beside the 30 days of the record up to the last frozen turn. Compare the classes
+  that are yours (`asserted`, `external`, `extraction`): how many were shown, how many used. `consolidation` and
+  `procedural` are what learning adds.
+- **your claims, a turn**: the same in two numbers, over every turn, also those that found nothing. The two times need
+  not be as long as each other.
+- **without the 7 uses over 3 episodes that the gate asks**: associations that should not be there. It must be 0, unless
+  `NEXUS_RECURRENCE_THRESHOLD` was lower when they were made. Where the store holds turns at several levels their words
+  are not listed. If your settings ask for more than 3 episodes today, it also says how many pairs have not reached
+  that: their rows may be older than the setting.
+- **words of questions asked often**: a question asked five times leaves its words as rows of their own. They take places
+  among the sources too.
+- **pairs of terms used at all**: how the count is coming on.
+
+The last lines answer. **`GO BACK`**: an association was made of a pair nobody used seven times, or a ledger cannot be
+believed. Go back, and say what it printed. **`LOOK`**: the claims shown or used fell by more than a fifth a turn, more
+of your reviews say wrong, or an association was made of a pair used over fewer than 3 episodes, which is right only if
+`NEXUS_RECURRENCE_THRESHOLD` was lower then: if you never lowered it, go back. Two weeks of different questions differ
+too, so read a few of the new answers on Traces before you decide; if you cannot say why, go back. "Too few to compare"
+is not a pass: use it longer and run it again. Nor is "not of frozen days alone", after a second unfreeze: name fewer
+days with `--days`, so that the time before is the last freeze alone. "Not of live days alone" says that the moment you
+named with `--since` has frozen days after it.
+
+**6. How to go back.** In `.env` set `NEXUS_LEARNING=frozen` and `NEXUS_LEARNING_FROZEN_SINCE` to the day, and restart.
+Nothing more is learned from then on. What was written stays: the associations, the words of questions asked often, the
+tiers, the counts. To take the rows learning wrote out of use, without deleting them, stop NEXUS, see what it would archive,
+and then do it, once for each of the two kinds:
+
+    python scripts/archive_consolidation.py --kb data/kb.db
+    python scripts/archive_consolidation.py --kb data/kb.db --confirm
+    python scripts/archive_consolidation.py --kb data/kb.db --source procedural_promotion
+    python scripts/archive_consolidation.py --kb data/kb.db --source procedural_promotion --confirm
+
+To undo everything, put back the backup of step 2. Stop NEXUS, rename the folder `data` to `data-live`, and run
+
+    python scripts/restore_verify.py backups/<the folder step 2 made> --restore-into data
+
+NEXUS then makes itself a new key at its first need, as after any restore without the old one, and closes that one's
+period ("The instance's key and a backup", below). The turns recorded since step 2 are only in `data-live`: keep it.
 
 ## The daily use the measurements need
 
@@ -382,6 +472,78 @@ run cannot reach the instance. These are the ones with a script today:
 Every script that reads the instance opens it read-only and names the
 database on its first line (law 15). Run them on the instance's
 data root, or on a stopped copy of it.
+
+## Reviewing answers so that they count (UF-1)
+
+What NEXUS learns from is what a person says of its answers, so the count of labels is what everything learned waits on.
+On `/trace`, **To review, oldest first** lists the answers nobody has reviewed whose review would count for a claim, and
+each says whether its answer can be read. Read it, say right, wrong or not sure, and go to the next.
+
+A record holds the hash of its answer and none of its words. The page shows them where a copy exists and its hash is the
+record's, which this browser works out itself:
+
+- a later question of the same conversation carried the answer, whole, which is so up to 1,800 characters; or
+- `NEXUS_KEEP_ANSWERS=on` was set when it was given. It is off unless you turn it on, and it keeps the words of each
+  answer from then on in the store, a copy beside each record. Turn it on if you mean to review what your instance
+  answers: without it the last answer of every conversation, and every long one, can be judged only from memory.
+
+Disposing of a record deletes the copy beside it, and its request unless another record has the same one. It does not
+delete the requests kept of later turns of the conversation: those can still carry the answer, and the question, for as
+long as they are kept. The file `NEXUS_CITATION_CAPTURE` writes keeps the answer's words as well, if it was on.
+
+Where the words were not kept the page says so above the buttons, and a review counts for the same claims all the same.
+With `NEXUS_LABEL_QUESTIONS=on` the list also shows the questions about single claims that nobody has answered. `python
+scripts/cl_label_count.py --db data/kb.db` prints the labels you have; it only reads.
+
+## The ledger per work unit (UF-2)
+
+    python scripts/unit_ledger.py --db data/kb.db --since 2026-12-01T00:00:00+08:00
+
+It prints what the answers of each work unit used of what they were shown, over the window you name, with the reviews in
+force on them; `--work-unit case-7` adds the claims that unit's turns were shown, the most used first, and `--json` gives
+the whole of it to keep. It only reads, and NEXUS may be running. What each figure is:
+
+- **used** is the record's own flag: a claim's subject and object both stand in the answer. It misses about one use in
+  five, so compare a window with another window of the same instance and not with a target. "Judged by" names the test
+  that set the flag. There have been two, and the older one also called an association used: compare two windows only
+  where both name the same test.
+- **live and frozen** are what each record says of learning when it was written. A record from the first days of a freeze
+  made by your word alone counts as live.
+- **by where each came from, used of judged** is what to watch across an unfreeze. Learning adds two kinds of source:
+  `consolidation`, two terms that keep company, and `procedural`, the words of a question you ask often. Neither claims
+  anything an answer could use, so today's test never counts one as used: `--json` says how many were shown. If they
+  crowd your claims out, it shows in the other classes: fewer judged, and fewer used. A source nobody judged, an
+  exchange's or one of a turn that got no answer, is said in brackets and is in neither number.
+- The last lines count the same three figures another way. "NOT THE SAME", and exit 1, means that one of the two counts
+  cannot be believed: a record was lost in reading, or its text is not written as NEXUS writes it, and `/lineage/verify`
+  says whether that record was changed after it was sealed. The line on `fire_count` holds each claim's counter against
+  the record, and says what can part them; where the store holds several levels it is left out, because the turns of
+  every level move a counter. Whatever the script cannot read it says in words, with exit 2.
+
+## What the store holds that it should not (UF-4)
+
+    python scripts/store_hygiene_report.py --db data/kb.db
+
+It only reads, and it prints counts and no claim's words. It counts three classes of live row, each known by the record
+and not by how the row reads:
+
+1. **Read out of an error of the model's server.** Before 1.3.0 such an error was taken for an answer. `python
+   scripts/server_error_claims.py --db data/kb.db` lists these with their words.
+2. **Known only from this instance's own answers**: claims read out of them, where no row from a person or from an outside
+   source has the same words, and no confirmed act stands behind them. Most of what an instance learns by itself is here,
+   and much of it may be right. One of them can be what you said yourself in a question, and an answer said again: what was
+   asked is not looked at.
+3. **Associations**: two terms that kept company, which are given to a turn beside its claims and claim nothing.
+
+For each it says in how many turns one was given as a source, how many a sealed record says were used, and what it cannot
+tell. A class it can tell a part of only is "at least"; one an older store can tell nothing of is "cannot be told", which is
+not zero. Then it says what `scripts/archive_pregate.py` would do, which judges every row by the gate's rules of today:
+archive it, leave it because a sealed record used it (I-4), or not touch it.
+
+A class is no verdict on a row. Associations have a script of their own that archives them, `scripts/archive_consolidation.py`;
+the other two have none. What you can do about the second, and with it most of the first, is to keep those claims out of the
+prompt until a person has confirmed them: `NEXUS_SELF_EXTRACTION_RENDER=omit`, or `=association` to have them shown as
+unconfirmed. Neither changes the store.
 
 ## Deploying (W3)
 
@@ -454,8 +616,8 @@ table's row count equals the manifest's; R3 the chain's head equals the
 manifest's and the chain verifies read-only; R4 the product's own verifiers
 pass on a SECOND copy of the databases (they open read-write and migrate
 older schemas): `verify_chain`, `verify_sealed_lineage`,
-`verify_recall_index`, `verify_request_bodies` (`none kept` is a true
-state) and `verify_governance_records`; R5 the restored databases' bytes
+`verify_recall_index`, `verify_request_bodies` and `verify_answer_bodies`
+(`none kept` is a true state) and `verify_governance_records`; R5 the restored databases' bytes
 are unchanged by the checks. Exit 0 when all five pass (and, with
 `--restore-into`, the restore was made), 1 otherwise, 2 for a folder with no
 manifest or a `--restore-into` folder refused before anything is verified. Snapshot files are verified by their hashes, not
@@ -613,8 +775,8 @@ backslash); the URL in use is the one you set (BACKLOG W11-B2).
 
 **The instance scripts take the URL where they took a path**
 (`replay_check.py`, `cp_b49_tally.py`, `as2_instance_windows.py`,
-`diag_downstream.py`, `archive_pregate.py`, `archive_consolidation.py`). They
-read through a read-only session and a role that cannot write. A role that
+`diag_downstream.py`, `archive_pregate.py`, `archive_consolidation.py`,
+`unit_ledger.py`). They read through a read-only session and a role that cannot write. A role that
 could write is refused by name, and the refusal names what gives it the
 write and the role that holds it. It is read for the login itself (a
 `role` named in the URL's options or by `ALTER ROLE … SET role` does not

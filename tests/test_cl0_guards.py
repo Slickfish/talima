@@ -195,6 +195,11 @@ ANSWERED_STORE_READS = {
     ("backend/learn/questions.py", "eligible", "store.all"):
         "the claims that may be asked about: live rows that are no substrate row; shown to a person, fitted on by "
         "nothing",
+    # UF-1 — the questions put and not answered, given to a person again.
+    ("backend/learn/questions.py", "still_open", "store.get_by_id"):
+        "the row of a claim this process has asked about, so that the question can be shown again; no label",
+    ("backend/learn/questions.py", "still_open", "lineage.injection_counts"):
+        "how many records rest on each claim, as `eligible` tells it beside a question; no label, no training data",
     ("scripts/cl_loop_measure.py", "measure", "live.services.lineage.get"):
         "the establish's own reading: each rig turn's record, to count what was injected and cited; a measurement "
         "printed for a person, fitted on by nothing",
@@ -208,6 +213,9 @@ ANSWERED_READERS = {
     (LEDGER, "verify_labels"): "the verifier: every label's claim must be a row of the store",
     ("backend/kb/injection.py", "apply"): "the render: an extraction claim a person confirmed is shown as a claim",
     ("backend/learn/evidence.py", "evidence_for"): "the counts shown to a person: every label of the claims asked",
+    ("scripts/store_hygiene_report.py", "report"): "UF-4: how many claims read out of answers no confirmed act stands "
+                                                   "behind, counted for a person; no label leaves it",
+    ("scripts/store_hygiene_report.py", "_told"): "UF-4: it prints what report() counts",
     (HARNESS, "evaluate"): "the harness: the one reader of the held-out set",
     (HARNESS, "main"): "the harness's entry: it calls evaluate",
 }

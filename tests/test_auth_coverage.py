@@ -402,7 +402,7 @@ GATED_READ_PREFIXES = ("/lineage", "/belief", "/governance", "/kb/as-of", "/whoa
 # answers with it. Together with the prefixes, exactly the gated GETs.
 STORE_CONTENT_READS = ("/events/recent", "/graph/snapshot", "/memory/column", "/curiosity/recent",
                        "/kb/index/pending", "/kb/dedup/pending", "/search/pending", "/kb/trails", "/cortex/stats",
-                       "/kairos/status", "/chain/status")
+                       "/kairos/status", "/chain/status", "/outcome/questions")
 # The documents that state the posture. Each must carry the claim in one
 # sentence that names every prefix, and none may state it without them.
 SECURITY_DOCUMENTS = ("SECURITY.md", "THREAT_MODEL.md", ".env.example")
@@ -482,12 +482,14 @@ def posture_violations(text: str) -> list[str]:
 def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(app_and_token):
     """Derived from the router by the dependency, never by a path list: the
     gated GETs are exactly the routes under the prefixes and the
-    store-content reads, in both directions, and there are thirty-two of
+    store-content reads, in both directions, and there are thirty-five of
     them (A-2's eleven, W4's /whoami, W6's /work-units/events, W8's
     /lineage/{lineage_id}/proof, W9's /lineage/{lineage_id}/credential and
     /commitments/{id}/receipt, W10b's /actions/{action_id}, W16 part 4b's
     eleven, part 5b's /governance/revocations, CL-3's /governance/components,
-    and UI-1's /lineage/{lineage_id}/request and /lineage/search)."""
+    UI-1's /lineage/{lineage_id}/request and /lineage/search, UF-1's
+    /lineage/{lineage_id}/answer and /outcome/questions, and UF-2's
+    /work-units/ledger)."""
     app, _ = app_and_token
     gets = derive_gets(app)
     gated = sorted(p for p, g in gets.items() if g)
@@ -500,15 +502,16 @@ def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(
     absent = [p for p in STORE_CONTENT_READS if p not in gets]   # non-vacuity, per read
     assert not absent, f"store-content reads that are no GET route: {absent}"
     # The count beside the set rule: THREAT_MODEL.md, SECURITY.md and
-    # .env.example say "thirty-two gated reads" (eleven until W4's /whoami, twelve
+    # .env.example say "thirty-five gated reads" (eleven until W4's /whoami, twelve
     # until W6's /work-units/events, thirteen until W8's proof, fourteen until
     # W9's credential, fifteen until its commitment receipt, sixteen until
     # W10b's action receipt, seventeen until W16 part 4b's eleven, twenty-eight
     # until part 5b's /governance/revocations, twenty-nine until CL-3's
     # /governance/components, thirty until UI-1's kept request and record
-    # search), so a thirty-third moves this line and those sentences in the
-    # same commit.
-    assert len(gated) == 32, gated
+    # search, thirty-two until UF-1's answer and open questions,
+    # thirty-four until UF-2's ledger), so a thirty-sixth moves this line and
+    # those sentences in the same commit.
+    assert len(gated) == 35, gated
 
 
 @pytest.mark.parametrize("name", SECURITY_DOCUMENTS)
@@ -579,8 +582,8 @@ def test_companion_a_sentence_claiming_every_get_is_open_is_named():
                  "# /kb/as-of, /work-units, /commitments and /actions, and /whoami, and the\n"
                  "# reads that return store content (/events/recent, /graph/snapshot,\n"
                  "# /memory/column, /curiosity/recent, /kb/index/pending, /kb/dedup/pending,\n"
-                 "# /search/pending, /kb/trails, /cortex/stats, /kairos/status and\n"
-                 "# /chain/status) need the token; every other\n"
+                 "# /search/pending, /kb/trails, /cortex/stats, /kairos/status,\n"
+                 "# /chain/status and /outcome/questions) need the token; every other\n"
                  "# GET is open under the localhost posture.\n")
     assert posture_sentences(compliant), "the base states no posture: the plants below would prove nothing"
     assert not posture_violations(compliant), posture_violations(compliant)
@@ -591,7 +594,7 @@ def test_companion_a_sentence_claiming_every_get_is_open_is_named():
     three = ("The evidence reads under /lineage, /belief, /governance, /work-units, /commitments and /actions, "
              "and /whoami, need the token; so do /events/recent, /graph/snapshot, /memory/column, "
              "/curiosity/recent, /kb/index/pending, /kb/dedup/pending, /search/pending, /kb/trails, "
-             "/cortex/stats, /kairos/status and /chain/status; every other GET is open.")
+             "/cortex/stats, /kairos/status, /chain/status and /outcome/questions; every other GET is open.")
     missing = [p for p in GATED_READ_PREFIXES + STORE_CONTENT_READS if p not in three]
     assert missing == ["/kb/as-of"]
     assert posture_violations(compliant + "\n\n" + three + "\n") == [f"{three!r} does not name {missing}"]

@@ -4,10 +4,11 @@ NEXUS never aggregates by person. A surface that returns per-person rows
 declares that it does, in its payload, in docs/CONTRACTS.md, and in its ratchet
 classification. Two guards, both DERIVED:
 
-  T9   no exposed surface groups, counts, ranks or orders by a person
-       field — in SQL-string form and in Python form, by AST over every
-       route endpoint plus, one call level deep, the service methods and
-       module functions it calls;
+  T9   nothing in the backend groups, counts, ranks or orders by a person
+       field — in SQL-string form and in Python form, by AST over EVERY
+       module of it, read whole, whether or not a route reaches the code —
+       except what authority surfaces alone lead to (`Mentions`). Until
+       UF-1 it read each route's endpoint and one call level under it;
   T10  every exposed read whose response carries a person field carries
        all three declarations — found by CALLING every GET route on a
        populated fixture and walking the JSON for a population member,
@@ -29,7 +30,16 @@ never mentions — in SQL (T9c), in Python (T9d), and as an undeclared
 per-person route (T10c); T9e derives the planted name from the companions
 and asserts it occurs nowhere else in this file.
 
-What T9 proves is *not computed here*. It does not prove *not derivable*:
+T9 READS FORMS, AND PROVES NOTHING OF A FORM IT DOES NOT KNOW. Those it
+knows are the ones planted below, and no more is claimed. Some that it is
+known not to see are planted too: a member read through more than one name;
+a field whose name is put together at run time; a field, or a key, handed
+to a function that counts by whatever it is given; a function that gives a
+place in a table or a test; an order that a class gives its own objects;
+rows passed over by hand; a statement whose list of parts is added to; and
+a library's call that is no form.
+
+What T9 shows is *not computed here*. It does not show *not derivable*:
 a consumer can group the recall's rows in one line. That is why the
 declaration exists.
 """
@@ -37,13 +47,16 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import functools
 import inspect
 import os
 import re
 import sqlite3
 import tempfile
 import textwrap
+from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -160,182 +173,319 @@ def person_field_population(schema_columns=None, request_fields=None) -> set[str
 
 
 # ---------------------------------------------------------------------------
-# the surfaces, derived — T9's static population
+# T9's static population — the whole backend, read (UF-1)
 # ---------------------------------------------------------------------------
 
-def _backend_defs() -> tuple[dict[str, dict[str, ast.AST]], dict[str, list[ast.AST]]]:
-    """(class -> method -> node, module-level function name -> nodes) over
-    the tracked backend."""
-    methods: dict[str, dict[str, ast.AST]] = {}
-    functions: dict[str, list[ast.AST]] = {}
-    for f in tracked_backend():
-        tree = ast.parse(Path(f).read_text(encoding="utf-8"))
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                functions.setdefault(node.name, []).append(node)
-            elif isinstance(node, ast.ClassDef):
-                for m in node.body:
-                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        methods.setdefault(node.name, {})[m.name] = m
-    return methods, functions
+FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
+COMPREHENSION = (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)
 
 
-def _service_classes() -> dict[str, str]:
-    """NexusServices attribute -> class name, from the dataclass's own
-    annotations (the string's last identifier, so `"WorkUnitStore | None"`
-    reads WorkUnitStore)."""
-    from backend.server import NexusServices
-    out = {}
-    for f in dataclasses.fields(NexusServices):
-        t = f.type if isinstance(f.type, str) else getattr(f.type, "__name__", str(f.type))
-        ids = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", t)
-        ids = [i for i in ids if i not in ("None", "Optional", "list", "dict", "tuple", "set")]
-        if ids:
-            out[f.name] = ids[0]
-    return out
+@functools.lru_cache(maxsize=1)
+def _backend() -> dict[str, ast.Module]:
+    parts = {f: f.relative_to(ROOT).with_suffix("").parts for f in map(Path, tracked_backend())}
+    return {".".join(name[:-1] if name[-1] == "__init__" else name): ast.parse(f.read_text(encoding="utf-8")) for f, name in parts.items()}
+
+
+def backend_files() -> dict[str, ast.Module]:
+    """{dotted name: its parsed source} over the tracked backend: a new dict each time, and the same trees."""
+    return dict(_backend())
 
 
 def _fn_ast(fn) -> ast.AST:
     return ast.parse(textwrap.dedent(inspect.getsource(fn))).body[0]
 
 
-def _callees(node: ast.AST, methods, functions, service_classes) -> list[tuple[str, ast.AST]]:
-    """One call level deep: `services.<attr>.<m>(…)` (or via a local name
-    bound to `services.<attr>`) resolves to that service class's method;
-    a bare `f(…)` resolves to module-level functions named f."""
-    bound: dict[str, str] = {}
-    for n in ast.walk(node):
-        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
-                and isinstance(n.value, ast.Attribute) and isinstance(n.value.value, ast.Name) \
-                and n.value.value.id == "services" and n.value.attr in service_classes:
-            bound[n.targets[0].id] = service_classes[n.value.attr]
-    out = []
-    for n in ast.walk(node):
-        if not isinstance(n, ast.Call):
-            continue
-        f = n.func
-        if isinstance(f, ast.Name):
-            out += [(f.id, d) for d in functions.get(f.id, [])]
-        elif isinstance(f, ast.Attribute):
-            cls = None
-            v = f.value
-            if isinstance(v, ast.Attribute) and isinstance(v.value, ast.Name) and v.value.id == "services":
-                cls = service_classes.get(v.attr)
-            elif isinstance(v, ast.Name) and v.id in bound:
-                cls = bound[v.id]
-            if cls and f.attr in methods.get(cls, {}):
-                out.append((f.attr, methods[cls][f.attr]))
-    return out
+def _name(node: ast.AST) -> "str | None":
+    """`x` of `x` and of `a.b.x`: what is asked for, whatever it is asked of."""
+    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
 
 
-def exposed_surfaces(app) -> list[tuple[str, str, ast.AST]]:
-    """(surface, function name, AST): every route endpoint, its one-level
-    callees resolved as above, and every backend function whose name
-    contains `export` (none today; the derivation is what would find one)."""
-    methods, functions = _backend_defs()
-    service_classes = _service_classes()
-    out = []
-    for route in app.routes:
-        path = getattr(route, "path", None)
-        endpoint = getattr(route, "endpoint", None)
-        if not path or endpoint is None or path.startswith(("/docs", "/redoc", "/openapi")):
-            continue
-        try:
-            node = _fn_ast(endpoint)
-        except (OSError, TypeError):
-            continue
-        out.append((path, endpoint.__name__, node))
-        for name, callee in _callees(node, methods, functions, service_classes):
-            out.append((path, name, callee))
-    for name, defs in functions.items():
-        if "export" in name.lower():
-            out += [(f"export:{name}", name, d) for d in defs]
-    return out
+class Names:
+    """What a name can stand for where it is used: what its own function gives it anywhere, or one around that, a
+    parameter's own value among it; and by the name alone, so it does not matter how it came there, what any module gives
+    it outside a function, or to an attribute of that name; for a function, what it gives back. A thing has the names that
+    imports give it too."""
+
+    def __init__(self, files: "dict[str, ast.Module]"):
+        self.around: dict[int, tuple] = {}                       # a node: the functions it stands in
+        self.within: dict[tuple, list] = {}                      # (a function, a name): what it gives it
+        self.outside: dict[str, list] = {}
+        self.returns: dict[str, list] = {}
+        self.imported: dict[str, set] = {}                       # another name: the thing's own, wherever it is given
+        for tree in files.values():
+            todo = [(tree, ())]
+            while todo:
+                n, around = todo.pop()
+                self.around[id(n)] = around
+                here = (*around, id(n)) if isinstance(n, FUNCTION) else around
+                todo += [(child, here) for child in ast.iter_child_nodes(n)]
+                if isinstance(n, FUNCTION):
+                    shared = {name for x in ast.walk(n) if isinstance(x, ast.Global) for name in x.names}
+                    self.within.update({(id(n), name): self.outside.setdefault(name, []) for name in shared})
+                    self.returns.setdefault(n.name, []).extend(r.value for r in ast.walk(n) if isinstance(r, ast.Return) and r.value is not None)
+                    placed, a = [*n.args.posonlyargs, *n.args.args], n.args
+                    for arg, value in [*zip(placed[len(placed) - len(a.defaults):], a.defaults), *zip(a.kwonlyargs, a.kw_defaults)]:
+                        if value is not None:
+                            self.within.setdefault((id(n), arg.arg), []).append(value)
+                for a in n.names if isinstance(n, (ast.Import, ast.ImportFrom)) else ():
+                    if a.asname not in (None, a.name):
+                        self.imported.setdefault(a.asname, set()).add(a.name.split(".")[-1])
+                for name, value, attribute in self._given(n):
+                    to = self.outside.setdefault(name, []) if attribute or not around else self.within.setdefault((around[-1], name), [])
+                    to.append(value)
+
+    @staticmethod
+    def _given(n: ast.AST) -> list:
+        """[(a name, what this statement gives it, whether it is an attribute's)]; a loop gives its names what it goes
+        over, and `x += y` gives `x + y`."""
+        pairs = []
+        if isinstance(n, ast.Assign):
+            pairs = [(to, n.value) for to in n.targets]
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+            pairs = [(n.target, n.value)]
+        elif isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add):
+            pairs = [(n.target, ast.BinOp(left=n.target, op=ast.Add(), right=n.value))]
+        elif isinstance(n, (ast.For, ast.AsyncFor, ast.comprehension)):
+            pairs = [(n.target, n.iter)]
+        out = []
+        for to, value in pairs:
+            each = isinstance(to, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)) and len(to.elts) == len(value.elts)
+            for t, v in zip(to.elts, value.elts) if each else [(to, value)]:
+                out += [(_name(x), v, isinstance(x, ast.Attribute)) for x in (t.elts if isinstance(t, (ast.Tuple, ast.List)) else [t]) if _name(x)]
+        return out
+
+    def of(self, node: ast.AST, around: tuple, functions: bool = True) -> list:
+        out = []
+        for name in {_name(node), *self.imported.get(_name(node), ())}:
+            for function in around if isinstance(node, ast.Name) else ():
+                out += self.within.get((function, name), [])
+            out += [*self.outside.get(name, []), *(self.returns.get(name, []) if functions else [])]
+        return list({id(x): x for x in out}.values())
 
 
 # ---------------------------------------------------------------------------
 # the detector — SQL form and Python form
 # ---------------------------------------------------------------------------
 
-def _member_in_expr(node: ast.AST, population: set[str], bound: dict[str, ast.AST]) -> str | None:
-    """The member named by `node`: a subscript `x["m"]`, an attribute `x.m`,
-    or a name bound in the same function to either (one hop)."""
-    for n in ast.walk(node):
-        if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant) and n.slice.value in population:
-            return n.slice.value
-        if isinstance(n, ast.Attribute) and n.attr in population:
-            return n.attr
-        if isinstance(n, ast.Name) and n.id in bound:
-            hit = _member_in_expr(bound[n.id], population, {})
-            if hit:
-                return hit
-    return None
+READS_BY_NAME = ("get", "getattr", "itemgetter", "attrgetter", "pop")
+KEYED = ("sorted", "sort", "max", "min", "groupby", "nlargest", "nsmallest")
+GATHERS = ("Counter", "groupby", "defaultdict")
+ONE_OF_EACH = ("set", "frozenset", "dict", "fromkeys", "update")
+_CLAUSES = ("GROUP BY", "ORDER BY", "PARTITION BY")
+_ADDS_UP = re.compile(r"\b(?:COUNT|SUM|TOTAL|AVG|MIN|MAX|GROUP_CONCAT|STRING_AGG|ARRAY_AGG)\s*\(|\bDISTINCT\b", re.I)
+DEEP = 3                                                         # names a text is put together through
+
+
+def _parts(text: str) -> list[str]:
+    """`text` cut at its commas, but not at those inside brackets; it ends where a bracket it did not open closes."""
+    depth, out = 0, [""]
+    for char in text:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            break
+        if char == "," and not depth:
+            out.append("")
+        else:
+            out[-1] += char
+    return out
 
 
 def _sql_hits(text: str, population: set[str]) -> list[tuple[str, str]]:
-    hits = []
-    for kw in ("GROUP BY", "ORDER BY"):
-        for m in re.finditer(kw + r"\s+([^;]*)", text, re.I):
-            for member in population:
-                if re.search(rf"\b{re.escape(member)}\b", m.group(1)):
-                    hits.append((kw.lower().replace(" ", "_"), member))
-    for m in re.finditer(r"COUNT\s*\(([^)]*)\)", text, re.I):
-        for member in population:
-            if re.search(rf"\b{re.escape(member)}\b", m.group(1)):
-                hits.append(("count", member))
+    """A member grouped, ordered or partitioned by: by its own name, or by the place or the other name that a select list
+    of the statement gives it (`GROUP BY 1`, `SELECT … AS who … GROUP BY who`). And a statement that adds rows up, or
+    takes them once each, and names a member anywhere: in its list, its WHERE, its ON or its FILTER."""
+    within = lambda part: [m for m in population if re.search(rf"\b{re.escape(m)}\b", part)]      # noqa: E731
+    clauses = [(clause.lower().replace(" ", "_"), m.group(1)) for clause in _CLAUSES
+               for m in re.finditer(clause + r"\s+(.*?)(?=\b(?:GROUP|ORDER|PARTITION) BY\b|\bLIMIT\b|\bHAVING\b|;|$)", text, re.I | re.S)]
+    hits = [(form, member) for form, by in clauses for member in within(by)]
+    if re.search(r"\bSELECT\b", text, re.I) and _ADDS_UP.search(text):
+        hits += [("adds_up", member) for member in within(text)]
+    for m in re.finditer(r"\bSELECT\b(.*?)\bFROM\b", text, re.I | re.S):
+        for place, item in enumerate(_parts(m.group(1)), 1):
+            other = re.search(r"(?:\s|\))(?:AS\s+)?[\"`\[]?(\w+)[\"`\]]?\s*$", item, re.I)
+            hits += [(form, member) for member in within(item) for form, by in clauses
+                     if other and re.search(rf"\b{re.escape(other.group(1))}\b", by) or any((part.split() or [""])[0].rstrip(")") == str(place) for part in _parts(by))]
     return hits
 
 
-def detect_person_aggregation(node: ast.AST, population: set[str]) -> list[dict]:
-    """Every grouping, counting, ranking or ordering over a population member
-    in one function: SQL string constants and Python forms."""
-    hits: list[dict] = []
-    bound: dict[str, ast.AST] = {}
-    for n in ast.walk(node):
-        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-            bound[n.targets[0].id] = n.value
-    for n in ast.walk(node):
-        if isinstance(n, ast.Constant) and isinstance(n.value, str):
-            for form, member in _sql_hits(n.value, population):
-                hits.append({"form": f"sql:{form}", "member": member, "line": n.lineno})
-        elif isinstance(n, ast.Call):
-            name = getattr(n.func, "id", None) or getattr(n.func, "attr", None)
-            if name in ("Counter", "groupby", "defaultdict"):
-                for arg in n.args:
-                    m = _member_in_expr(arg, population, bound)
-                    if m:
-                        hits.append({"form": f"py:{name}", "member": m, "line": n.lineno})
-            if name in ("sorted", "max", "min"):
-                for kw in n.keywords:
-                    if kw.arg == "key":
-                        m = _member_in_expr(kw.value, population, bound)
-                        if m:
-                            hits.append({"form": f"py:{name}(key=)", "member": m, "line": n.lineno})
+def detect_person_aggregation(tree: ast.AST, population: set[str], names: "Names | None" = None) -> list[dict]:
+    """The groupings, counts and orders over a population member in this code that it knows. WHAT IT NAMES IS WHAT THE
+    PLANTS BELOW HOLD (`_IN_PYTHON`, and the two tests of statements), and nothing is claimed of a way to write one that
+    no plant has: this reads forms, and proves nothing.
+
+    A member is read by its name in a subscript, an attribute or a call that takes it by name, and through one name that
+    stands for that (`Names`). It is counted or ordered by in a statement, as the key of a sort or a grouping, in what a
+    collection is made of, as what picks a place in a table, or in the test that picks one person's rows."""
+    names = names or Names({"": tree})
+    around: tuple = ()                                           # the functions what is being read stands in
+
+    def called(node: ast.AST) -> "str | None":
+        """The member that `node` is the name of: its text, or a constant's that stands for it."""
+        given = [node, *names.of(node, around, functions=False)] if _name(node) else [node]
+        return next((x.value for x in given if isinstance(x, ast.Constant) and isinstance(x.value, str) and x.value in population), None)
+
+    def reads(node: ast.AST, functions: bool = False, through: int = 1) -> "str | None":
+        for n in ast.walk(node):
+            asked = n.args if isinstance(n, ast.Call) and _name(n.func) in READS_BY_NAME else [n.slice] if isinstance(n, ast.Subscript) else []
+            member = next(filter(None, map(called, asked)), None)
+            if member:
+                return member
+            if isinstance(n, ast.Attribute) and n.attr in population:
+                return n.attr
+            for given in names.of(n, around, functions) if through and _name(n) else ():
+                member = reads(given, through=0)
+                if member:
+                    return member
+        return None
+
+    def text_of(node: ast.AST, deep: int = DEEP) -> str:
+        """The text a string expression makes, as far as it can be read: its parts, and what the names in it stand for."""
+        if isinstance(node, ast.Constant):
+            return node.value if isinstance(node.value, str) else " ? "
+        if isinstance(node, ast.JoinedStr):
+            return "".join(text_of(v.value if isinstance(v, ast.FormattedValue) else v, deep) for v in node.values)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return text_of(node.left, deep) + text_of(node.right, deep)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+            text, right = text_of(node.left, deep), node.right
+            parts = right.elts if isinstance(right, ast.Tuple) else right.values if isinstance(right, ast.Dict) else [right]
+        elif isinstance(node, ast.Call) and _name(node.func) == "format" and isinstance(node.func, ast.Attribute):
+            text, parts = text_of(node.func.value, deep), [*node.args, *(k.value for k in node.keywords)]
+        elif isinstance(node, ast.Call) and _name(node.func) == "join" and node.args:
+            return text_of(node.args[0], deep)
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            return " ".join(text_of(x, deep) for x in node.elts)
+        elif isinstance(node, (ast.ListComp, ast.GeneratorExp)):
+            return text_of(node.elt, deep)
+        else:
+            asked = node.func if isinstance(node, ast.Call) else node
+            return " ".join(text_of(given, deep - 1) for given in names.of(asked, around, isinstance(node, ast.Call))) or " ? " if deep and _name(asked) else " ? "
+        given = [text_of(part, deep) for part in parts]
+        places = re.compile(r"%\(\w+\)s|%s|\{[^{}]*\}")
+        if len(places.findall(text)) == len(given) and not re.search(r"%\(|\{\w", text):
+            return places.sub(lambda _m, left=iter(given): next(left), text)
+        return places.sub(lambda _m: " , ".join(given), text)                      # a place with a name is any of them
+
+    hits: dict = {}
+
+    def hit(form: str, member: "str | None", node: ast.AST) -> None:
+        if member:
+            hits.setdefault((form, member, node.lineno), {"form": form, "member": member, "line": node.lineno})
+    inside = {id(x) for n in ast.walk(tree) if isinstance(n, (ast.JoinedStr, ast.BinOp)) for x in ast.walk(n) if x is not n}
+    for n in ast.walk(tree):
+        around = names.around.get(id(n), ())
+        if id(n) not in inside and (isinstance(n, (ast.JoinedStr, ast.BinOp)) or isinstance(n, ast.Constant) and isinstance(n.value, str)
+                                    or isinstance(n, ast.Call) and _name(n.func) in ("format", "join")):
+            for form, member in _sql_hits(text_of(n), population):
+                hit(f"sql:{form}", member, n)
+        if isinstance(n, ast.AugAssign) and isinstance(n.op, ast.Add) and _name(n.target):
+            for form, member in _sql_hits(text_of(n.target), population):
+                hit(f"sql:{form}", member, n)
+        if isinstance(n, ast.Call):
+            name, given = _name(n.func), [*n.args, *(k.value for k in n.keywords if k.arg != "key")]
+            keys = [*(k.value for k in n.keywords if k.arg == "key"), *(a for a in n.args if isinstance(a, ast.Lambda)), *(n.args[2:] if name in ("nlargest", "nsmallest") else ())]
+            for part in keys if name in KEYED else ():
+                hit(f"py:{name}(key=)", reads(part, functions=True), n)
+            for arg in given if name in GATHERS else ():
+                hit(f"py:{name}", reads(arg, functions=True), n)
+            given += [n.func.value] if name == "sort" and isinstance(n.func, ast.Attribute) else []
+            for arg in given if name in ONE_OF_EACH or name in KEYED and not keys else ():          # with a key, it is by that
+                for made, through in [(arg, 1), *((x, 0) for x in (names.of(arg, around) if _name(arg) else ()))]:
+                    for each in ([made.key] if isinstance(made, ast.DictComp) else [made.elt] if isinstance(made, COMPREHENSION) else
+                                 made.args[:1] if isinstance(made, ast.Call) and _name(made.func) == "map" else
+                                 [key for key in made.keys if key is not None] if isinstance(made, ast.Dict) else ()):
+                        hit(f"py:{name}", reads(each, functions=True, through=through), n)
+            for test in (x for x in ast.walk(n.args[0]) if isinstance(x, ast.Compare)) if name == "filter" and n.args else ():
+                hit("py:picked for one", reads(test), test)
             if name == "setdefault" and n.args:
-                m = _member_in_expr(n.args[0], population, bound)
-                if m:
-                    hits.append({"form": "py:dict.setdefault", "member": m, "line": n.lineno})
-        elif isinstance(n, (ast.Assign, ast.AugAssign)):
-            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
-            for t in targets:
-                if isinstance(t, ast.Subscript):
-                    m = _member_in_expr(t.slice, population, bound)
-                    if m:
-                        hits.append({"form": "py:dict[member] =", "member": m, "line": n.lineno})
+                hit("py:dict.setdefault", reads(n.args[0]), n)
+        elif isinstance(n, ast.Subscript) and not isinstance(n.slice, ast.Constant):
+            hit("py:dict[member]", reads(n.slice), n)
         elif isinstance(n, (ast.DictComp, ast.SetComp)):
-            m = _member_in_expr(n.key if isinstance(n, ast.DictComp) else n.elt, population, bound)
-            if m:
-                hits.append({"form": "py:comprehension-key", "member": m, "line": n.lineno})
-    return hits
+            hit("py:comprehension-key", reads(n.key if isinstance(n, ast.DictComp) else n.elt, functions=True), n)
+        by_hand = isinstance(n, ast.If) and any(
+            isinstance(x, ast.AugAssign) or isinstance(x, ast.Call) and _name(x.func) in ("append", "add", "extend", "insert")
+            or isinstance(x, ast.Assign) and isinstance(x.value, ast.BinOp) and {_name(y) for y in ast.walk(x.value)} & {_name(to) for to in x.targets} - {None}
+            for x in ast.walk(n))
+        for part in [n.test] if by_hand else getattr(n, "ifs", []):
+            hit("py:picked for one", reads(part, through=0), part)
+            for test in (x for x in ast.walk(part) if isinstance(x, ast.Compare)) if not by_hand else ():
+                hit("py:picked for one", reads(test), test)
+    return list(hits.values())
 
 
-def person_aggregation_hits(app, population=None) -> list[dict]:
+# ---------------------------------------------------------------------------
+# who names a function: the one thing an authority surface's aggregate is allowed by
+# ---------------------------------------------------------------------------
+
+class Mentions:
+    """Who names a function, by the name alone and whatever it stands for there, so rather too many than too few: every
+    function whose own code holds the name, as a name, an attribute, an import or a text of that name; and for code
+    outside a function, the module. A name that two functions have says nothing of which one is meant."""
+
+    def __init__(self, files: "dict[str, ast.Module]"):
+        self.by: dict[str, set] = {}
+        self.at: dict[str, list] = {}
+        self.defined: Counter = Counter()
+        for module, tree in files.items():
+            spans = [(n.lineno, n.end_lineno, n.name) for n in ast.walk(tree) if isinstance(n, FUNCTION)]
+            self.at[module] = sorted(spans, key=lambda s: s[1] - s[0])
+            self.defined.update(name for _first, _last, name in spans)
+            for n in ast.walk(tree):
+                said = [_name(n)] if _name(n) else [a.name for a in n.names] if isinstance(n, (ast.Import, ast.ImportFrom)) else \
+                    [n.value] if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.isidentifier() else []
+                for name in said:
+                    self.by.setdefault(name, set()).add((module, self.function(module, n.lineno)))
+
+    def function(self, module: str, line: int) -> str:
+        """The innermost function a line stands in, or "" outside any."""
+        return next((name for first, last, name in self.at[module] if first <= line <= last), "")
+
+    def ends(self, module: str, function: str, endpoints: "set[tuple[str, str]]") -> "set[tuple[str, str]]":
+        """Everything that names it, and that names what names it, to the end: every route's endpoint on the way, itself
+        among them; those that nothing names in their turn; and every name on the way that is not one function's."""
+        seen, todo, ends = {function}, [function], {(module, function)} & endpoints
+        while todo:
+            for module, by in self.by.get(todo.pop(), set()):
+                if (module, by) in endpoints:
+                    ends.add((module, by))
+                if not by or not self.by.get(by, set()) - {(module, by)}:
+                    ends.add((module, by))
+                elif by not in seen:
+                    seen.add(by)
+                    todo.append(by)
+        return ends | {("", f"{name}, which is not one function") for name in seen if self.defined[name] != 1} or {("", function)}
+
+
+def person_aggregation_hits(app, population=None, files=None, only: "str | None" = None) -> list[dict]:
+    """Every hit in the whole backend (or in one module of it), whether or not a route reaches it: with the function it
+    stands in, the surfaces it ends in, and `allowed` where every one of them is an authority surface."""
     population = population if population is not None else person_field_population()
-    out = []
-    for surface, fname, node in exposed_surfaces(app):
-        for h in detect_person_aggregation(node, population):
-            out.append({"surface": surface, "function": fname, **h})
+    files = backend_files() if files is None else files
+    names, mentions, out = Names(files), Mentions(files), []
+    paths, authority = {}, authority_surfaces(app)
+    for r in app.routes:
+        if getattr(r, "endpoint", None) and getattr(r, "path", None):
+            paths.setdefault((r.endpoint.__module__, getattr(r.endpoint, "__name__", "")), set()).add(r.path)
+    for module in files if only is None else [only]:
+        for h in detect_person_aggregation(files[module], population, names):
+            function = mentions.function(module, h["line"])
+            ends = mentions.ends(module, function, set(paths)) if function else {(module, "")}
+            surfaces = sorted(path for at, by in ends for path in paths.get((at, by), {f"{at}: {by or 'its own code'}"}))
+            out.append({"module": module, "function": function, "surfaces": surfaces, "allowed": set(surfaces) <= authority, **h})
     return out
+
+
+def planted_hits(app, module: str, *edits: "tuple[str, str]", end: str = "") -> list[str]:
+    """The forms named in `module`, read as it would be after these edits, that are not allowed; none is there now."""
+    path = ROOT.joinpath(*module.split("."))
+    source = (path / "__init__.py" if path.is_dir() else path.with_suffix(".py")).read_text(encoding="utf-8")
+    assert [h for h in person_aggregation_hits(app, only=module) if not h["allowed"]] == [], module
+    for old, new in edits:
+        assert source.count(old) == 1, ("the plant has one place", old)
+        source = source.replace(old, new)
+    files = {**backend_files(), module: ast.parse(source + end)}
+    return sorted({h["form"] for h in person_aggregation_hits(app, files=files, only=module) if not h["allowed"]})
 
 
 # ---------------------------------------------------------------------------
@@ -441,21 +591,22 @@ def rig(tmp_path_factory):
 # ---------------------------------------------------------------------------
 
 def test_no_person_aggregation_on_exposed_surfaces(rig):
-    """No exposed surface groups, counts, ranks or orders by a person field; the fields are
-    derived, so a new one is covered without an edit here."""
+    """Nothing in the backend groups, counts, ranks or orders by a person field, but what authority
+    surfaces alone lead to; the fields and the files are derived, so a new one is covered without an
+    edit here."""
     _fx, _svc, client = rig
     population = person_field_population()
     print(f"\nT9 population ({len(population)}): {sorted(population)}")
     assert len(population) >= 5 and "accountable_identity" in population
-    surfaces = exposed_surfaces(client.app)
-    print(f"T9 surfaces walked: {len(surfaces)} (route endpoints plus one resolved call level)")
-    assert len(surfaces) > 40
+    files = backend_files()
+    functions = sum(isinstance(n, FUNCTION) for tree in files.values() for n in ast.walk(tree))
+    print(f"T9 read: {len(files)} modules, whole, {functions} functions among them")
+    assert len(files) == len({*tracked_backend()}) > 100 and functions > 1500, "every tracked file of the backend, by its own name"
     hits = person_aggregation_hits(client.app, population)
-    authority = authority_surfaces(client.app)
-    unexempt = [h for h in hits if h["surface"] not in authority]
-    print(f"T9 hits: {len(hits)}, on an authority surface: {len(hits) - len(unexempt)}: "
-          f"{[(h['surface'], h['function'], h['form'], h['member']) for h in hits]}")
-    assert not unexempt, f"person aggregation on a non-authority surface: {unexempt}"
+    unexempt = [h for h in hits if not h["allowed"]]
+    print(f"T9 hits: {len(hits)}, only authority surfaces lead to them: {len(hits) - len(unexempt)}: "
+          f"{[(h['module'], h['function'], h['form'], h['member'], h['surfaces']) for h in hits]}")
+    assert not unexempt, f"person aggregation that more than an authority surface leads to: {unexempt}"
     # The allowed direction: grouping by work unit passes.
     unit_route = ast.parse(textwrap.dedent("""
         async def by_unit(rows):
@@ -478,7 +629,7 @@ def test_authority_surfaces_are_derived(rig):
           f"routes on the router: {sorted(r.path for r in client.app.routes if getattr(r, 'endpoint', None) in on_router)}")
     assert len(authority) == 3 and all(p.startswith(router.prefix + "/") for p in authority)   # CL-3: the third
     assert authority <= set(PER_PERSON_ROWS)
-    on_authority = [h for h in person_aggregation_hits(client.app) if h["surface"] in authority]
+    on_authority = [h for h in person_aggregation_hits(client.app) if h["allowed"] and set(h["surfaces"]) <= authority]
     assert on_authority, "the budget report no longer aggregates per actor — the rule has nothing to allow"
     assert {h["member"] for h in on_authority} & {"actor_id", "actor_role", "actor_source"}
 
@@ -625,7 +776,7 @@ def test_planted_person_field_sql_is_named():
     """)).body[0]
     hits = detect_person_aggregation(route, pop)
     assert hits and all(h["member"] == col for h in hits), hits
-    assert {h["form"] for h in hits} == {"sql:group_by"}
+    assert {h["form"] for h in hits} == {"sql:group_by", "sql:adds_up"}
 
 
 def test_planted_person_field_python_is_named():
@@ -717,3 +868,187 @@ def test_undeclared_per_person_route_is_named():
     assert found == {"/reviews": {col}}
     decl = declarations_for(planted, "/reviews")
     assert not any(decl.values()), decl
+
+
+# ---------------------------------------------------------------------------
+# T9's forms and its limits, planted (UF-1): most of them went unnamed when two of this run's verifiers planted them
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("statement, forms", [
+    ("SELECT r.accountable_identity, r.ts FROM lineage_records r GROUP BY 1", ["GROUP BY"]),
+    ("SELECT r.ts, r.accountable_identity AS who FROM lineage_records r GROUP BY who ORDER BY ts", ["GROUP BY"]),
+    ("SELECT ts, accountable_identity AS who FROM lineage_records ORDER BY ts, who LIMIT 5", ["ORDER BY"]),
+    ("SELECT ROW_NUMBER() OVER (PARTITION BY r.accountable_identity) AS n FROM lineage_records r", ["PARTITION BY"]),
+    ("SELECT who FROM (SELECT accountable_identity AS who FROM lineage_records) AS w GROUP BY who", ["GROUP BY"]),
+    ("SELECT accountable_identity who FROM lineage_records GROUP BY who", ["GROUP BY"]),
+    ("SELECT CAST(SUM(CASE WHEN COALESCE(r.accountable_identity, '') = ? THEN 1 ELSE 0 END) AS INTEGER) FROM lineage_records r", ["ADDS UP"]),
+    ("SELECT COUNT(*) FROM lineage_records WHERE accountable_identity = ?", ["ADDS UP"]),
+    ("SELECT COUNT(*) FROM lineage_records WHERE lower(accountable_identity) = ?", ["ADDS UP"]),
+    ("SELECT COUNT(*) FROM lineage_records WHERE ? = accountable_identity", ["ADDS UP"]),
+    ("SELECT COUNT(*) FROM lineage_records r JOIN work_unit w ON w.closed_by = ?", ["ADDS UP"]),
+    ("SELECT COUNT(*) FILTER (WHERE accountable_identity = ?) FROM lineage_records", ["ADDS UP"]),
+    ("SELECT DISTINCT accountable_identity FROM lineage_records", ["ADDS UP"]),
+    ("SELECT ts, accountable_identity AS who FROM lineage_records ORDER BY lower(who)", ["ORDER BY"]),
+    ("SELECT accountable_identity AS \"who\", ts FROM lineage_records GROUP BY \"who\"", ["GROUP BY"]),
+    ("SELECT r.work_unit_id, r.accountable_identity FROM lineage_records r WHERE r.accountable_identity = ? ORDER BY 1", []),
+    ("SELECT r.work_unit_id AS unit, COUNT(*) FROM lineage_records r GROUP BY unit", []),
+], ids=["by its place", "by its other name", "ordered by its other name", "a window", "named inside another list", "its other name without AS",
+        "added up inside another call", "one person's rows", "their name in small letters", "the value first", "in a join", "in a filter",
+        "each person once", "its other name inside a call", "its other name in quotes", "a row that names one", "by unit"])
+def test_t9_a_statement_that_groups_orders_or_adds_up_by_a_person_is_named(statement, forms):
+    found = detect_person_aggregation(ast.parse(repr(statement)), person_field_population())
+    assert sorted({h["form"] for h in found}) == [f"sql:{form.lower().replace(' ', '_')}" for form in forms]
+
+
+_WHO = "row['accountable_identity']"
+_IN_PYTHON = {
+    "counted": (f"Counter({_WHO} for row in rows)", "Counter"),
+    "counted by its name in quotes": ("Counter(map(itemgetter('accountable_identity'), rows))", "Counter"),
+    "a list for each": (f"for row in rows:\n    who, at = {_WHO}, row['ts']\n    by[who].append(at)", "dict[member]"),
+    "a place made for each": ("by.setdefault(row.accountable_identity, []).append(row)", "dict.setdefault"),
+    "grouped": (f"for k, v in groupby(rows, key=lambda row: {_WHO}):\n    told(v)", "groupby(key=)"),
+    "a dict of them": (f"{{{_WHO}: row for row in rows}}", "comprehension-key"),
+    "each once, in a set": (f"len(set({_WHO} for row in rows))", "set"),
+    "each once, as keys": (f"dict.fromkeys({_WHO} for row in rows)", "fromkeys"),
+    "a count that is added to": (f"by.update({_WHO} for row in rows)", "update"),
+    "a key that reads it by name": ("rows.sort(key=lambda row: row.get('accountable_identity') or '')", "sort(key=)"),
+    "a key that is a function's name": (f"def whose(row):\n    return {_WHO}\nrows.sort(key=whose)", "sort(key=)"),
+    "a key that asks a helper": (f"def whose(row):\n    return {_WHO}\nrows.sort(key=lambda row: whose(row))", "sort(key=)"),
+    "a key that is a constant": ("WHOSE = itemgetter('accountable_identity')\ndef page(rows):\n    return sorted(rows, key=WHOSE)", "sorted(key=)"),
+    "a key that is a constant's lambda": (f"WHOSE = lambda row: {_WHO}\ndef page(rows):\n    return max(rows, key=WHOSE)", "max(key=)"),
+    "a key kept on a class": ("class Ways:\n    whose = itemgetter('accountable_identity')\nrows.sort(key=Ways.whose)", "sort(key=)"),
+    "a key kept on an object": ("def keep(self):\n    self.whose = itemgetter('accountable_identity')\ndef page(self, rows):\n    rows.sort(key=self.whose)", "sort(key=)"),
+    "one person's rows, counted": (f"n = sum(1 for row in rows if {_WHO} == who)", "picked for one"),
+    "one person's rows, listed and counted later": (f"mine = [row for row in rows if {_WHO} == who]\nn = len(mine)", "picked for one"),
+    "a count kept by hand": (f"for row in rows:\n    if {_WHO} == who:\n        n += 1", "picked for one"),
+    "each once, out of a list with a name": (f"def page(rows):\n    whose = [{_WHO} for row in rows]\n    return len(set(whose))", "set"),
+    "ordered, out of a list with a name": (f"def page(rows):\n    whose = [{_WHO} for row in rows]\n    return sorted(whose)", "sorted"),
+    "a dict made of pairs": (f"dict(({_WHO}, row) for row in rows)", "dict"),
+    "a key given by its place": (f"nlargest(5, rows, lambda row: {_WHO})", "nlargest(key=)"),
+    "a key a parameter has when none is given": ("def page(rows, by=itemgetter('accountable_identity')):\n    rows.sort(key=by)", "sort(key=)"),
+    "a key an import gives another name": ("from elsewhere import WHOSE as by\nWHOSE = itemgetter('accountable_identity')\nrows.sort(key=by)", "sort(key=)"),
+    "ordered, by a map": ("sorted(map(itemgetter('accountable_identity'), rows))", "sorted"),
+    "each once, by a map": ("set(map(itemgetter('accountable_identity'), rows))", "set"),
+    "a list with a name, put in order": (f"def page(rows):\n    whose = [{_WHO} for row in rows]\n    whose.sort()", "sort"),
+    "a count that a pair is added to": (f"for row in rows:\n    by.update({{{_WHO}: 1}})", "update"),
+    "a key that is a function's name, given by its place": (f"def whose(row):\n    return {_WHO}\nnlargest(5, rows, whose)", "nlargest(key=)"),
+    "a field whose name is a constant": ("WHO = 'accountable_identity'\ndef page(rows):\n    return Counter(row[WHO] for row in rows)", "Counter"),
+    "rows that name anybody, counted": (f"n = sum(1 for row in rows if {_WHO})", "picked for one"),
+    "a list kept by hand": (f"for row in rows:\n    if {_WHO} == who:\n        mine.append(row)", "picked for one"),
+    "a sum written out": (f"for row in rows:\n    if {_WHO} == who:\n        n = n + 1", "picked for one"),
+    "one person's rows, by a filter": (f"n = len(list(filter(lambda row: {_WHO} == who, rows)))", "picked for one"),
+    "a tuple a loop takes apart": (f"for who, at in (({_WHO}, row['ts']) for row in rows):\n    by[who] += 1", "dict[member]"),
+}
+
+
+@pytest.mark.parametrize("name", list(_IN_PYTHON))
+def test_t9_a_count_or_an_order_by_a_person_in_python_is_named(name):
+    code, form = _IN_PYTHON[name]
+    assert {h["form"] for h in detect_person_aggregation(ast.parse(code), person_field_population())} == {f"py:{form}"}
+    by_unit = code.replace("accountable_identity", "work_unit_id")
+    assert detect_person_aggregation(ast.parse(by_unit), person_field_population()) == [], "and the same by unit is not"
+
+
+@pytest.mark.parametrize("code, form", [
+    ("def page(conn):\n    sql = 'SELECT accountable_identity AS who, ts FROM lineage_records'\n    sql += ' GROUP BY who'\n    return conn.execute(sql)", "GROUP BY"),
+    ("def page(conn):\n    return conn.execute(f'SELECT 1 FROM lineage_records ORDER BY {WHOSE}')", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute('SELECT 1 FROM lineage_records ORDER BY %s' % elsewhere.WHOSE)", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute('SELECT 1 FROM lineage_records ORDER BY {}'.format(it))", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute('SELECT 1 FROM lineage_records ORDER BY ' + Ways.order)", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute('SELECT 1 FROM lineage_records ORDER BY ' + order_of(1))", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute('SELECT 1 FROM lineage_records ORDER BY %(by)s' % {'by': WHOSE})", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute('SELECT 1 FROM lineage_records ORDER BY {by}'.format(by=WHOSE))", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute('SELECT 1 FROM lineage_records ORDER BY {0}, ts'.format(WHOSE))", "ORDER BY"),
+    ("def page(conn):\n    return conn.execute(' '.join(['SELECT 1 FROM lineage_records', 'ORDER BY', WHOSE]))", "ORDER BY"),
+    ("def page(self):\n    self.sql = 'SELECT 1 FROM lineage_records'\n    self.sql += ' ORDER BY ' + WHOSE", "ORDER BY"),
+], ids=["added to", "a constant of another module", "through that module's name", "an import's other name", "a class's member", "a function's text",
+        "in a named place", "in a named place of format", "in a numbered one", "joined", "added to an attribute"])
+def test_t9_a_statement_put_together_from_names_is_read(code, form):
+    """The names are another module's, and nothing here says which: what a name stands for is found by the name alone."""
+    other = "WHOSE = 'accountable_identity'\n\n\nclass Ways:\n    order = 'accountable_identity'\n\n\ndef order_of(n):\n    return 'accountable_identity'\n"
+    here = ast.parse("from elsewhere import WHOSE as it\n" + code)
+    names = Names({"here": here, "elsewhere": ast.parse(other)})
+    assert {h["form"] for h in detect_person_aggregation(here, person_field_population(), names)} == {f"sql:{form.lower().replace(' ', '_')}"}
+
+
+_COUNTS = "Counter(row['accountable_identity'] for row in rows)"
+
+
+@pytest.mark.parametrize("module, edits, end", [
+    ("backend.learn.questions", [("sorted(self._offers, key=lambda o: o[0])", f"sorted(self._offers, key=lambda o: {_COUNTS})")], ""),
+    ("backend.memory.lineage", [("    def recall_index_coverage(self) -> dict:\n", f"    def recall_index_coverage(self) -> dict:\n        {_COUNTS}\n")], ""),
+    ("backend.one_level", [("def settle(services, entry: dict) -> dict:\n", f"def settle(services, entry: dict) -> dict:\n    {_COUNTS}\n")], ""),
+    ("backend.providers.factory", [("def default_provider() -> LLMProvider:\n", f"def default_provider() -> LLMProvider:\n    {_COUNTS}\n")], ""),
+    ("backend.providers", [], f"\n\ndef _whose(rows):\n    return {_COUNTS}\n"),
+    ("backend.mcp.mcp_server", [], f"\n\ndef whose(rows):\n    return {_COUNTS}\n"),
+    ("backend.traces", [], f"\n\nclass Held:\n    if READ_MAX:\n        def of_whom(self, rows):\n            return {_COUNTS}\n"),
+    ("backend.traces", [], f"\n\nWAYS = {{'whose': lambda rows: {_COUNTS}}}\n"),
+    ("backend.traces", [], f"\n\nclass Held:\n    whose, other = (lambda rows: {_COUNTS}), None\n"),
+], ids=["a service's method", "a store's method", "what records each frame", "what a package gives on", "a package's own file", "a tool's module",
+        "a method under an if", "a table of a module", "a class's member"])
+def test_t9_it_is_named_wherever_in_the_backend_it_stands(rig, module, edits, end):
+    """No route need reach it, and nothing here follows a call."""
+    assert "py:Counter" in planted_hits(rig[2].app, module, *edits, end=end)
+
+
+@pytest.mark.parametrize("module, end, allowed", [
+    ("backend.traces", "\n\ndef of_whom(recal):\n    return recal.budget_report()\n", False),
+    ("backend.traces", "\n\ndef governance_budget(recal):\n    return recal.budget_report()\n", False),
+    ("backend.mcp.mcp_server", "\n\ndef told(recal):\n    return getattr(recal, 'budget_report')()\n", False),
+    ("backend.traces", "\n\nWAYS = {'whose': RecalibrationStore.budget_report}\n", False),
+    ("backend.traces", "\n\nfrom backend.kb.recalibration import budget_report as told\n", False),
+    ("backend.traces", f"\n\ndef budget_report(rows):\n    return {_COUNTS}\n", False),
+    ("backend.traces", "\n\ndef of_units(recal):\n    return recal.adjustments()\n", True),
+], ids=["another function", "one with the endpoint's own name", "a tool, by its name in quotes", "a table", "an import under another name",
+        "a second function of its name", "one that names it not"])
+def test_t9_an_authority_surfaces_aggregate_that_anything_else_names_is_not_allowed(rig, module, end, allowed):
+    app = rig[2].app
+    (now,) = person_aggregation_hits(app, only="backend.kb.recalibration")
+    assert now["allowed"] and now["function"] == "budget_report" and len(now["surfaces"]) == 1, now
+    source = ROOT.joinpath(*module.split(".")).with_suffix(".py").read_text(encoding="utf-8")
+    files = {**backend_files(), module: ast.parse(source + end)}
+    (then,) = person_aggregation_hits(app, files=files, only="backend.kb.recalibration")
+    assert then["allowed"] is allowed, then
+    assert not any(h["allowed"] for h in person_aggregation_hits(app, files=files, only=module)), "and nothing planted beside it is"
+
+
+@pytest.mark.parametrize("route, allowed", [
+    ('    @app.get("/kb/stats-of-people")\n    async def kb_stats_of_people():\n        return services.recalibration.budget_report()\n\n', False),
+    ("", True),
+], ids=["an open route that the authority surface asks in its turn", "the authority surface's own endpoint"])
+def test_t9_every_route_that_leads_to_an_aggregate_must_be_an_authority_surface(rig, route, allowed):
+    """One that another names is a route all the same; and an aggregate may stand in an authority surface's own endpoint."""
+    app = rig[2].app
+    source = (ROOT / "backend" / "server.py").read_text(encoding="utf-8")
+    line = "        report = services.recalibration.budget_report()\n"
+    at = source.index(line)
+    source = source[:at] + ("        await kb_stats_of_people()\n" if route else f"        by = {_COUNTS}\n") + source[at:]
+    start = source.rindex("\n    @", 0, at) + 1
+    source = source[:start] + route + source[start:]
+    if route:
+        async def kb_stats_of_people():
+            return None
+        kb_stats_of_people.__module__ = "backend.server"
+        beside = SimpleNamespace(path="/kb/stats-of-people", endpoint=kb_stats_of_people)
+        app = SimpleNamespace(routes=[*app.routes, beside], state=app.state)
+    hits = person_aggregation_hits(app, files={**backend_files(), "backend.server": ast.parse(source)}, only="backend.kb.recalibration" if route else "backend.server")
+    assert hits and [h["allowed"] for h in hits] == [allowed] * len(hits), hits
+
+
+@pytest.mark.parametrize("code", [
+    f"for row in rows:\n    who = {_WHO}\n    same = who\n    by[same] += 1",
+    "Counter(row['accountable' + '_identity'] for row in rows)",
+    "def tally(rows, field):\n    return Counter(row[field] for row in rows)\ntally(rows, 'accountable_identity')",
+    f"def page(rows, by):\n    rows.sort(key=by)\npage(rows, lambda row: {_WHO})",
+    f"class Row(dict):\n    def __lt__(row, other):\n        return {_WHO} < other['accountable_identity']\nsorted(map(Row, rows))",
+    f"statistics.multimode({_WHO} for row in rows)",
+    f"def whose(row):\n    return {_WHO}\nfor row in rows:\n    by[whose(row)] += 1",
+    f"def whose(row):\n    return {_WHO}\nn = sum(1 for row in rows if whose(row) == who)",
+    f"for row in rows:\n    if {_WHO} != who:\n        continue\n    n += 1",
+    "where = ['ts > ?']\nwhere.append('accountable_identity = ?')\nconn.execute('SELECT COUNT(*) FROM lineage_records WHERE ' + ' AND '.join(where))",
+], ids=["through two names", "a name put together at run time", "a field handed to a function", "a key handed to one", "a class's own order",
+        "a call that is no form", "a helper that picks a place", "a helper in a test", "rows passed over by hand", "a statement's list added to"])
+def test_t9_what_the_guard_says_it_does_not_see_is_so(code):
+    """The limits that this file's head and docs/CONTRACTS.md state. One that is closed fails here, so that both are put
+    right with it."""
+    assert detect_person_aggregation(ast.parse(code), person_field_population()) == []

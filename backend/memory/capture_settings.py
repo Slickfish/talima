@@ -12,6 +12,7 @@ import os
 
 SEED_SETTING = "NEXUS_INFERENCE_SEED"
 KEEP_SETTING = "NEXUS_KEEP_REQUESTS"
+KEEP_ANSWERS_SETTING = "NEXUS_KEEP_ANSWERS"
 
 
 def seed_enabled() -> bool:
@@ -24,3 +25,10 @@ def keep_requests_enabled() -> bool:
     """`NEXUS_KEEP_REQUESTS=off` keeps no request bytes. On by default: a
     record whose request is not kept can never be re-run. Read at call time."""
     return os.environ.get(KEEP_SETTING, "on").strip().lower() != "off"
+
+
+def keep_answers_enabled() -> bool:
+    """UF-1 — `NEXUS_KEEP_ANSWERS=on` keeps the words of each answer beside its record, so that a person can read
+    what they review. Off by default, and any other value is off: an answer's words are kept by a decision and never
+    by a typing error. Read at call time."""
+    return os.environ.get(KEEP_ANSWERS_SETTING, "off").strip().lower() == "on"

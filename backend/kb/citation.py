@@ -168,6 +168,23 @@ def normalise(text: str) -> str:
     return _NON_WORD.sub(" ", (text or "").lower())
 
 
+def words(term: str) -> list[str]:
+    """A term's words, as this test reads them: `vo2_max` and `VO2-max` are both `vo2`, `max`."""
+    return normalise(term).split()
+
+
+def said(terms, *texts: str) -> set:
+    """UF-3 — which of `terms` stand as whole words in one of `texts`, each saying something (`informative`). The same test
+    as `is_cited` makes of a claim's two terms, for many terms at once: a term whose first word is nowhere is not looked for."""
+    hays = [(hay, set(hay.split())) for hay in map(normalise, texts)]
+    out = set()
+    for term in terms:
+        first = next(iter(words(term)), None)
+        if first is not None and any(first in there and _mentions(hay, term) for hay, there in hays) and informative(term):
+            out.add(term)
+    return out
+
+
 def is_cited(triple, response_text: str) -> bool:
     """True when the answer used this belief, on the conservative reading."""
     hay = normalise(response_text)

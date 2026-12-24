@@ -147,7 +147,8 @@ def test_the_split_crossing_state_is_pinned():
         f"the handle changed: +{set(d['handle_fields']) - (PINNED_CROSSING | HANDLE_CARRIED | HANDLE_KEYS)} "
         f"-{(PINNED_CROSSING | HANDLE_CARRIED | HANDLE_KEYS) - set(d['handle_fields'])}")
     assert set(d["model_output"]) == PINNED_MODEL_OUTPUT, d["model_output"]
-    assert set(d["reply_attrs"]) == {"structured.answer", "structured.answer_empty",
+    # UF-0 (UI-B69): `answer` -> `stated`, the answer as every consumer takes it: nothing where none was stated.
+    assert set(d["reply_attrs"]) == {"structured.stated", "structured.answer_empty",
                                      "structured.answer_empty_reason", "structured.recorded_reason",
                                      "structured.raw", "structured.reasoning"}
     assert "learning_declaration" not in d["handle_fields"]

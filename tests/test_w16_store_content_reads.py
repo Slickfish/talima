@@ -20,6 +20,8 @@ WHAT IS NOT HELD
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from tests._tracked import built_console_script
@@ -75,6 +77,8 @@ def planted(tmp_path_factory):
         # After the cycles, which rescan duplicates and lay trails over what they find.
         a, b = ({"id": n, "subject": MARKERS["dedup"], "relation": "contains", "object": "x"} for n in (1, 2))
         services.last_dedup_candidates = [DuplicateCandidate(a, b, 0.97, "a", "a near duplicate")]
+        asked = next(t for t in services.store.all() if t.subject == MARKERS["subject"])
+        services.kairos.label_asker.note(asked.id, time.time())                     # UF-1: a question nobody answered
         services.search_consents[f"{MARKERS['search']} latest news"] = object()
         services.trails.conn.execute(
             "INSERT INTO relation_trails (rel_a, rel_b, event_count, recurrence_count, last_counted_at, "

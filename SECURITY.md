@@ -80,10 +80,10 @@ commitment hides it from whoever sees a receipt or the chain, not from whoever r
 4. In token mode (the default), a GET needs the token or the console's session when it is an evidence read under
    `/lineage`, `/belief`, `/governance`, `/kb/as-of`, `/work-units`, `/commitments` or `/actions`, `/whoami`, or a
    read that returns store content, `/events/recent`, `/graph/snapshot`, `/memory/column`, `/curiosity/recent`,
-   `/kb/index/pending`, `/kb/dedup/pending`, `/search/pending`, `/kb/trails`, `/cortex/stats`, `/kairos/status` or
-   `/chain/status` (thirty-two gated reads: A-2, W4, W6, W8's proof, W9's credential and commitment receipt, W10b's
-   action receipt, W16's eleven and its key revocations, the learned components, and UI-1's kept request and record
-   search); every other GET is open under the localhost posture — see THREAT_MODEL.md before
+   `/kb/index/pending`, `/kb/dedup/pending`, `/search/pending`, `/kb/trails`, `/cortex/stats`, `/kairos/status`,
+   `/chain/status` or `/outcome/questions` (thirty-five gated reads: A-2, W4, W6, W8's proof, W9's credential and
+   commitment receipt, W10b's action receipt, W16's eleven and its key revocations, the learned components, UI-1's
+   kept request and record search, UF-1's answer and open questions, and UF-2's ledger); every other GET is open under the localhost posture — see THREAT_MODEL.md before
    changing the bind.
 5. Back up the stores (`scripts/backup.py`, then `scripts/restore_verify.py`: `docs/OPERATOR_RUNBOOK.md`); they are
    the system's memory and its audit record. Run the restore drill the runbook gives before you need it. A backup

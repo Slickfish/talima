@@ -294,6 +294,7 @@ FROZEN_IDENTIFIERS = {
     'NEXUS_INTERCEPT_OWNER': 'setting',
     'NEXUS_INTERCEPT_PROXY_HEADERS': 'setting',
     'NEXUS_INTERCEPT_UPSTREAM': 'setting',
+    'NEXUS_KEEP_ANSWERS': 'setting',
     'NEXUS_KEEP_REQUESTS': 'setting',
     'NEXUS_LEARNED_FIT': 'setting',    # CL-3: whether the idle cycle fits a candidate in memory (off by default)
     'NEXUS_LEARNED_RANKING': 'setting',    # CL-3: whether an installed scorer deals retrieval's order inside a tier and a class
@@ -459,6 +460,14 @@ FROZEN_IDENTIFIERS = {
     'sh deploy/postgres-init.sh (NEXUS_TESTERS=': 'message',
     'sha256:0801c63a1f9c7788': 'message',    # NEXUS keeps the exact text it sent to the model so a decision can be r
     'sha256:0c43b4c2953fb780': 'message',    # , where NEXUS serves. Stop NEXUS first: requests it sends while this r
+    '): run this as the account NEXUS runs as': 'message',
+    ' hours apart (NEXUS_RECURRENCE_THRESHOLD, NEXUS_REFRACTORY_HOURS), which takes ': 'message',
+    '; by your settings, where NEXUS ships with ': 'message',
+    ', the less of what NEXUS ships with and your settings ask': 'message',
+    'sha256:7e8bea9a9c227859': 'message',    # made over too few episodes: right only if NEXUS_RECURRENCE_THRESHOLD was lower then
+    'sha256:3f480e1ede305f9e': 'message',    # a crash left a write to finish beside the store: start NEXUS once
+    ", because NEXUS_LEARNING is not set (an MCP client's own folder is frozen where it is not)": 'message',
+    'sha256:0cdda9486c80e333': 'message',    # set NEXUS_LEARNING=frozen in .env and restart: nothing more is learned
     'sha256:0f9ca92f273bcbcf': 'message',    # NEXUS_LEARNING=live NEXUS_MCP_OWNER=intruder
     'sha256:1133b3f83a4181e9': 'message',    # python-dotenv is not installed, so .env is not loaded. Set NEXUS_API_T
     'sha256:188125be9c205f00': 'message',    # the request is addressed to a name that is not this instance's (its Host, or
@@ -556,7 +565,7 @@ FROZEN_IDENTIFIERS = {
     'sha256:8149c238f49bfc45': 'sql',    # () RETURNS trigger LANGUAGE plpgsql AS $nexus$ DECLARE mx bigint; nxt 
     'sha256:942a42ceff557e38': 'sql',    # () RETURNS trigger LANGUAGE plpgsql AS $nexus$ BEGIN IF NEW.rowid IS N
     'sha256:b77c336c22611ec9': 'sql',    # ; END IF; RETURN NEW; END $nexus$; CREATE OR REPLACE TRIGGER
-    'sha256:e888eaad8732eaad': 'sql',    # CREATE TABLE IF NOT EXISTS lineage_records ( lineage_id TEXT PRIMARY K
+    'sha256:4f0eb895923f8d6f': 'sql',    # CREATE TABLE IF NOT EXISTS lineage_records ( lineage_id TEXT PRIMARY K
     # schema: store_name
     'nexus_autoinc__': 'store_name',
     'nexus_lower': 'store_name',
@@ -898,6 +907,7 @@ FROZEN_SITES = {
     'backend/memory/capture_settings.py': (
         'NEXUS_INFERENCE_SEED',
         'NEXUS_KEEP_REQUESTS',
+        'NEXUS_KEEP_ANSWERS',
     ),
     'backend/memory/checkpoint.py': (
         'nexus_blob',
@@ -931,7 +941,7 @@ FROZEN_SITES = {
         'NexusArchiveChain | None',
     ),
     'backend/memory/lineage.py': (
-        'sha256:e888eaad8732eaad',
+        'sha256:4f0eb895923f8d6f',
         'sha256:a88fad8aa706ddbd',
         'sha256:f0f005812f7682d9',
         'sha256:0801c63a1f9c7788',
@@ -1064,6 +1074,13 @@ FROZEN_SITES = {
         'nexus-open-rows-',
         'SELECT name, seq FROM nexus_sequence',
         'sha256:f863ed0888e2fc2c',
+    ),
+    'scripts/_unfreeze.py': (
+        'sha256:0cdda9486c80e333',
+        '): run this as the account NEXUS runs as',
+        '; by your settings, where NEXUS ships with ',
+        ' hours apart (NEXUS_RECURRENCE_THRESHOLD, NEXUS_REFRACTORY_HOURS), which takes ',
+        'sha256:3f480e1ede305f9e',
     ),
     'scripts/as2_instance_windows.py': (
         'NEXUS_LEARNING_FROZEN_SINCE',
@@ -1396,6 +1413,18 @@ FROZEN_SITES = {
         'sha256:9f95fcac1baec968',
         'nexus-uat-',
         'NEXUS_ENV_ROOT',
+    ),
+    'scripts/unfreeze_after.py': (
+        ', the less of what NEXUS ships with and your settings ask',
+        'sha256:7e8bea9a9c227859',
+    ),
+    'scripts/unfreeze_decision.py': (
+        'NEXUS_LEARNING',
+        'NEXUS_LEARNING',
+        'NEXUS_LEARNING',
+        'NEXUS_LEARNING',
+        'NEXUS_LEARNING',
+        ", because NEXUS_LEARNING is not set (an MCP client's own folder is frozen where it is not)",
     ),
     'scripts/v31_phase0_probe.py': (
         'env_NEXUS_RECURRENCE_THRESHOLD',

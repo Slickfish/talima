@@ -154,9 +154,12 @@ GIVEN_TO_A_MODEL = ("he model was shown", "the model was sent", "It was shown", 
                     "before this answer")
 SERVERS_ERROR = "the model's server answered with an error, whose words are not kept"
 OVERRULED = ("The hash the record holds of the answer is not the hash of nothing, and a note beside the record, which its hash does not cover,"
-             " says that no answer was stated. That is so after a reply of blank lines alone, and after a change to the note. The note:")
-ERASED = ("The text of its question, its request and its answer is not kept. Any source it names is shown below, and can repeat words of"
-          " them.")
+             " says that no answer was stated. That is so in a record from before 1.4.0 after a reply of blank lines alone, and after a change"
+             " to the note. The note:")
+ERASED = ("The copy kept of its answer was deleted, if there was one, and so was its request, unless another record has the same one. The words "
+          "of its question and its answer can still stand in the requests kept of later turns of its conversation, for as long as those are "
+          "kept, and those of its answer in the citation capture's file, if that was on. Any source it names is shown below, and can repeat "
+          "words of them.")
 OWN_TURNS = ("Every source from memory is from its own earlier turns every source from this instance's memory is something it made out of its own"
              " earlier turns, and none of them came from a person or from outside")
 ANOTHERS = ("next seal", "within a few minutes", "text is not kept: ", "answer's text is not kept")            # said once, and never true
@@ -166,7 +169,8 @@ KINDS = {
         "1 source found in memory", "The request went to", "An answer came back", "It answered in 31 characters.",
         "What the model was shown", "The kept request has the hash this record names. It is every message that was sent.",
         "The answer uses the words of its one source.", "How long it was is a note beside the record, which its hash does not cover.",
-        "The record holds the hash of the answer and not its words, which a request kept later can hold. The hash: ",
+        "The answer Its words were not kept. The record holds their hash, and no request kept since, at this record's level, carries them.",
+        "The record holds the hash of the answer and not its words. The hash: ",
         "It counts for the one claim the answer used."),
         ("Not sealed", "not sealed yet", "before it was sent", "Learning was frozen", "It leaves out", "web search",
          "Does not verify", "client", "application"), ("1 source, 1 used", "Console")),
@@ -235,7 +239,7 @@ KINDS = {
         "Intercepted exchange", "An application sent a request through this instance", "The request was recorded before it was sent",
         f"The request was recorded, and then sent on to {UPSTREAM}", "A response came back (HTTP 200)",
         "It is the whole request the application sent.", "This instance added no source to this request.",
-        f"The last words sent as a user's {ASKED}", "The record holds the hash of what came back and not its words, which a request kept later can hold. The hash: ",
+        f"The last words sent as a user's {ASKED}", "The record holds the hash of what came back and not its words. The hash: ",
         "What was sent", "What the model did A response came back (HTTP 200). What came back is told by the exchange's own entry",
         "which is sealed apart from this record and is not checked here"),
         ("A question came in", "An answer came back", "It answered", "No source was found in memory", "model_exchange", "how long the answer was",
@@ -317,7 +321,7 @@ KINDS = {
         "Verified: what block", "An answer came back", "It answered in 31 characters. The answer uses the words of its one source.",
         f"{OVERRULED} {SERVERS_ERROR}", "In force Yes", "It counts for the one claim the answer used."),
         ("No stated answer came back", "It gave no stated answer", "No answer", "Why there was no answer"), after=_noted),
-    "an answer of no words, after its reasoning": Kind(
+    "an answer of no words, after its reasoning, from before 1.4.0": Kind(
         lambda c: _written(c, answer_text="\n", response_text="\n", injected=[_source(c.yard, cited=False)], reasoning_text="x" * 40,
                            answer_empty_reason="the reply contained only reasoning"), (
             "It answered in 1 character. It reasoned in 40 characters first.",
@@ -893,6 +897,28 @@ def test_w6_where_no_answer_came_none_is_shown_as_the_models(console, monkeypatc
     sync_api.expect(page.locator(".rests")).to_contain_text("1 source from memory went with the question. See what was sent")
     assert page.get_by_label("The model's answer").count() == 0 and "cut off" not in page.locator("main").inner_text()
     _in_line(page)
+
+
+@pytest.mark.parametrize("pieces, why, kept", [
+    ([("thinking", "Let me recall."), ("content", "\n \n")], "the reply contained only reasoning", "the reply contained only reasoning"),
+    ([("content", "\n"), ("error", "Ollama error 500 for model 'm'")],
+     "the model's server answered with an error: Ollama error 500 for model 'm'", SERVERS_ERROR),
+], ids=["after a reasoning", "before an error"])
+def test_w6_blank_lines_alone_are_no_stated_answer_on_either_page(console, monkeypatch, pieces, why, kept):  # noqa: F811
+    """One turn, as Ask tells it and as Traces tells its record (UI-B69): no answer was stated, and the same reason."""
+    async def answers(self, model, messages, num_ctx):
+        for piece in pieces:
+            yield piece
+    monkeypatch.setattr(Provider, "stream_pieces", answers, raising=False)
+    console.state()
+    page = console.visit("/")
+    _type(page, ASKED)
+    console.sees(f"No stated answer came back: {why}")
+    assert page.get_by_label("The model's answer").count() == 0
+    lid = parse_qs(urlsplit(page.locator(".rests a").get_attribute("href")).query)["id"][0]
+    traced, _card = _told(console, lid)
+    assert "No stated answer came back" in traced and f"It gave no stated answer: {kept}" in traced
+    assert "An answer came back" not in traced and "It answered in" not in traced and "is not the hash of nothing" not in traced
 
 
 def test_w6_a_claim_that_opposes_another_is_told_in_words_true_of_this_answer_and_of_the_one_before(console):   # noqa: F811

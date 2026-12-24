@@ -101,7 +101,7 @@ These are facts about NEXUS; whether a given standard asks for them is for the s
   counters say so. The interceptor records every model exchange of a harness that is pointed at it, whatever the
   harness chooses to report (`docs/INTERCEPTOR.md`); a harness pointed elsewhere is not visible to it.
 - **Content.** The record keeps hashes of the question, the reply, the answer and the reasoning, not their text
-  (the kept request holds the prompt's text; the citation capture, off by default, holds answer text).
+  (the kept request holds the prompt's text, and in it the conversation's earlier answers; `NEXUS_KEEP_ANSWERS` and the citation capture, both off by default, hold each answer's).
 
 ## IETF `draft-sharif-agent-audit-trail-10`, field by field
 

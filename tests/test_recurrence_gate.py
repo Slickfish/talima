@@ -9,6 +9,8 @@ the only output the mechanism can produce.
 
 `fire_count` (intensity, early-phase LTP) keeps its meaning and its threshold
 of 7 — I-1. `recurrence_count` (episodes, late-phase LTP) is added beside it.
+Since UF-3 (B-17) the gate reads `uses` and `episodes`, which count the turns
+that said both terms, at the same two thresholds: these two counted crossings.
 
 Every clock here is injected. No wall-clock, no calendar, no timezone logic —
 calendar days were explicitly rejected as an artifact rather than an
@@ -94,10 +96,12 @@ def test_recurrence_is_monotone_under_every_weight_operation():
 # ---------------------------------------------------------------------------
 
 def test_intensity_without_recurrence_does_not_promote(tmp_path: Path):
-    """The 555-row failure mode: fires hard in one session, never recurs."""
+    """The 555-row failure mode: used hard in one session, never again. UF-3:
+    the gate reads uses; the crossings, however many, are no way round it."""
     h = Hippocampus()
     h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.9,
-                            fire_count=50, recurrence_count=1))
+                            uses=50, episodes=1,
+                            fire_count=50, recurrence_count=9))
     nc = Neocortex(tmp_path / "kb.db")
     assert nc.consolidate_from_hippocampus(h) == 0
     assert nc.count() == 0
@@ -107,7 +111,8 @@ def test_intensity_without_recurrence_does_not_promote(tmp_path: Path):
 def test_recurrence_without_intensity_does_not_promote(tmp_path: Path):
     h = Hippocampus()
     h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.9,
-                            fire_count=2, recurrence_count=10))
+                            uses=2, episodes=10,
+                            fire_count=50, recurrence_count=10))
     nc = Neocortex(tmp_path / "kb.db")
     assert nc.consolidate_from_hippocampus(h) == 0
     nc.close()
@@ -116,8 +121,8 @@ def test_recurrence_without_intensity_does_not_promote(tmp_path: Path):
 def test_both_stages_promote(tmp_path: Path):
     h = Hippocampus()
     h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.9,
-                            fire_count=CONSOLIDATION_THRESHOLD,
-                            recurrence_count=DEFAULT_RECURRENCE_THRESHOLD))
+                            uses=CONSOLIDATION_THRESHOLD,
+                            episodes=DEFAULT_RECURRENCE_THRESHOLD))
     nc = Neocortex(tmp_path / "kb.db")
     assert nc.consolidate_from_hippocampus(h) == 1
     nc.close()
@@ -133,16 +138,16 @@ def test_intensity_threshold_unchanged():
 # ---------------------------------------------------------------------------
 
 def test_zero_refractory_reduces_to_previous_behaviour(tmp_path: Path):
-    """With REFRACTORY_SECONDS = 0 every firing opens an episode, so
-    recurrence_count == fire_count. Since the intensity threshold (7) exceeds
-    the recurrence threshold (3), stage 2 is then implied by stage 1 and the
-    gate is exactly the pre-E.2 gate. That makes this change provably
-    conservative and gives a clean rollback path."""
+    """With REFRACTORY_SECONDS = 0 every use opens an episode, so
+    episodes == uses. Since the intensity threshold (7) exceeds the
+    recurrence threshold (3), stage 2 is then implied by stage 1 and the
+    gate has the one stage it had before E.2. That made E.2 provably
+    conservative; since UF-3 both stages count uses."""
     e = SynapticEdge(source="aa", target="bb", weight=0.9)
     for i in range(CONSOLIDATION_THRESHOLD):
-        e.mark_fired(T0 + i, refractory_seconds=0.0)
+        e.mark_used(T0 + i, refractory_seconds=0.0)
 
-    assert e.recurrence_count == e.fire_count == CONSOLIDATION_THRESHOLD
+    assert e.episodes == e.uses == CONSOLIDATION_THRESHOLD
 
     h = Hippocampus()
     h.add_edge(e)
@@ -176,7 +181,7 @@ def test_recurrence_threshold_configurable(monkeypatch, tmp_path: Path):
     # and it is honoured by the gate
     h = Hippocampus()
     h.add_edge(SynapticEdge(source="aa", target="bb", weight=0.9,
-                            fire_count=9, recurrence_count=1))
+                            uses=9, episodes=1))
     nc = Neocortex(tmp_path / "kb.db")
     assert nc.consolidate_from_hippocampus(h) == 1
     nc.close()
@@ -191,7 +196,8 @@ def test_recurrence_threshold_configurable(monkeypatch, tmp_path: Path):
 
 def test_propagation_advances_recurrence_once_per_window():
     """propagate() resolves the window once and injects it, so the quadratic
-    edge set does not re-read the environment per firing."""
+    edge set does not re-read the environment per firing. UF-3: what it
+    advances is the count of crossings, which no decision reads."""
     h = Hippocampus()
     h.ingest_triple("alpha", "is_a", "beta", weight=0.9)
 
@@ -205,3 +211,4 @@ def test_propagation_advances_recurrence_once_per_window():
 
     propagate(h, ["alpha"], now=T0 + WINDOW + 1, refractory_seconds=WINDOW)
     assert e.recurrence_count == first + 1      # new episode
+    assert (e.uses, e.episodes) == (0, 0)       # UF-3: a crossing is no use

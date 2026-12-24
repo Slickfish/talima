@@ -215,13 +215,14 @@ class Session:
 
 
 @contextlib.contextmanager
-def session(root: Path, *, stub=None, base: float = RIG_CLOCK_BASE):
+def session(root: Path, *, stub=None, base: float = RIG_CLOCK_BASE, fresh: bool = True):
     """The seeded store at `root`, an empty folder of the caller's, served by the real app under the rig's clock
-    for the block. Everything a caller does inside (turns, confirmed acts) reads that clock."""
+    for the block. Everything a caller does inside (turns, confirmed acts) reads that clock. `fresh=False` is a
+    restart: the store at `root` as an earlier block left it, nothing seeded (`seeded` is 0)."""
     from fastapi.testclient import TestClient
 
     from backend.server import create_app, create_services
-    seeded = seed(root / "kb.db", base)
+    seeded = seed(root / "kb.db", base) if fresh else 0
     with RigClock(base=base).installed():
         svc = create_services(kb_db_path=root / "kb.db", chroma_dir=root / "chroma", eval_log_path=root / "m.jsonl",
                               archive_db_path=root / "archive.db", snapshots_dir=root / "snapshots",

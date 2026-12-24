@@ -44,9 +44,13 @@ COPY requirements.txt /tmp/requirements.txt
 # pip installs the requirements. requirements.txt does not name pip: a pin
 # there would stop `pip install -r requirements.txt` on Windows.
 # tests/test_w16_image_pip.py holds the pin, in both stages, to its table.
+# setuptools (UF): the venv starts with the base's, 79.0.1, and no requirement
+# takes it up any more; the audit refused it for two advisories (CVE-2026-59890,
+# GHSA-xmj3-9gf7-h52w). PyInstaller needs one, so it is pinned the same way.
 RUN --mount=type=secret,id=proxyca,target=/run/secrets/proxyca.crt,mode=0444 \
     sh -c 'if [ -s /run/secrets/proxyca.crt ]; then export PIP_CERT=/run/secrets/proxyca.crt; fi; \
            /opt/venv/bin/python -m pip install pip==26.3 && \
+           /opt/venv/bin/python -m pip install setuptools==84.2.1 && \
            /opt/venv/bin/python -m pip install -r /tmp/requirements.txt'
 
 FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
@@ -70,13 +74,15 @@ RUN useradd --system --uid 10001 --user-group --home-dir /home/nexus --create-ho
  && mkdir -p /var/lib/nexus && chown nexus:nexus /var/lib/nexus
 # W16 part 6b: the base's own interpreter holds a pip 24.0 too. Nothing in
 # this image runs it (the application's interpreter is the venv's), and an
-# image scanner reads it all the same: it takes the same pin. ensurepip's
-# bundled wheel of 24.0 stays in the base's files, an archive that nothing
-# installs.
+# image scanner reads it all the same: it takes the same pin, and its
+# setuptools the same as the venv's. ensurepip's bundled wheel of 24.0 stays
+# in the base's files, an archive that nothing installs.
 RUN --mount=type=secret,id=proxyca,target=/run/secrets/proxyca.crt,mode=0444 \
     sh -c 'if [ -s /run/secrets/proxyca.crt ]; then export PIP_CERT=/run/secrets/proxyca.crt; fi; \
            /usr/local/bin/python -m pip install --no-cache-dir --disable-pip-version-check \
-               --root-user-action=ignore pip==26.3'
+               --root-user-action=ignore pip==26.3 && \
+           /usr/local/bin/python -m pip install --no-cache-dir --disable-pip-version-check \
+               --root-user-action=ignore setuptools==84.2.1'
 # W3b part 5 (run/specs/W3b.md D11): the hosted store's backup is pg_dump and
 # its restore verification pg_restore, createdb and dropdb, and pg_dump must
 # be the server's major (W11-B3). So the image carries postgresql-client-16

@@ -24,11 +24,14 @@ WHAT IS HELD
         `dangerouslySetInnerHTML` and the rest), read whole, comments and strings included.
     A10 The three pages render in a real browser with every request off the instance refused, and none was made.
     A11 Every name the style uses (`var(--name)`) is one it defines: a browser drops a rule without one, in silence.
+    A12 The console names the verifier by one name (UF-0; UI-B80), its public one, read from the first word of
+        `scripts/talima_verify.py`'s own page: every word in `console/src` and in the built files that ends in `verify` after a hyphen or an underscore
+        is that name.
     Witnesses (each plants what its rule's source does not name, and asserts the rule fails): a platform table that
         types `.js` as text; a range in `package.json`; a package with no integrity; a package fetched from a git
         host; a built file that loads from a CDN; a lockfile with one package more than the SBOM; an audit step with
         the build tools in it; a source that writes `setHTMLUnsafe`, and one that builds a sink's name from two
-        strings beside an apostrophe in JSX text; a rule with a name nobody defined.
+        strings beside an apostrophe in JSX text; a rule with a name nobody defined; a verifier under a name of its own.
 WHAT IS NOT HELD
     What the pages show, which is tests/test_ui1_screens.py's. A string compiled as code (`eval`): the page policy
     holds no `'unsafe-eval'`, and S1 fails a page on any policy violation. A sink whose name carries no `HTML`
@@ -37,6 +40,7 @@ WHAT IS NOT HELD
 """
 from __future__ import annotations
 
+import ast
 import base64
 import copy
 import json
@@ -439,3 +443,31 @@ def test_a11_every_name_the_style_uses_is_one_it_defines():
 
 def test_a11_witness_a_rule_with_a_name_nobody_defined():
     assert undefined_names({**app_sources(), "planted.css": ".x { color: var(--nowhere, red); }"}) == ["--nowhere"]
+
+
+# A12 ------------------------------------------------------------------------------------------------------------
+
+def public_name() -> str:
+    """The name the public verifier gives itself: the first word of its own page."""
+    page = ast.get_docstring(ast.parse((REPO / "scripts" / "talima_verify.py").read_text(encoding="utf-8")))
+    name = page.split()[0]
+    assert re.fullmatch(r"[a-z]+-verify", name), page[:60]
+    return name
+
+
+def verifiers_named(sources: dict) -> list:
+    """(the file, the name) of each word that names a verifier."""
+    return sorted({(name, found) for name, text in sources.items() for found in re.findall(r"\b\w+[-_]verify(?:\.py)?\b", text, re.I)})
+
+
+def test_a12_the_console_names_the_verifier_by_its_public_name_alone():
+    sources = app_sources() | {name: data.decode("utf-8") for name, data in built().items() if name.endswith((".js", ".html"))}
+    named = verifiers_named(sources)
+    assert {found for _name, found in named} == {public_name()}, named
+    assert len({name for name, _found in named}) >= 2, "non-vacuity: the source and the page it is built into both name it"
+
+
+def test_a12_witness_a_page_that_names_it_as_nobody_else_does():
+    planted = {**app_sources(), "planted.tsx": "<code>hobbern_verify.py</code>"}
+    assert ("planted.tsx", "hobbern_verify.py") in verifiers_named(planted)
+    assert {found for _name, found in verifiers_named(planted)} != {public_name()}

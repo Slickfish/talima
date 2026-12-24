@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "nexus",
   "display_name": "NEXUS (learning frozen)",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "NEXUS memory for Claude: retrieval from a store on this computer, and a sealed record of what the model was shown and what it said. Learning is frozen in this bundle.",
   "long_description": "NEXUS keeps a store on this computer and makes no network calls. Before answering, Claude calls `nexus_retrieve` for the context NEXUS would inject; after answering, `nexus_record` seals what it was shown and what it said. `nexus_recall` and `nexus_asof` read the record back.\n\n**Learning is frozen in this bundle.** Nothing NEXUS observes changes what it retrieves later. This is fixed by the bundle and is not a setting; `nexus_status` reports it on every call, and every record carries it.\n\n**The owner** you enter is recorded on every record as the accountable identity: asserted by you, never verified.\n\n**The data folder** holds the store and its logs. Left empty, it is a per-user application-data folder: `%LOCALAPPDATA%\\NEXUS` on Windows, `~/Library/Application Support/NEXUS` on macOS. One NEXUS process opens a store at a time; a second is refused by name.",
   "author": {

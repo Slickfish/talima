@@ -390,6 +390,21 @@ main.trace {
   font-weight: 600;
 }
 
+/* An answer reads as an answer, and a copy that is not the one the record sealed never as one. */
+.record .its-answer .quoted {
+  font-weight: 400;
+}
+
+.record .its-answer .altered {
+  border-left-color: var(--bad);
+  text-decoration: line-through;
+  text-decoration-color: var(--bad);
+}
+
+.questions {
+  margin: 0 0 14px;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;

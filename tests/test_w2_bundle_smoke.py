@@ -159,6 +159,17 @@ def test_k4_a_process_that_dies_before_answering_is_named_with_its_exit_and_stde
     print(f"K4 {said}")
     assert "before answering initialize" in said and "exit 3" in said and "Library not loaded: @rpath/Nothing" in said, said
 
+    # The same, where it is gone before the request is written: the pipe has no reader, and the write is what fails.
+    server = smoke.Server(dying, env, tmp_path, tmp_path / "stderr-dead.txt")
+    try:
+        assert server.proc.wait(timeout=60) == 3
+        with pytest.raises(EOFError) as err:
+            server.request("initialize", {"filler": "x" * 200_000}, timeout=120)
+    finally:
+        server.close(timeout=10)
+    said = str(err.value)
+    assert "before answering initialize" in said and "exit 3" in said and "Library not loaded: @rpath/Nothing" in said, said
+
     if sys.platform != "win32":
         sleeping = [sys.executable, "-c", "import time; time.sleep(60)"]
         server = smoke.Server(sleeping, env, tmp_path, tmp_path / "stderr-killed.txt")

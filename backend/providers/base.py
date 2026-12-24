@@ -233,6 +233,12 @@ class Reply:
         return not self.answer.strip() and bool(self.reasoning or self.refused)
 
     @property
+    def stated(self) -> str:
+        """The answer, as `done`, the record and the next turn take it: nothing where none was stated, though blank
+        lines came (UI-B69). `raw` still holds the content as it came."""
+        return "" if self.answer_empty else self.answer
+
+    @property
     def answer_empty_reason(self) -> str | None:
         if not self.answer_empty:
             return None

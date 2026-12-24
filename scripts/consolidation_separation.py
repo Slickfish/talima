@@ -1,5 +1,8 @@
 """AH steps 2-4 — can recurrence separate at all? READ ONLY.
 
+AN INSTRUMENT OF THE GATE AS IT WAS until 1.4.0, which counted the signals that
+crossed an edge; today's counts the turns that used it (UF-3).
+
 Scores every candidate signal against the SAME labelled sample, the one
 `consolidation_sample.py` drew and the operator labelled. The primary
 output is separation — do the genuine and scaffolding populations divide

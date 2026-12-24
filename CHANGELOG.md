@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## Since 1.3.0
+## 1.4.0
 
 - **README describes the code beside it.** Its status still said version 1.0.0, because a test held that whole section
   as it stood in November. It names no release and no date now (the badge names the latest release), and its list of
@@ -12,6 +12,45 @@
   release's notes, say that nothing in such a record tells the error from an answer. That is wrong: its hash does.
 - **The interceptor's page names the file a stranger needs**: `scripts/nexus_verify.py`, which is whole.
   `scripts/talima_verify.py`, which the page named alone, runs that file and needs it beside it.
+- **llama-index-core is no longer required, and Pillow is no longer in the image.** Nothing in NEXUS used it but one
+  module that nothing calls. With it go the 30 packages it alone brought (83 MB), Pillow and its advisory
+  (CVE-2026-137940) among them, so eight advisories are answered and not nine. An environment that has them keeps them
+  until you remove them: `pip uninstall llama-index-core pillow`. The image names its setuptools now, 84.2.1, because
+  that package had been what kept it current.
+- **A reply of blank lines alone is no answer, on the record too.** After a reasoning, or before an error, Ask said that
+  no answer was stated while Traces drew one of a character or two. The record holds an answer of nothing now. A record
+  from before 1.4.0 keeps what it holds, and its page says so.
+- **The console says `talima-verify`**, the verifier's public name, where it said `nexus-verify`. They are one program.
+- **The answer beside its question, proven.** A record holds an answer's hash and none of its words, so Traces could not
+  show what a review was about. It shows the answer now wherever a copy exists whose hash is the record's, which your
+  browser works out itself: in a later request of the conversation, whole up to 1,800 characters, or in the copy that
+  `NEXUS_KEEP_ANSWERS=on` keeps beside the record. That setting is new and **off by default**; it changes no request
+  and no record, and disposing of a record deletes the copy beside it, though not what a later turn's kept request
+  carries. Where there are no words, the review panel says so before its buttons. `GET /lineage/{id}/answer` gives the
+  same.
+- **A queue of answers to review**, on Traces: the ones nobody has reviewed whose review would count for a claim, the
+  oldest first, each saying whether it can be read, and after each review a way to the next. No person orders, groups
+  or counts it. With `NEXUS_LABEL_QUESTIONS=on` it also shows the questions about single claims that nobody answered
+  (`GET /outcome/questions`), which until now were shown once.
+- **The ledger per work unit.** What the turns of each unit were shown and what their answers used of it, over a window
+  and at one level, by where each source came from, with the reviews in force: `GET /work-units/ledger`, or
+  `python scripts/unit_ledger.py --db data/kb.db`, which only reads. It is counted from the record each time, stored
+  nowhere, and counted a second way beside it; a difference is named. No figure is by a person. It is what a change to
+  what NEXUS learns is measured by. The gated reads are thirty-five.
+- **Consolidation counts what you used, and no longer what is near it.** It turned a pair of terms into an association
+  after counting the signals that crossed it, and every question sends signals to everything near its words. On a test
+  instance that made 475 associations in three days of eight questions, and the claims shown fell by almost half. It now
+  counts the turns that said both terms, each in the question or in the answer, 7 of them over 3 half days, and every
+  pair starts from nothing. `/kairos/status` says since when it counts. The old counters are kept and decide nothing.
+  **Learning stays frozen where it is frozen.**
+- **A way to decide the unfreeze.** `scripts/unfreeze_decision.py` says what switching learning on would do to your
+  instance, down to the first cycle, run on a copy, and says DO NOT UNFREEZE where a reason stands.
+  `scripts/unfreeze_after.py` puts the time since beside the 30 days before, a turn, and says GO BACK where it must. Both
+  only read, and neither runs while NEXUS serves. The steps are in `docs/OPERATOR_RUNBOOK.md`.
+- **What a store holds that it should not, counted.** `python scripts/store_hygiene_report.py --db data/kb.db` counts
+  the claims read out of a server's error, the ones known only from the instance's own answers, and the associations
+  that are given beside claims; it says what it cannot tell, and what `scripts/archive_pregate.py` would do. It knows
+  each by the record and not by its words, prints none of them, and changes nothing.
 
 ## 1.3.0
 

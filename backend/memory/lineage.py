@@ -43,6 +43,8 @@ REQUEST_ENCODING_BLOCK = "zlib:utf8-block:v1"
 # W10c — an `intercepted` exchange's are the HTTP body exactly as the harness sent it.
 REQUEST_ENCODING_HTTP_BODY = "zlib:http-body:v1"
 REQUEST_ENCODINGS = (REQUEST_ENCODING_MESSAGES, REQUEST_ENCODING_BLOCK, REQUEST_ENCODING_HTTP_BODY)
+# UF-1 — how a kept answer's bytes are stored: the text the record's `answer_hash` covers, as UTF-8, zlib compressed.
+ANSWER_ENCODING = "zlib:utf8-answer:v1"
 
 
 def canonical_json(obj) -> str:
@@ -341,6 +343,19 @@ CREATE TABLE IF NOT EXISTS request_bodies (
     raw_bytes     INTEGER NOT NULL,
     first_seen_ts REAL NOT NULL
 );
+-- UF-1: an answer's words, kept so that whoever reviews the answer can read
+-- them. As `request_bodies`: VERIFIED BY THE RECORD, NOT PART OF IT: the bytes
+-- must hash to the `answer_hash` it seals, and no record says that a copy is
+-- there. Written in the record's own transaction, and only while
+-- NEXUS_KEEP_ANSWERS is on (it is off by default); a disposed record's goes
+-- with it. One row a record and none shared: kept under the answer's hash, one
+-- copy told a record that a turn above its level had given the same answer.
+CREATE TABLE IF NOT EXISTS answer_bodies (
+    lineage_id    TEXT PRIMARY KEY,
+    encoding      TEXT NOT NULL,
+    body          BLOB NOT NULL,
+    raw_bytes     INTEGER NOT NULL
+);
 -- W0b: each distinct options object and environment descriptor once, keyed
 -- by the sha256 of its canonical JSON (the record carries the key).
 CREATE TABLE IF NOT EXISTS inference_configs (
@@ -418,11 +433,50 @@ def at_level(level: "str | None") -> tuple:
 # the default, stored as NULL and never hashed; `mcp_block` is a turn split
 # at the model call across a client's model, stored and sealed.
 FULL_TURN = "full_turn"
+# UI-1 — what a list of records is made of, and what may narrow it, for the two statements of `LineageStore.page`.
+LISTED = ("SELECT r.lineage_id, r.ts, r.query_hash, r.injected_json, r.model_id, r.record_scope, r.scope, "
+          "r.work_unit_id, r.request_hash, r.sealed_block, r.reference_gateway, b.raw_bytes, "
+          "COALESCE(r.answer_hash, r.response_hash) AS said_hash FROM lineage_records r "
+          "LEFT JOIN request_bodies b ON b.request_hash = r.request_hash")
+NARROWED = "(? = 0 OR r.scope = ?) AND (? = 0 OR r.work_unit_id = ?) AND (? = 0 OR r.model_id = ?)"
 MCP_BLOCK = "mcp_block"
 # W10c — `intercepted` is one model exchange relayed by the interceptor (`backend/intercept/`): the harness's
 # request and the upstream's response, hashed as their bytes; stored and sealed like `mcp_block`.
 INTERCEPTED = "intercepted"
 RECORD_SCOPES = (FULL_TURN, MCP_BLOCK, INTERCEPTED)
+
+@dataclass(frozen=True)
+class Window:
+    """UF-2 — the records at one level (`at_level`) written from one instant to another, the second not among them: the three
+    statements of the ledger per work unit (`backend/ledger.py`), over a connection, so a read-only one will do."""
+    level: "str | None"
+    since: "float | None" = None
+    until: "float | None" = None
+
+    def _asked(self) -> tuple:
+        ever = float("inf")
+        return (*at_level(self.level), -ever if self.since is None else float(self.since),
+                ever if self.until is None else float(self.until))
+
+    def count(self, conn) -> int:
+        return int(conn.execute(f"SELECT COUNT(*) AS n FROM lineage_records r {RAISED} WHERE {AT_LEVEL} "
+                                "AND r.ts >= ? AND r.ts < ?", self._asked()).fetchone()["n"])
+
+    def records(self, conn) -> list:
+        """Each record as the ledger reads it, with its unit's status, in no order."""
+        return conn.execute(
+            "SELECT r.lineage_id, r.ts, r.work_unit_id, r.record_scope, r.learning_mode, r.citation_test, r.injected_json, "
+            "COALESCE(r.answer_hash, r.response_hash) AS said_hash, r.answer_chars, u.attribution_status FROM lineage_records r "
+            f"LEFT JOIN work_unit u ON u.work_unit_id = r.work_unit_id {RAISED} "
+            f"WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ?", self._asked()).fetchall()
+
+    def admitted(self, conn) -> list:
+        """The claims that one of these records' turns was the first of its unit to read out of an answer: the junction
+        keeps a claim's first admission to a unit, and names no record where a person asserted it."""
+        return conn.execute(
+            "SELECT j.triple_id, j.lineage_id FROM triple_work_unit j JOIN lineage_records r ON r.lineage_id = j.lineage_id "
+            f"{RAISED} WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ?", self._asked()).fetchall()
+
 
 # W4 — how a record's `accountable_identity` was established: the closed
 # vocabulary, each member with what it means. `asserted` is the default,
@@ -1246,6 +1300,7 @@ class LineageStore:
                     "VALUES (?, ?, ?)", (env_hash, env_json, payload["ts"]))
             if kept_body is not None:
                 self._insert_request_body(kept_body, payload["ts"])
+            self._keep_answer(payload["lineage_id"], answer_text)                           # UF-1; nothing by default
             self.conn.execute(
                 "INSERT INTO lineage_records "
                 "(lineage_id, ts, query_hash, injected_json, contradictions_json, "
@@ -1330,6 +1385,17 @@ class LineageStore:
             "INSERT OR IGNORE INTO request_bodies (request_hash, encoding, body, raw_bytes, first_seen_ts) "
             "VALUES (?, ?, ?, ?, ?)", (*kept_body, ts))
 
+    def _keep_answer(self, lineage_id: str, answer_text: "str | None") -> None:
+        """UF-1 — the answer's words beside its record, while the setting is on (read here, at write time, so every
+        writer of a record is covered). None where the record names no answer, or an empty one. Its caller commits."""
+        from backend.memory.capture_settings import keep_answers_enabled
+        if not answer_text or not keep_answers_enabled():
+            return
+        raw = answer_text.encode("utf-8")
+        self.conn.execute(
+            "INSERT INTO answer_bodies (lineage_id, encoding, body, raw_bytes) VALUES (?, ?, ?, ?)",
+            (lineage_id, ANSWER_ENCODING, zlib.compress(raw, 9), len(raw)))
+
     @staticmethod
     def _record_from(payload, record_hash, citation_test, context, request_hash, by_json, flags,
                      answer_hash, reasoning_hash, answer_chars, reasoning_chars, answer_empty_reason,
@@ -1379,6 +1445,46 @@ class LineageStore:
         row = self.conn.execute("SELECT encoding, body, raw_bytes FROM request_bodies WHERE request_hash = ?",
                                 (request_hash,)).fetchone()
         return dict(row) if row else None
+
+    # ---------- UF-1: an answer's words, for whoever reviews it ----------
+
+    def kept_answer(self, lineage_id: str) -> dict | None:
+        """The copy kept beside this record as it is stored, still compressed, or None (`backend/answer_view.py`)."""
+        row = self.conn.execute("SELECT encoding, body, raw_bytes FROM answer_bodies WHERE lineage_id = ?",
+                                (lineage_id,)).fetchone()
+        return dict(row) if row else None
+
+    def later_requests(self, rec: "LineageRecord", *, level: str, limit: int) -> "list[tuple[str, bytes]]":
+        """`(lineage_id, the kept copy, still compressed)` of the next console turns after a record, first come first:
+        their requests carry the conversation, and its earlier answers with it. At one level, the record's own, so a
+        higher turn's request is not read and nothing says that there is one."""
+        return [(r["lineage_id"], r["body"]) for r in self.conn.execute(
+            "SELECT r.lineage_id, b.body FROM lineage_records r JOIN request_bodies b ON b.request_hash = r.request_hash "
+            f"{RAISED} WHERE {AT_LEVEL} AND COALESCE(r.record_scope, '{FULL_TURN}') = '{FULL_TURN}' "
+            "AND (r.ts > ? OR (r.ts = ? AND r.lineage_id > ?)) ORDER BY r.ts, r.lineage_id LIMIT ?",
+            (*at_level(level), rec.ts, rec.ts, rec.lineage_id, int(limit))).fetchall()]
+
+    def verify_answer_bodies(self, *, lineage_id: str | None = None) -> dict:
+        """Every kept answer decompresses, hashes to the `answer_hash` its record seals, and is stored as declared. As
+        `verify_request_bodies`, beside the record's layers and never in their verdict: a corrupted copy is not a
+        tampered record. With `lineage_id`, only that record's. Read-only."""
+        rows = self.conn.execute(
+            "SELECT a.lineage_id, a.encoding, a.body, a.raw_bytes, r.answer_hash FROM answer_bodies a "
+            "LEFT JOIN lineage_records r ON r.lineage_id = a.lineage_id "
+            "WHERE ? = 0 OR a.lineage_id = ? ORDER BY a.lineage_id", (int(lineage_id is not None), lineage_id)).fetchall()
+        failures = []
+        for row in rows:
+            try:
+                raw = zlib.decompress(row["body"])
+                why = ("its bytes do not hash to its record's answer_hash" if hashlib.sha256(raw).hexdigest() != row["answer_hash"]
+                       else "raw_bytes differs from its length" if len(raw) != row["raw_bytes"]
+                       else f"undeclared encoding {row['encoding']!r}" if row["encoding"] != ANSWER_ENCODING else "")
+            except (zlib.error, TypeError):
+                why = "it does not decompress"
+            if why:
+                failures.append({"lineage_id": row["lineage_id"], "reason": why})
+        return {"checked": len(rows), "failed": len(failures), "failures": failures,
+                "verdict": "copy_corrupted" if failures else "intact" if rows else "none kept"}
 
     def inference_config(self, config_hash: str) -> dict | None:
         row = self.conn.execute("SELECT config_json FROM inference_configs WHERE config_hash = ?",
@@ -1568,23 +1674,26 @@ class LineageStore:
 
     def page(self, *, level: str | None = None, before: "tuple[float, str] | None" = None, limit: int = 200,
              since: float | None = None, until: float | None = None, scope: str | None = None,
-             work_unit: str | None = None, model: str | None = None, record_scope: str | None = None) -> list[Row]:
-        """UI-1 — records newest first, from past `before` (an instant and an id)
-        in that order, with the columns a list is made of. Each value narrows
-        by one recorded column; none is a person's."""
+             work_unit: str | None = None, model: str | None = None, record_scope: str | None = None,
+             oldest_first: bool = False) -> list[Row]:
+        """UI-1 — records newest first (UF-1: or oldest first), from past
+        `before` (an instant and an id) in that order, with the columns a list
+        is made of. Each value narrows by one recorded column; none is a
+        person's."""
         ever = float("inf")
-        at, past = before or (ever, "")
+        at, past = before or (-ever if oldest_first else ever, "")
         narrow = [x for value in (scope, work_unit, model, record_scope) for x in (int(value is not None), value)]
+        asked = (*at_level(level), -ever if since is None else since, ever if until is None else until, *narrow,
+                 at, at, past, int(limit))
+        if oldest_first:
+            return self.conn.execute(
+                f"{LISTED} {RAISED} WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ? AND {NARROWED} "
+                f"AND (? = 0 OR COALESCE(r.record_scope, '{FULL_TURN}') = ?) AND r.ts >= ? "
+                "AND (r.ts > ? OR r.lineage_id > ?) ORDER BY r.ts ASC, r.lineage_id ASC LIMIT ?", asked).fetchall()
         return self.conn.execute(
-            "SELECT r.lineage_id, r.ts, r.query_hash, r.injected_json, r.model_id, r.record_scope, r.scope, "
-            "r.work_unit_id, r.request_hash, r.sealed_block, r.reference_gateway, b.raw_bytes FROM lineage_records r "
-            "LEFT JOIN request_bodies b ON b.request_hash = r.request_hash "
-            f"{RAISED} WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ? AND r.ts <= ? AND (r.ts < ? OR r.lineage_id < ?) "
-            "AND (? = 0 OR r.scope = ?) AND (? = 0 OR r.work_unit_id = ?) AND (? = 0 OR r.model_id = ?) "
-            f"AND (? = 0 OR COALESCE(r.record_scope, '{FULL_TURN}') = ?) "
-            "ORDER BY r.ts DESC, r.lineage_id DESC LIMIT ?",
-            (*at_level(level), -ever if since is None else since, ever if until is None else until, at, at, past,
-             *narrow, int(limit))).fetchall()
+            f"{LISTED} {RAISED} WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ? AND {NARROWED} "
+            f"AND (? = 0 OR COALESCE(r.record_scope, '{FULL_TURN}') = ?) AND r.ts <= ? "
+            "AND (r.ts < ? OR r.lineage_id < ?) ORDER BY r.ts DESC, r.lineage_id DESC LIMIT ?", asked).fetchall()
 
     def request_bodies(self, request_hashes) -> "dict[str, bytes]":
         """UI-1 — `{request_hash: the kept copy, still compressed}` for those kept."""
@@ -1827,6 +1936,9 @@ class LineageStore:
                     (row["request_hash"], lineage_id)).fetchone()["n"]
                 if not shared:
                     self.conn.execute("DELETE FROM request_bodies WHERE request_hash = ?", (row["request_hash"],))
+            # UF-1 — the copy kept beside the record goes with it. What a later turn's kept request carries of
+            # the answer is that record's, and stays (`backend/answer_view.py` says so to a reader).
+            self.conn.execute("DELETE FROM answer_bodies WHERE lineage_id = ?", (lineage_id,))
             self.conn.execute(
                 "INSERT INTO record_tombstones (event_id, ts, lineage_id, actor_id, actor_role, actor_source, "
                 "reason, kept_fields, record_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -2587,6 +2699,8 @@ def verify_sealed_lineage(
         # copy is not a tampered record; it is a record that can no longer
         # be re-run, and the failure names it.
         "request_bodies": lineage.verify_request_bodies(lineage_id=lineage_id),
+        # UF-1 — the answers kept beside their records (none by default), the same way.
+        "answer_bodies": lineage.verify_answer_bodies(lineage_id=lineage_id),
         # W0b — the options and environment rows the records key, the same
         # way: beside the layers, never in their verdict.
         "capture_rows": lineage.verify_capture_rows(lineage_id=lineage_id),

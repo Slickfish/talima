@@ -807,7 +807,7 @@ def test_q6_the_route_is_gated_and_is_not_taken_for_a_records_id(live):
     row = search(live).json()["records"][0]
     assert set(row) == {"lineage_id", "ts", "question", "question_chars", "question_missing", "model_id", "record_scope", "scope",
                         "work_unit_id", "sealed", "sources", "cited", "web_search", "disposed", "flags", "review"}
-    assert row["lineage_id"] == record.lineage_id and search(live).json()["contract_version"] == traces.CONTRACT_VERSION == 1
+    assert row["lineage_id"] == record.lineage_id and search(live).json()["contract_version"] == traces.CONTRACT_VERSION == 2
 
 
 # ---------------------------------------------------------------- Q7

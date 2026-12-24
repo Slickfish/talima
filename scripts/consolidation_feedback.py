@@ -1,4 +1,9 @@
-"""Does consolidation eat its own output? READ ONLY.
+"""Did consolidation eat its own output, by the gate it had until 1.4.0? READ ONLY.
+
+AN INSTRUMENT OF THE GATE AS IT WAS. It read `fire_count` and
+`recurrence_count`, the signals that crossed an edge. Since UF-3 the gate reads
+the turns that used both terms (`uses`, `episodes`), and what it would admit is
+what scripts/unfreeze_decision.py says.
 
 The third account from the consolidation-content investigation, made
 measurable: the gate's counters are fed by the system's own machinery —
@@ -6,7 +11,7 @@ retrieval re-ingests consolidated rows as edges, and term seeding mints a
 bare node for every query word — so a promoted edge's endpoints may trace
 to the mechanism's own prior output rather than to any claim.
 
-For every edge that passes the gate (fire_count >= 7 AND
+For every edge that passes that gate (fire_count >= 7 AND
 recurrence_count >= 3 by default), each ENDPOINT is classified by where
 its surface appears in the belief store:
 
@@ -118,10 +123,10 @@ def main() -> int:
         "ORDER BY fire_count DESC",
         (args.fire, args.rec)).fetchall()
     print(f"hebbian_edges: {total_edges} total, "
-          f"{len(promoted)} pass the gate (fire>={args.fire} & "
-          f"rec>={args.rec})")
+          f"{len(promoted)} pass the gate as it was until 1.4.0 (fire>={args.fire} & "
+          f"rec>={args.rec}); today's counts uses: scripts/unfreeze_decision.py")
     if not promoted:
-        print("no edge passes the gate — nothing to classify")
+        print("no edge passes that gate — nothing to classify")
         conn.close()
         return 0
 

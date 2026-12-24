@@ -3,6 +3,7 @@
 // sentences are in said.tsx.
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
+import { type Answer, AnswerBox, type Words, sha256Of, wordsOf } from "./answer";
 import { type Failed, type Got, read, save } from "./api";
 import { UNDECLARED, brief, many, short, utc, when } from "./format";
 import { FlagWords, NO_QUESTION, type Flag, type Review } from "./records";
@@ -39,14 +40,14 @@ export type Request = {
   leaves_out: string[]; raw: string | null; raw_encoding: string | null; bytes: number | null; parts: Part[];
   not_in_parts: string[]; unsplit: string | null; request_hash: string | null; record_scope: string; web_results: boolean | null;
 };
-export type Opened = { kept: Kept; checked: Got<Checked>; request: Got<Request> };
+export type Opened = { kept: Kept; checked: Got<Checked>; request: Got<Request>; words: Words };
 
-/** One record: itself, its check, and the request it keeps. */
+/** One record: itself, its check, the request it keeps, and the answer's words where a copy of them is held. */
 export async function openRecord(id: string): Promise<Opened | Failed> {
   const path = `/lineage/${encodeURIComponent(id)}`;
-  const [kept, checked, request] = await Promise.all([
-    read<Kept>(path), read<Checked>(`${path}/verify`), read<Request>(`${path}/request`)]);
-  return kept.ok ? { kept: kept.data, checked, request } : kept;
+  const [kept, checked, request, answer] = await Promise.all([
+    read<Kept>(path), read<Checked>(`${path}/verify`), read<Request>(`${path}/request`), read<Answer>(`${path}/answer`)]);
+  return kept.ok ? { kept: kept.data, checked, request, words: await wordsOf(answer, kept.data, checked) } : kept;
 }
 
 const CLASSES: Record<string, string> = {
@@ -233,11 +234,8 @@ function bytesOf(request: Request): Uint8Array<ArrayBuffer> {
 function Whole({ request, id }: { request: Request; id: string }) {
   const [computed, setComputed] = useState<Computed>({ state: "computing", digest: "" });
   useEffect(() => {
-    if (!window.crypto?.subtle) { setComputed({ state: "cannot", digest: "" }); return; }
-    void crypto.subtle.digest("SHA-256", bytesOf(request)).then((raw) => {
-      const digest = [...new Uint8Array(raw)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-      setComputed({ state: digest === request.request_hash ? "same" : "other", digest });
-    });
+    void sha256Of(bytesOf(request)).then((digest) => setComputed(
+      digest === null ? { state: "cannot", digest: "" } : { state: digest === request.request_hash ? "same" : "other", digest }));
   }, [request]);
   return (
     <>
@@ -346,13 +344,13 @@ function Answered({ kept, exchange }: { kept: Kept; exchange: Action | undefined
       {came && kept.answer_empty_reason && (
         <p class="warn">
           The hash the record holds of the answer is not the hash of nothing, and a note beside the record, which its hash does not cover,
-          says that no answer was stated. That is so after a reply of blank lines alone, and after a change to the note. The
-          note: <Given text={kept.answer_empty_reason} />
+          says that no answer was stated. That is so in a record from before 1.4.0 after a reply of blank lines alone, and after
+          a change to the note. The note: <Given text={kept.answer_empty_reason} />
         </p>
       )}
       {came && (
         <p class="meta">
-          The record holds the hash of {its} and not its words{kept.record_scope !== MCP && ", which a request kept later can hold"}. The hash: <code><Shown text={hash} /></code>
+          The record holds the hash of {its} and not its words. The hash: <code><Shown text={hash} /></code>
         </p>
       )}
     </>
@@ -411,7 +409,7 @@ function StandsOut({ kept }: { kept: Kept }) {
 }
 
 export function RecordView({ opened }: { opened: Opened }) {
-  const { kept, checked, request } = opened;
+  const { kept, checked, request, words } = opened;
   const exchange = useMemo(() => exchangeOf(kept), [kept]);
   return (
     <article class="record" aria-label="Record">
@@ -441,11 +439,14 @@ export function RecordView({ opened }: { opened: Opened }) {
         ? (
           <p class="warn disposed">
             What this record held was disposed of on {when(kept.disposed.at)}. Its hash, its time, its classification, its sources, whether
-            learning was frozen and some notes beside its hash are kept. The text of its question, its request and its answer is not
-            kept. Any source it names is shown below, and can repeat words of them. The reason given: <Shown text={kept.disposed.reason} />
+            learning was frozen and some notes beside its hash are kept. The copy kept of its answer was deleted, if there was one, and
+            so was its request, unless another record has the same one. The words of its question and its answer can still stand in the
+            requests kept of later turns of its conversation, for as long as those are kept, and those of its answer in the citation
+            capture's file, if that was on. Any source it names is shown below, and can repeat words of them. The reason
+            given: <Shown text={kept.disposed.reason} />
           </p>
         )
-        : <Question request={request} door={kept.record_scope} />}
+        : <><Question request={request} door={kept.record_scope} /><AnswerBox kept={kept} checked={checked} words={words} /></>}
       <StandsOut kept={kept} />
       {kept.disposed
         ? <section class="panel" aria-labelledby="shown"><h2 id="shown">Its sources</h2><Sources kept={kept} /></section>

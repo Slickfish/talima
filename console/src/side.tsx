@@ -1,5 +1,6 @@
 // Beside a record (UI-1): what a person says of the answer, and the evidence someone else can check.
 import { useEffect, useState } from "preact/hooks";
+import { type Words, unread } from "./answer";
 import { type Failed, act, read, save } from "./api";
 import { REVIEWED, UNDECLARED, brief, many, short } from "./format";
 import type { Kept } from "./record";
@@ -29,7 +30,8 @@ function counts(kept: Kept, counted: number): string {
   return `It counts for each of the ${counted} claims the answer used, shared equally among them.${last}`;
 }
 
-export function ReviewBox({ kept, reviewed }: { kept: Kept; reviewed: () => void }) {
+/** `next` leads on to the next answer that waits, for a person who came to this one through those. */
+export function ReviewBox({ kept, words, reviewed, next }: { kept: Kept; words: Words; reviewed: () => void; next?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<Verdict | null>(null);
   const [failure, setFailure] = useState<Failed | null>(null);
@@ -56,6 +58,7 @@ export function ReviewBox({ kept, reviewed }: { kept: Kept; reviewed: () => void
             : <>Reviewed {brief(kept.review.at)}{kept.review.n > 1 && ` (the latest of ${many(kept.review.n, "review")})`} as <Given text={state} /></>}
         </p>
       )}
+      {counted > 0 && unread(words) && <p class="warn">{unread(words)}</p>}
       <div class="verdicts">
         {WORDS.map(([verdict, words]) => (
           <button type="button" class={`verdict ${verdict}`} disabled={busy || counted === 0} onClick={() => void say(verdict)}>{words}</button>
@@ -64,6 +67,7 @@ export function ReviewBox({ kept, reviewed }: { kept: Kept; reviewed: () => void
       <p class="meta">{counts(kept, counted)}</p>
       <div aria-live="polite">
         {done && <p class="said good">Recorded: {REVIEWED[done]}.</p>}
+        {done && next && <button type="button" class="primary" onClick={next}>Go to the next one</button>}
         {failure && <p class="failure" role="alert">Not recorded. <Shown text={failure.say} /></p>}
       </div>
     </section>
@@ -151,7 +155,7 @@ export function EvidenceBox({ kept }: { kept: Kept }) {
           <button type="button" class="primary" onClick={() => void make()}>Make the evidence file</button>
           <button type="button" class="quiet" onClick={() => void key()}>Make the instance's key file</button>
           <p class="meta">
-            Whoever checks it runs <code>nexus-verify</code> on the two files, without this instance. Send the key file by
+            Whoever checks it runs <code>talima-verify</code> on the two files, without this instance. Send the key file by
             another way than the evidence: a key that comes with it proves less.
           </p>
           <h3>Proof</h3>
@@ -159,7 +163,7 @@ export function EvidenceBox({ kept }: { kept: Kept }) {
             {signature ? <>Block {signature.block_index} was signed {signature.signed === "seal" ? "as it was sealed" : "after it was sealed, when this evidence was asked for"}. The key: <code><Shown text={short(signature.key_id)} /></code></> : "No signature."}
           </p>
           <p class="meta">
-            {held.anchors.length ? "It carries an outside authority's stamp of when, which nexus-verify checks with that authority's certificate." : "No outside authority has stamped when: its time is this instance's own word."}
+            {held.anchors.length ? "It carries an outside authority's stamp of when, which talima-verify checks with that authority's certificate." : "No outside authority has stamped when: its time is this instance's own word."}
           </p>
         </>
       )}

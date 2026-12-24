@@ -2,7 +2,7 @@
 
 NetworkX DiGraph in RAM. High plasticity. Phase 3 implements the storage and
 mutation surface; Phase 5 KAIROS handles the consolidation pass that promotes
-edges with fire_count >= 7 into the SQLite neocortex.
+the edges turns have used often enough (UF-3) into the SQLite neocortex.
 """
 from __future__ import annotations
 

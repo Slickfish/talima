@@ -27,8 +27,8 @@ documents cite:
   - A flaky test is a defect: find the cause; never retry to green, mark it flaky or widen a tolerance (law 10).
   - Anything touching paths, clocks, encodings, sockets or line endings must pass on Windows and macOS in CI
     (law 11).
-  - Learning is frozen by default on every new instance (console and MCP) until the recurrence defect is fixed and an
-    operator unfreezes deliberately with the before/after script (law 12).
+  - Learning is frozen by default on every new instance (console and MCP) until its operator unfreezes it deliberately,
+    with the two scripts that say what that would do and what it did (law 12).
   - No secrets in the repository: `.env.example` only (law 13).
   - The operator's instance is never the test bed: scripts that read it are read-only (`mode=ro` plus a
     write-refusing authorizer, the database's path on the first line) (law 15).

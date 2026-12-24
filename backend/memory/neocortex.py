@@ -1,11 +1,14 @@
 """Neocortex (Layer 2 of arch §7.1) — persistent graph in tiered SQLite.
 
 Wraps the Phase 2 TripleStore so the hippocampus / neocortex split is
-explicit. Promotion from hippocampus is gated by fire_count >= threshold
-(arch §7.2 CONSOLIDATION_THRESHOLD = 7). No triple is ever deleted (Law 4).
+explicit. Promotion from hippocampus is gated by what turns used (`clears`,
+below): seven turns that said both terms, each in the question or in the
+answer, over three episodes (arch §7.2 CONSOLIDATION_THRESHOLD = 7, E.2, UF-3). No triple is ever
+deleted (Law 4).
 """
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 from pathlib import Path
@@ -20,10 +23,15 @@ if TYPE_CHECKING:
     from backend.memory.hippocampus import Hippocampus
 
 
-CONSOLIDATION_THRESHOLD = 7   # arch §7.2 — fire_count required for promotion
+CONSOLIDATION_THRESHOLD = 7   # arch §7.2 — turns that used the pair, required for promotion
 
 logger = logging.getLogger("nexus.neocortex")
 
+# UF-3 (B-17) — WHAT IS COUNTED. Both stages count turns that SAID both terms
+# (backend/cortex/uses.py). Until UF-3 they counted the signals that crossed the
+# edge, which every turn in its neighbourhood sent; the two thresholds are what
+# they were.
+#
 # E.2 — second stage of the consolidation gate. CONSOLIDATION_THRESHOLD is
 # intensity within a session (early-phase LTP); this is recurrence across
 # refractory-separated episodes (late-phase LTP, which is what makes a
@@ -60,6 +68,31 @@ def _default_recurrence_threshold() -> int:
             raw, DEFAULT_RECURRENCE_THRESHOLD)
         return DEFAULT_RECURRENCE_THRESHOLD
 NEOCORTEX_SOURCE        = "hippocampus_consolidation"
+
+
+def clears(edge, uses: int, episodes: int) -> bool:
+    """The gate, and the one place that says what it reads: enough turns that said both terms, in enough episodes."""
+    return edge.uses >= uses and edge.episodes >= episodes
+
+
+def counting(hippocampus: "Hippocampus") -> dict:
+    """UF-3 — how far the count has come, for `/kairos/status`: a gate that admits nothing for weeks, because uses are
+    counted from nothing since the day this version first ran live, must not read as a gate that is broken."""
+    from backend.learning import learning_frozen
+    need, apart, kept = CONSOLIDATION_THRESHOLD, _default_recurrence_threshold(), not learning_frozen()
+    used = [e for e in hippocampus.edges() if e.uses]
+    clear = sum(1 for e in used if clears(e, need, apart))
+    since = min((e.first_used_at for e in used), default=None)
+    if not used:
+        display = "counting uses: no turn has used a pair yet, so there is nothing to admit"
+    else:
+        day = datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%d")
+        display = (f"counting uses since {day} (UTC): {len(used)} pair(s) used, {clear} of them often enough to become an "
+                   f"association ({need} turns, over {apart} episodes)")
+    if not kept:
+        display += "; learning is frozen, so what this process counts is kept nowhere"
+    return {"since": since, "pairs_used": len(used), "pairs_that_clear": clear, "uses_needed": need, "episodes_needed": apart,
+            "kept": kept, "display": display}
 
 
 class Neocortex:
@@ -151,17 +184,17 @@ class Neocortex:
         recurrence_threshold: int | None = None,
         relation: str = "co_activated",
     ) -> int:
-        """Promote each hippocampus edge that clears BOTH stages of the gate.
+        """Promote each hippocampus edge that clears BOTH stages of the gate
+        (`clears`).
 
-        Stage 1 — intensity: `fire_count >= threshold` (7). Unchanged in
-        value and meaning (I-1): this reads in-memory co-activation, never
-        `TripleStore.fire()`'s retrieval-frequency counter.
+        Stage 1 — intensity: `uses >= threshold` (7), the turns that said both
+        terms, each in the question or in the answer (UF-3). Never `TripleStore.fire()`'s counter
+        (I-1), and since UF-3 not the signals that crossed the edge.
 
-        Stage 2 — recurrence (E.2): `recurrence_count >= recurrence_threshold`
-        (3). An association must survive several refractory-separated
-        episodes, not merely fire hard once. This is what distinguishes a
-        genuine association reinforced across sessions from query scaffolding
-        co-firing in a single afternoon.
+        Stage 2 — recurrence (E.2): `episodes >= recurrence_threshold` (3),
+        uses half a day apart. An association must be come back to, not merely
+        used hard once: that tells one reinforced across sessions from the
+        words of a single afternoon's questions.
 
         Returns the count of edges promoted. Promoted edges remain in the
         hippocampus until the next session-clear; the neocortex copy is
@@ -178,8 +211,7 @@ class Neocortex:
         # next cycle after an unfreeze, exactly as a refused edge is.
         from backend.learning import learning_frozen, record_skip
         if learning_frozen():
-            would = sum(1 for e in hippocampus.edges()
-                        if e.fire_count >= threshold and e.recurrence_count >= recurrence_threshold)
+            would = sum(1 for e in hippocampus.edges() if clears(e, threshold, recurrence_threshold))
             record_skip("Neocortex.consolidate_from_hippocampus", would)
             self.summarise_refusals()
             return 0
@@ -217,9 +249,7 @@ class Neocortex:
                             recurrence_threshold, relation) -> int:
         promoted = 0
         for edge in list(hippocampus.edges()):
-            if edge.fire_count < threshold:
-                continue
-            if edge.recurrence_count < recurrence_threshold:
+            if not clears(edge, threshold, recurrence_threshold):
                 continue
             self.last_refusals["attempted"] += 1
             try:

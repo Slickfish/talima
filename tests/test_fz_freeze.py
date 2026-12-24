@@ -80,6 +80,7 @@ PERMITTED_UNDER_FROZEN: dict[tuple[str, str, str], tuple[str, str]] = {
     # W10c — the one statement that writes request_bodies is `_insert_request_body` (record_turn calls it inside
     # the record's transaction; the interceptor's pre-forward write calls it too): the same write, under its own name.
     ("request_bodies", "turn", "lineage._insert_request_body"):  ("record", "W0b: the exact request bytes, verified by the record's request_hash"),
+    ("answer_bodies", "turn", "lineage._keep_answer"):           ("record", "UF-1: the answer's words, verified by the record's answer_hash; only while NEXUS_KEEP_ANSWERS is on"),
     ("inference_configs", "turn", "lineage.record_turn"):        ("record", "W0b: the options sent, keyed by a hash the record seals"),
     ("environments", "turn", "lineage.record_turn"):             ("record", "W0b: the runtime facts, keyed by a hash the record seals"),
     ("triple_work_unit", "turn", "work_units.admit"):            ("record", "attribution junction, admission not use"),
@@ -178,6 +179,7 @@ def _rig(tmp_path, monkeypatch, mode: str, since: str | None = None):
     else:
         monkeypatch.setenv("NEXUS_LEARNING_FROZEN_SINCE", since)
     monkeypatch.setenv("NEXUS_REFRACTORY_HOURS", "0")
+    monkeypatch.setenv("NEXUS_KEEP_ANSWERS", "on")          # UF-1: a writer that is off by default is driven here too
     monkeypatch.delenv("NEXUS_RECURRENCE_THRESHOLD", raising=False)
     monkeypatch.setenv("NEXUS_CALIBRATION_LOG", str(tmp_path / "cal.jsonl"))
     monkeypatch.setenv("NEXUS_API_TOKEN", TOKEN)
@@ -292,7 +294,10 @@ def test_live_trace_contains_learning_pairs(tmp_path, monkeypatch):
           f"promoted {d['promoted']}; slow host read {slow.reads} times")
     assert set(seen) == set(LEARNING_PAIRS), sorted(set(LEARNING_PAIRS) - set(seen))
     assert all(n > 0 for n in seen.values())
-    assert d["promoted"][0] == 5, "the planted counters were promoted at the shipped threshold"
+    # UF-3: 5 -> 25. The five planted, and the twenty pairs of what this stub's one sentence and the four questions say in
+    # seven or more of the ten turns before the first cycle, each turn an episode of its own here (NEXUS_REFRACTORY_HOURS=0).
+    # Counted from what was said, so no host's speed can move it, where the crossings this once read could.
+    assert d["promoted"][0] == 25, "the planted counters and the turns' own uses were promoted at the shipped threshold"
     assert slow.reads == 0, "the host's clock reached the drivers"
 
 

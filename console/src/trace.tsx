@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Failed } from "./api";
 import { type Opened, RecordView, openRecord } from "./record";
-import { type Asked, NOTHING_ASKED, Records } from "./records";
+import { AWAITING, type Asked, NOTHING_ASKED, Records } from "./records";
 import { EvidenceBox, ReviewBox } from "./side";
 import { Shown } from "./text";
 
@@ -88,8 +88,9 @@ export function Trace() {
       <aside class="side" aria-label="Review and evidence">
         {opened && (
           <>
-            <ReviewBox key={`review-${opened.kept.lineage_id}`} kept={opened.kept}
-              reviewed={() => { void open(opened.kept.lineage_id); setSeen(seen + 1); }} />
+            <ReviewBox key={`review-${opened.kept.lineage_id}`} kept={opened.kept} words={opened.words}
+              reviewed={() => { void open(opened.kept.lineage_id); setSeen(seen + 1); }}
+              next={at.asked.review === AWAITING ? () => { go({ ...at, id: "" }, "push"); setSeen(seen + 1); } : undefined} />
             <EvidenceBox key={`evidence-${opened.kept.lineage_id}`} kept={opened.kept} />
           </>
         )}

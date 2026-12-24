@@ -220,7 +220,8 @@ def open_read_only(path: "Path | str", *,
             raise ReadOnlyRefused(
                 f"this script reads SQLite stores only; a database URL was given ({redacted(str(path))}). "
                 f"The scripts that take one are replay_check.py, archive_pregate.py, "
-                f"archive_consolidation.py, cp_b49_tally.py, as2_instance_windows.py, diag_downstream.py, "
+                f"archive_consolidation.py, cp_b49_tally.py, as2_instance_windows.py, diag_downstream.py, unit_ledger.py, "
+                f"unfreeze_decision.py, unfreeze_after.py, store_hygiene_report.py, "
                 f"export_postgres_to_sqlite.py and backup.py (its --database-url)")
         return open_read_only_postgres(str(path))
     conn = sqlite3.connect(read_only_uri(path), uri=True)

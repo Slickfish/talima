@@ -6,6 +6,9 @@ and for the list. Each is about what the turn was given, never about a person or
 THE LIST is newest first and reads at most `READ_MAX` records for one request. It says how many it read and how far
 back that got, and hands on a cursor, so a match further back is never reported as no match.
 
+THE QUEUE (UF-1) is the same list asked for `review=awaiting` and `order=oldest`: the answers nobody has reviewed whose
+review would count for a claim, oldest first, each with whether its words can be read.
+
 NO PERSON narrows, orders or counts it, and no row names one: a list of one person's work is the aggregate this
 instance does not make (the just-culture line). Who answered for an answer is on the record itself.
 """
@@ -15,6 +18,7 @@ import json
 import math
 from dataclasses import dataclass
 
+from backend import answer_view
 from backend import one_level as _one_level
 from backend import request_view
 from backend.kb import as_of as _as_of
@@ -23,7 +27,7 @@ from backend.kb.tiered_store import SOURCE_CLASS, UNKNOWN_CLASS
 from backend.memory.lineage import FULL_TURN, INTERCEPTED, RECORD_SCOPES
 
 ROUTE = "/lineage/search"
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2                         # 2: `review=awaiting`, `order`, and `answer_readable` on a row of that queue
 
 #: What each flag says, on the payload too, so no reader has to guess.
 FLAGS = {
@@ -40,7 +44,9 @@ OWN_MAKING = frozenset({"extraction", "consolidation", "procedural"})
 
 #: What an accepted act on a record says of it.
 SAYS = {"confirming": "right", "contradicting": "wrong", "neutral": "not_sure"}
-REVIEWS = ("none", "any", *SAYS.values())
+AWAITING = "awaiting"                        # not reviewed, and a review of it would count for a claim
+REVIEWS = ("none", "any", AWAITING, *SAYS.values())
+ORDERS = ("newest", "oldest")
 
 READ_MAX, READ_AT_ONCE = 1000, 500           # records one request reads (MEASURED: UI-1.md, U4), and how many at once
 READ_BYTES = 32 * 1024 * 1024                # of kept requests, that words are looked for in (MEASURED, the same)
@@ -170,27 +176,30 @@ class Asked:
     columns: dict
     before: "tuple[float, str] | None"
     limit: int
+    oldest_first: bool = False
 
 
 def asked(*, q: str, flag: str, review: str, record_scope: str, scope: str, work_unit: str, model: str, since: str,
-          until: str, cursor: str, limit: int) -> Asked:
+          until: str, cursor: str, limit: int, order: str = "") -> Asked:
     if len(q) > QUERY_MAX:
         raise Refused("query_too_long", chars=len(q), max=QUERY_MAX)
     return Asked(tuple(q.lower().split()), _one_of("flag", flag, ("any", *FLAGS)), _one_of("review", review, REVIEWS),
                  {"record_scope": _one_of("record_scope", record_scope, RECORD_SCOPES), "scope": scope or None,
                   "work_unit": work_unit or None, "model": model or None, "since": _instant(since),
-                  "until": _instant(until)}, _place(cursor), max(1, min(int(limit), 100)))
+                  "until": _instant(until)}, _place(cursor), max(1, min(int(limit), 100)),
+                 _one_of("order", order, ORDERS) == "oldest")
 
 
 def page(services, view, want: Asked) -> dict:
-    """The records `want` asks for at `view`'s level, newest first, as far as one request reads."""
+    """The records `want` asks for at `view`'s level, in the order it asks for, as far as one request reads."""
     lineage, conn = services.lineage, services.store.conn
     said, claims, disposed = reviews(conn), {}, lineage.tombstoned()
     superseded = _one_level.superseded(services, view)
     rows, read, weighed, last, more, full = [], 0, 0, want.before, True, False
     while more and not full and len(rows) < want.limit and read < READ_MAX:
         size = min(READ_AT_ONCE, READ_MAX - read)
-        batch = [dict(r) for r in lineage.page(level=view.level, before=last, limit=size, **want.columns)]
+        batch = [dict(r) for r in lineage.page(level=view.level, before=last, limit=size, oldest_first=want.oldest_first,
+                                               **want.columns)]
         more = len(batch) == size
         if want.words:
             fit = _fit(batch, READ_BYTES - weighed) or (0 if read else 1)     # one is read whatever it weighs
@@ -208,6 +217,7 @@ def page(services, view, want: Asked) -> dict:
             row["search"] = search_of(searches.get(row["lineage_id"], []), row["gateway"])
             row["flags"] = flags_of(row["injected"], float(row["ts"]), row["gateway"], claims, row["search"])
             row["review"] = said.get(row["lineage_id"], UNREVIEWED)
+            row["awaiting"] = awaits(row, row["lineage_id"] in disposed)
             if _wanted(want, row, kept):
                 rows.append(row)
                 if len(rows) == want.limit:
@@ -215,7 +225,8 @@ def page(services, view, want: Asked) -> dict:
                     break
     questions = request_view.questions(lineage, rows)
     return {
-        "records": [_shown(row, questions[row["lineage_id"]], lineage, disposed) for row in rows],
+        "records": [{**_shown(row, questions[row["lineage_id"]], lineage, disposed),
+                     **(_readable(services, row) if want.review == AWAITING else {})} for row in rows],
         "read": read, "read_limit": READ_MAX, "read_limit_bytes": READ_BYTES, "read_back_to": last[0] if read else None,
         "next": f"{last[0]!r}~{last[1]}" if more else None,
         "flag_meaning": FLAGS, "note": NOTE, "contract_version": CONTRACT_VERSION, **view.declared(),
@@ -241,11 +252,28 @@ def _kept_words(lineage, batch: list, claims: dict) -> dict:
         *(words.get(i.get("belief_id"), "") for i in row["injected"])]).lower() for row in batch}
 
 
+def awaits(row: dict, disposed: bool) -> bool:
+    """Whether nobody has reviewed this answer and a review of it would count: the outcome route counts one for each
+    claim the record injected and did not mark uncited. There must be an answer to judge: a disposed record's is gone,
+    and a turn that got none back has none."""
+    return (row["review"]["state"] == "none" and not disposed and row["said_hash"] != answer_view.NOTHING
+            and any(i.get("belief_id") is not None and i.get("cited") is not False for i in row["injected"]))
+
+
+def _readable(services, row: dict) -> dict:
+    """Whether the answer of a record in the queue can be read, which a review made in earnest needs."""
+    rec = services.lineage.get(row["lineage_id"])
+    return {"answer_readable": answer_view.readable(services.lineage, rec, level=_one_level.in_force(services, rec))}
+
+
 def _wanted(want: Asked, row: dict, kept: "dict | None") -> bool:
     if want.flag and not any(want.flag in ("any", f["flag"]) for f in row["flags"]):
         return False
     state = row["review"]["state"]
-    if want.review and not (state != "none" if want.review == "any" else state == want.review):
+    if want.review == AWAITING:
+        if not row["awaiting"]:
+            return False
+    elif want.review and not (state != "none" if want.review == "any" else state == want.review):
         return False
     return kept is None or all(w in kept[row["lineage_id"]] or row["lineage_id"].startswith(w) for w in want.words)
 

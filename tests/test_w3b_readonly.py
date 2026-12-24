@@ -92,7 +92,10 @@ NO_PG = "no Postgres named: NEXUS_TEST_DATABASE_URL is unset (the Postgres job s
 URL_CAPABLE = {"scripts/replay_check.py", "scripts/archive_pregate.py", "scripts/archive_consolidation.py",
                "scripts/cp_b49_tally.py", "scripts/as2_instance_windows.py", "scripts/diag_downstream.py",
                "scripts/export_postgres_to_sqlite.py",                  # W3b part 4: the export's source
-               "scripts/backup.py"}                                     # W3b part 5: the hosted store's backup
+               "scripts/backup.py",                                     # W3b part 5: the hosted store's backup
+               "scripts/unit_ledger.py",                                # UF-2: the ledger per work unit
+               "scripts/unfreeze_decision.py", "scripts/unfreeze_after.py",  # UF-3: before an unfreeze, and after it
+               "scripts/store_hygiene_report.py"}                       # UF-4: what a store holds that it should not
 RO_PASSWORD = "ro-pw-planted"
 
 

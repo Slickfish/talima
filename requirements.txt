@@ -7,8 +7,8 @@ uvicorn[standard]>=0.27.0
 httpx>=0.27.0
 pydantic>=2.5.0
 
-# Phase 2 — KB + LlamaIndex + adaptive granularity
-llama-index-core>=0.10.0
+# Phase 2 — KB + adaptive granularity. llama-index-core is not required (UF-0): backend/kb/llama_index_wrap.py, which
+# nothing in NEXUS calls, says so when it is asked for without it.
 SPARQLWrapper>=2.0.0
 
 # Phase 3 — Cortex + Hebbian

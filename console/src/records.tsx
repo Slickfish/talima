@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { type Failed, levelsOf, read } from "./api";
 import { DOORS, REVIEWED, UNDECLARED, brief, instant, many, when } from "./format";
+import { Questions } from "./queue";
 import { Door } from "./said";
 import { Given, Shown, plainly } from "./text";
 
@@ -12,6 +13,7 @@ type Row = {
   lineage_id: string; ts: number; question: string | null; question_chars: number | null; question_missing: string | null;
   model_id: string; record_scope: string; scope: string | null; work_unit_id: string | null; sealed: boolean;
   sources: number; cited: number | null; web_search: { shown: boolean | null } | null; disposed: boolean; flags: Flag[]; review: Review;
+  answer_readable?: boolean;                                   // said of the answers that wait for a review
 };
 type Listed = {
   records: Row[]; read: number; read_back_to: number | null; next: string | null; classification: string; other_levels: string[];
@@ -33,7 +35,9 @@ const FLAG_CHIPS: Array<[string, string]> = [
   ["prominence_zero", "Prominence 0.00"],
   ["gateway_withheld", "Search result withheld"],
 ];
-const REVIEW_CHIPS: Array<[string, string]> = [["none", "Not reviewed"], ["wrong", "Reviewed wrong"]];
+/** The answers that wait for a review that would count for a claim (UF-1): the one list read from the oldest on. */
+export const AWAITING = "awaiting";
+const REVIEW_CHIPS: Array<[string, string]> = [[AWAITING, "To review, oldest first"], ["none", "Not reviewed"], ["wrong", "Reviewed wrong"]];
 
 /** Why a record has no question to show, in a few words; the record's own page says it in full. */
 export const NO_QUESTION: Record<string, string> = {
@@ -89,6 +93,7 @@ function Card({ row, open, pick }: { row: Row; open: boolean; pick: (id: string)
           {brief(row.ts)}{!row.disposed && <> · <Door of={row.record_scope} /></>} · <span class="mono"><Shown text={row.lineage_id.slice(0, 8)} /></span>
         </span>
         <span class="meta">{sourcesOf(row)}</span>
+        {row.answer_readable !== undefined && <span class="meta">{row.answer_readable ? "Its answer can be read" : "Its answer cannot be shown"}</span>}
         {row.flags.map((flag) => <span class="flag"><FlagWords flag={flag} /></span>)}
         {row.review.state !== "none" && (
           <span class={row.review.state === "wrong" ? "reviewed wrong" : "reviewed"}>Reviewed: {REVIEWED[row.review.state] ?? <Given text={row.review.state} />}</span>
@@ -128,10 +133,15 @@ function Field({ label, name, value, change, type = "text" }: {
 const atLevel = (level: string): string => (level === UNDECLARED ? "whose classification is not declared" : `at ${level}`);
 
 /** What an empty list says: which level it is of, how far it was read, and that no other level was looked at. */
-function nothing(last: Listed, readSoFar: number, narrowed: boolean): string {
+function nothing(last: Listed, readSoFar: number, narrowed: boolean, waiting: boolean): string {
   const others = last.other_levels.length > 0;
   const these = others ? ` ${atLevel(last.classification)}` : "";
   const elsewhere = others ? ` Records at other levels were not searched (${last.other_levels.join(", ")}).` : "";
+  if (waiting) {
+    const upTo = last.next && last.read_back_to !== null ? ` in the oldest ${many(readSoFar, "record")}, up to ${when(last.read_back_to)}` : "";
+    return narrowed ? `Nothing matched among the answers${these} that wait for a review${upTo}.${elsewhere}`
+      : `No answer${these} waits for a review that would count${upTo}.${elsewhere}`;
+  }
   if (last.next && last.read_back_to !== null) {
     return `Nothing matched in the newest ${many(readSoFar, "record")}${these}, back to ${when(last.read_back_to)}.${elsewhere}`;
   }
@@ -153,13 +163,14 @@ export function Records({ asked, ask, open, beside, pick, shown, seen }: {
   const searched = useRef(asked.q);                          // the words this box last asked for
   const [levels, setLevels] = useState<string[]>([]);
   const turn = useRef(0);
+  const waiting = asked.review === AWAITING;
   const wanted = asked.classification || beside;             // `beside` is the level of the record opened, "" with none
 
   async function load(cursor?: string) {
     const mine = ++turn.current;
     setBusy(true);
     const got = await read<Listed>("/lineage/search", {
-      ...asked, classification: wanted, since: instant(asked.since), until: instant(asked.until), cursor,
+      ...asked, classification: wanted, since: instant(asked.since), until: instant(asked.until), cursor, order: waiting ? "oldest" : "",
     });
     if (mine !== turn.current) return;                      // a later question was asked while this one was read
     setBusy(false);
@@ -193,7 +204,7 @@ export function Records({ asked, ask, open, beside, pick, shown, seen }: {
     ask({ ...asked, q: words });
   }
 
-  const narrowed = Object.entries(asked).some(([name, value]) => value !== "" && name !== "classification");
+  const narrowed = Object.entries(asked).some(([name, value]) => value !== "" && name !== "classification" && !(waiting && name === "review"));
   const change = (name: keyof Asked) => (value: string) => ask({ ...asked, [name]: value });
   const drawn = !wanted || last?.classification === wanted ? rows : [];     // never one level's rows under another's name
   return (
@@ -231,14 +242,15 @@ export function Records({ asked, ask, open, beside, pick, shown, seen }: {
       )}
       <div aria-live="polite" class="list-state">
         {failure && !levelsOf(failure).length && <p class="failure" role="alert"><Shown text={failure.say} /></p>}
-        {!failure && !busy && rows.length === 0 && last && <p class="empty"><Shown text={nothing(last, read_, narrowed)} /></p>}
+        {!failure && !busy && rows.length === 0 && last && <p class="empty"><Shown text={nothing(last, read_, narrowed, waiting)} /></p>}
       </div>
+      {waiting && last && <Questions level={last.classification} seen={seen} />}
       <ul class="cards">
         {drawn.map((row) => <Card key={row.lineage_id} row={row} open={row.lineage_id === open} pick={pick} />)}
       </ul>
       {last?.next && (
         <button type="button" class="further" disabled={busy} onClick={() => void load(last.next ?? undefined)}>
-          {busy ? "Reading…" : "Read further back"}
+          {busy ? "Reading…" : waiting ? "Read further on" : "Read further back"}
         </button>
       )}
     </section>

@@ -188,9 +188,9 @@ def test_kairos_consolidation_fires_every_cycle_including_zero(tmp_path):
     hippo = Hippocampus()
     hippo.ingest_triple("alpha", "is_a", "thing", weight=0.8)
     edge = hippo.get_edge("alpha", "thing")
-    edge.fire_count, edge.recurrence_count = 12, 5
+    edge.uses, edge.episodes = 12, 5
     hippo.add_edge(SynapticEdge(source="beta", target="alpha", weight=0.7,
-                                fire_count=9, recurrence_count=4))
+                                uses=9, episodes=4))
     (tmp_path / "busy").mkdir(exist_ok=True)
     busy = _kairos(tmp_path / "busy", hippo)
     queued2: list = []

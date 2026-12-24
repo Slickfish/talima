@@ -657,6 +657,14 @@ ANSWERED_COLUMNS = {
         (3, "raw_bytes",     "INTEGER", 1, None, 0),             # W0b — the uncompressed length, checked on verify
         (4, "first_seen_ts", "REAL",    1, None, 0),             # W0b — the first record that kept these bytes
     }),
+    # UF-1 — an answer's words, kept while NEXUS_KEEP_ANSWERS is on (off by default). Beside the record as the request is:
+    # verified by the hash it seals, never in its hash, and deleted when it is disposed of. One row a record, none shared.
+    "answer_bodies": frozenset({
+        (0, "lineage_id",    "TEXT",    0, None, 1),             # UF-1 — the record it stands beside; its answer_hash covers the bytes
+        (1, "encoding",      "TEXT",    1, None, 0),             # UF-1 — lineage.ANSWER_ENCODING
+        (2, "body",          "BLOB",    1, None, 0),             # UF-1 — zlib over the answer's UTF-8
+        (3, "raw_bytes",     "INTEGER", 1, None, 0),             # UF-1 — the uncompressed length, checked on verify
+    }),
     "inference_configs": frozenset({
         (0, "config_hash",   "TEXT",    0, None, 1),             # W0b — sha256 of the canonical options
         (1, "config_json",   "TEXT",    1, None, 0),             # W0b — the request body minus messages and seed, as sent
@@ -670,7 +678,7 @@ ANSWERED_COLUMNS = {
 }
 
 # W0b — every table declared in lineage.SCHEMA_SQL that this guard answers for.
-LINEAGE_DDL_TABLES = ("lineage_records", "request_bodies", "inference_configs", "environments")
+LINEAGE_DDL_TABLES = ("lineage_records", "request_bodies", "answer_bodies", "inference_configs", "environments")
 
 # LS — the reason the column arrived, as a value a test can read (the comment
 # beside the entry is for the reader; this is for tests/test_ls_learning_state.py).

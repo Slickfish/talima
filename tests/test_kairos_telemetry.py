@@ -230,15 +230,17 @@ def test_interval_respects_env_var(monkeypatch, tmp_path):
 
 # ---------- DRIFT GUARD — the mechanism this packet must not change ----------
 
-def test_consolidation_still_reads_synaptic_edge_fire_count():
+def test_consolidation_reads_the_graphs_own_count_of_uses():
     """Packet D changes only self-reporting.
 
-    Consolidation must keep iterating in-memory SynapticEdge.fire_count
-    (co-activation strength) at threshold 7 — NOT TripleStore.fire()'s
-    retrieval-frequency counter, which is salience wearing the same name.
+    Consolidation must keep iterating the in-memory graph at threshold 7 —
+    NOT TripleStore.fire()'s retrieval-frequency counter, which is salience.
     Swapping them would preserve the label and silently change the meaning:
     the F-02 error in a new location. Fails loudly if a later session
-    "helpfully" substitutes one for the other.
+    "helpfully" substitutes one for the other. UF-3 (B-17) changed what is
+    counted there, on the record: the turns that said both terms, and no
+    longer the signals that crossed the edge (`fire_count`, which was this
+    guard's name for "co-activation strength" and counted neighbourhood).
     """
     import inspect
     from backend.memory import neocortex as neo
@@ -251,7 +253,9 @@ def test_consolidation_still_reads_synaptic_edge_fire_count():
     src = (inspect.getsource(neo.Neocortex.consolidate_from_hippocampus)
            + inspect.getsource(neo.Neocortex._consolidation_loop))
     assert "hippocampus.edges()" in src        # reads the in-memory graph
-    assert "edge.fire_count < threshold" in src
+    assert "clears(edge, threshold, recurrence_threshold)" in src
+    gate = inspect.getsource(neo.clears)
+    assert "edge.uses >= uses" in gate and "fire_count" not in gate and "recurrence_count" not in gate
     assert "store.fire" not in src             # never the retrieval counter
 
     # And the store's counter remains a separate, untouched mechanism.

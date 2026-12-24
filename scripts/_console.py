@@ -32,7 +32,26 @@ WHY NOT PYTHONIOENCODING
 """
 from __future__ import annotations
 
+import errno
+import os
 import sys
+
+
+def to_whoever_reads(run, *args, stopped: int = 2) -> int:
+    """UF-2 — the exit code that `run(*args)` gives, once all it printed has gone out; and `stopped` where that could not
+    be, whatever it was saying then. Left to itself such an end is a traceback and exit 1, which some script here says
+    something else by. Whoever was reading has stopped (`… | head`: a broken pipe, which Windows calls an invalid
+    argument), and nothing is said of it; or the disk is full, or there is no output at all, and stderr says so."""
+    try:
+        code = run(*args)
+        sys.stdout.flush()
+        return code
+    except Exception as e:                                       # noqa: BLE001 — every one of them, or exit 1 means two things
+        if sys.stderr is not None and not (isinstance(e, OSError) and e.errno in (errno.EPIPE, errno.EINVAL)):
+            print(f"what this script prints could not be written: {e} ({type(e).__name__})", file=sys.stderr)
+        if sys.stdout is not None:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return stopped
 
 
 def force_utf8_stdio() -> None:

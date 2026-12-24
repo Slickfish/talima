@@ -44,6 +44,7 @@ from backend.kb.granularity import Granularity
 from backend.kb.retriever import TripleRetriever
 from backend.kb.tiered_store import TripleStore
 from backend.loop.agentic_loop import ANSWER_EMPTY_CONSOLE_MESSAGE, run_turn
+from backend.loop.history import wrap_answer
 from backend.loop.state import NexusLoopState
 from backend.memory.chain import NexusArchiveChain
 from backend.memory.lineage import LineageStore, _hash_payload_from_row, verify_sealed_lineage
@@ -407,6 +408,7 @@ ANSWERED_CONSUMERS = {
     "lineage.record_turn",        # the record: raw for response_hash, answer and reasoning hashed apart
     "capture_turn",               # the capture: answer and reasoning stored apart when on
     "evaluator.evaluate",         # the evaluator: answer only
+    "count_uses",                 # UF-3: the turns that said both terms of a pair: answer only, beside the question
     "extract_terms",              # prediction's fallback terms: answer only
     "carrier_entry",              # A's history carrier: the answer joins the history
     "len", "min",                 # the lengths and the window declaration
@@ -624,13 +626,36 @@ def test_t8_an_error_that_ends_a_reply_before_its_answer_is_declared_and_the_rea
     store.close(); lineage.close()
 
 
-def test_t8_blanks_before_an_error_are_no_part_of_an_answer(tmp_path, ollama):
-    """A line break came and then the error: no answer was begun, so the turn stands and says why it has none."""
+@pytest.mark.parametrize("pieces, blank, why, kept", [
+    (({"message": {"content": "\n"}}, {"error": RUNNER}), "\n", f"the model's server answered with an error: {RUNNER}", KEPT_OF_AN_ERROR),
+    (({"message": {"thinking": THINK_CLAIM}}, {"message": {"content": "\n \t\u3000\n"}, "done": True}), "\n \t\u3000\n",
+     "the reply contained only reasoning", "the reply contained only reasoning"),
+], ids=["before an error", "after a reasoning"])
+def test_t8_blanks_alone_are_no_answer_on_done_or_on_the_record(tmp_path, ollama, pieces, blank, why, kept):
+    """No answer was begun, so the turn stands and says why it has none, and what the record seals of an answer is
+    nothing: its hash is the hash of nothing and its length 0 (UI-B69; until 1.4.0 both were the blanks'). The reply as it
+    came is still what `response_hash` covers, and the next turn is sent an answer of nothing."""
     store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
-    _, provider = ollama(200, {"message": {"content": "\n"}}, {"error": RUNNER})
+    _, provider = ollama(200, *pieces)
+    state, done, _tokens = _turn(store, lineage, provider)
+    assert (done["answer_empty"], done["answer_empty_reason"], done["answer_chars"]) == (True, why, 0)
+    rec = lineage.get(done["lineage_id"])
+    assert (rec.answer_empty_reason, rec.answer_chars) == (kept, 0)
+    assert rec.answer_hash == hashlib.sha256(b"").hexdigest(), "nothing was stated, and the record says so by its hash"
+    assert rec.response_hash == hashlib.sha256(blank.encode("utf-8")).hexdigest() != rec.answer_hash, "what came is still told"
+    assert [m["content"] for m in state.messages if m["role"] == "assistant"] == [wrap_answer("", 1)]
+    store.close(); lineage.close()
+
+
+def test_t8_blanks_with_no_reason_beside_them_are_an_answer_as_they_came(tmp_path, ollama):
+    """With neither a reasoning nor an error the reply gives no reason, so nothing declares that no answer was stated:
+    what came is the answer, on `done` and on the record alike."""
+    store, lineage = _plant(tmp_path), LineageStore(tmp_path / "kb.db")
+    _, provider = ollama(200, {"message": {"content": "\n"}, "done": True})
     _, done, _tokens = _turn(store, lineage, provider)
-    assert (done["answer_empty"], done["answer_empty_reason"]) == (True, f"the model's server answered with an error: {RUNNER}")
-    assert lineage.get(done["lineage_id"]).answer_empty_reason == KEPT_OF_AN_ERROR
+    rec = lineage.get(done["lineage_id"])
+    assert (done["answer_empty"], done["answer_chars"], rec.answer_chars, rec.answer_empty_reason) == (False, 1, 1, None)
+    assert rec.answer_hash == rec.response_hash == hashlib.sha256(b"\n").hexdigest()
     store.close(); lineage.close()
 
 

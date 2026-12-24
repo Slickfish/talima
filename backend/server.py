@@ -54,7 +54,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt
 
+from backend import answer_view as _answer_view        # UF-1: an answer's words, for whoever reviews it
 from backend import classification as _marking          # UI-0
+from backend import ledger as _unit_ledger             # UF-2: what each work unit's turns were shown and used
 from backend import one_level as _one_level            # UI-0 B4: a view is bound to one level
 from backend import request_view as _request_view      # UI-1 (B-56): the request a record keeps
 from backend import traces as _traces                  # UI-1: the flags of a record, and the list of them
@@ -104,7 +106,7 @@ from backend.memory.hippocampus import Hippocampus
 from backend.memory import instance_key
 from backend.memory.kairos import KairosProcess
 from backend.memory.lineage import IDENTITY_ASSERTED, IDENTITY_PROXY, LineageStore, verify_sealed_lineage
-from backend.memory.neocortex import Neocortex
+from backend.memory.neocortex import Neocortex, counting
 from backend.memory.procedural import ProceduralMemory
 from backend.providers import LLMProvider, get_provider
 from backend.providers.backends import EXIT_UNKNOWN_BACKEND, BackendConfigError
@@ -2203,6 +2205,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "is_idle": services.kairos.is_idle,
             "session_active": services.kairos.session_active,
             "last_cycle": _one_level.cycle(services, last.__dict__ if last else None),            # UI-0 B4
+            "counting": counting(services.hippocampus),              # UF-3: since when, how many pairs, how many clear
         })
 
     @app.post("/kairos/cycle", dependencies=[Depends(require_token)])
@@ -2438,14 +2441,16 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     @app.get(_traces.ROUTE, dependencies=[Depends(require_token)])
     async def lineage_search(q: str = "", flag: str = "", review: str = "", record_scope: str = "", scope: str = "",
                              work_unit: str = "", model: str = "", since: str = "", until: str = "", cursor: str = "",
-                             limit: int = 25, classification: str = ""):
+                             limit: int = 25, classification: str = "", order: str = ""):
         """UI-1 — the records to look through, newest first, at one level: a
         row each with its question, its flags and whether it was reviewed. One
         request reads a bounded number and says how far back it got; `next`
-        reads on. No filter, search or count is by a person. Read-only."""
+        reads on. No filter, search or count is by a person. Read-only.
+        UF-1 — `review=awaiting` with `order=oldest` is the review queue."""
         try:
             want = _traces.asked(q=q, flag=flag, review=review, record_scope=record_scope, scope=scope,
-                                 work_unit=work_unit, model=model, since=since, until=until, cursor=cursor, limit=limit)
+                                 work_unit=work_unit, model=model, since=since, until=until, cursor=cursor, limit=limit,
+                                 order=order)
         except _traces.Refused as e:
             return JSONResponse(e.said, status_code=422)
         except _as_of.AsOfRefused as e:
@@ -2628,6 +2633,18 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         return JSONResponse({**_request_view.view(services.lineage, rec),
                              "marking_in_force": _one_level.in_force(services, rec),
                              "per_person": _request_view.PER_PERSON})
+
+    @app.get("/lineage/{lineage_id}/answer", dependencies=[Depends(require_token)])
+    async def lineage_answer(lineage_id: str):
+        """UF-1 — the answer's words, where a copy of them is held and
+        whether it hashes to the answer the record sealed; or `kept: false`
+        with the reason. Gated, as every /lineage read is. It names no
+        person."""
+        rec = services.lineage.get(lineage_id)
+        if rec is None:
+            return JSONResponse({"error": "unknown lineage_id"}, status_code=404)
+        level = _one_level.in_force(services, rec)
+        return JSONResponse({**_answer_view.view(services.lineage, rec, level=level), "marking_in_force": level})
 
     @app.get("/lineage/{lineage_id}/proof", dependencies=[Depends(require_token)])
     async def lineage_proof(lineage_id: str):
@@ -3098,6 +3115,24 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             },
         })
 
+    @app.get("/work-units/ledger", dependencies=[Depends(require_token)])
+    async def work_unit_ledger(since: str = "", until: str = "", work_unit: str = "", classification: str = ""):
+        """UF-2 (W12) — what the turns of each work unit were shown and what
+        their answers used of it, over a window of the record's own time, at
+        one level: counted from the record on every read, stored nowhere, and
+        counted a second way beside it (`reconciliation`, `counters`). With
+        `work_unit`, that unit's row and its claims. No figure is by a
+        person, and no row names one. Read-only."""
+        try:
+            window = {name: _as_of.resolve_instant(text)["ts"] if text.strip() else None
+                      for name, text in (("since", since), ("until", until))}
+            return JSONResponse(_unit_ledger.read(services.lineage.conn, _one_level.bind(services.lineage.levels(), classification),
+                                                  **window, work_unit=_clean_field(work_unit), most=_unit_ledger.RECORDS_MAX))
+        except _as_of.AsOfRefused as e:
+            return JSONResponse(e.payload(), status_code=422)
+        except _unit_ledger.TooLarge as e:
+            return JSONResponse(e.said, status_code=422)
+
     @governance.get("/budget", dependencies=[Depends(require_token)])
     async def governance_budget():
         """What the recalibration budget was spent on — per belief against
@@ -3398,6 +3433,21 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     payload.update(event_id=rec["event_id"], recorded=True)
             return JSONResponse(payload, status_code=REVOCATION_STATUS.get(e.refused, 409))
         return JSONResponse({"revoked": True, **made})
+
+    @app.get("/outcome/questions", dependencies=[Depends(require_token)])
+    async def outcome_questions(classification: str = ""):
+        """UF-1 — the claims this process asked about (CL-2) that nobody has
+        answered since: each question again, with the three bodies its answer
+        takes at `/outcome/confirm`, at one level. Read-only: it puts no
+        question, so the switch and the day's cap hold. No person is named."""
+        now, asker = time.time(), getattr(services.kairos, "label_asker", None)
+        said = _questions.declaration(asker, now=now)
+        return JSONResponse({
+            **_one_level.open_questions(
+                services, _questions.still_open(services.store, services.lineage, asker, now=now), classification),
+            "setting": said["setting"], "in_force": said["in_force"], "per_day": said["per_day"]["in_force"],
+            "window_days": said["window_days"], "note": said["note"],
+            "contract_version": _questions.CONTRACT_VERSION})
 
     @app.post("/outcome/confirm", dependencies=[Depends(require_token)])
     async def outcome_confirm(req: OutcomeConfirmReq):

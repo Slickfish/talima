@@ -105,6 +105,25 @@ def capture_turn(*, lineage_id: str, response_text: str,
         return False
 
 
+def answer_of(lineage_id: str) -> "str | None":
+    """UF-1 — the answer this file holds for a record, or None. Read whether or not the capture is on now, and never
+    trusted: a reader compares its hash with the one the record sealed (`backend/answer_view.py`)."""
+    try:
+        with capture_path().open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if lineage_id not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:                       # a line cut short by a crash hides no other
+                    continue
+                if isinstance(row, dict) and row.get("lineage_id") == lineage_id and isinstance(row.get("answer"), str):
+                    return row["answer"]
+    except OSError:
+        return None
+    return None
+
+
 def coverage() -> dict:
     """The declared surface: enabled state and captured-turn count. Reading
     must not create the file (off means nothing)."""

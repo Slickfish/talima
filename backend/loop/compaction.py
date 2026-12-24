@@ -242,10 +242,11 @@ def graph_collapse(hippocampus: "Hippocampus | None") -> int:
         avg = (edge_ab.current_weight() + edge_bc.current_weight()) / 2.0
         # E.3 / I-2 — carry recurrence forward onto the synthesised edge.
         # MAX, not sum: recurrence_count is "episodes this association
-        # survived". Summing would fabricate episodes that never happened and
-        # could push a->c over the consolidation gate on evidence neither
-        # source edge had; min would discard real evidence. Max preserves the
-        # strongest evidence actually observed without inventing any.
+        # survived". Summing would fabricate episodes that never happened; min
+        # would discard real evidence. Max preserves the strongest evidence
+        # actually observed without inventing any. (Until UF-3 the consolidation
+        # gate read it. It reads `uses` and `episodes`, and those are not
+        # carried: nobody said the two ends of the new edge together.)
         carried = max(edge_ab.recurrence_count, edge_bc.recurrence_count)
         existing = hippocampus.get_edge(a, c)
         if existing is None:

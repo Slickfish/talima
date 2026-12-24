@@ -326,11 +326,12 @@ HEX_FORM = re.compile(r"[0-9a-f]{64}")
 #: The text orders whose values sort as their bytes under every default
 #: collation by construction (the module docstring's reason; pinned by C5).
 CONSTRUCTIONS = {
-    "uuid": "the tie-break of the recall page (GET /belief/{id}/recall, MCP nexus_recall) and of the record "
-            "search (GET /lineage/search, UI-1): lineage_id is "
+    "uuid": "the tie-break of the recall page (GET /belief/{id}/recall, MCP nexus_recall), of the record "
+            "search in either order (GET /lineage/search, UI-1, UF-1), of the requests looked in for an answer's "
+            "words (GET /lineage/{id}/answer, UF-1) and of /lineage/verify's answer_bodies report: lineage_id is "
             "str(uuid.uuid4()), minted by LineageStore.record_turn alone",
-    "hex": "the order of /lineage/verify's request_bodies report: request_hash is a sha256 hexdigest, kept only "
-           "when the bytes hash to it",
+    "hex": "the order of /lineage/verify's request_bodies report: request_hash is a sha256 hexdigest, "
+           "kept only when the bytes hash to it",
 }
 #: Every text ORDER BY the tracked backend holds, (file, function, clause) ->
 #: the surface a parity case measures or the construction that answers it.
@@ -345,7 +346,10 @@ TEXT_ORDERS = {
     ("backend/kb/trails.py", "TrailStore._classified", "rel_a, rel_b"): "recorded trail pairs",
     ("backend/memory/lineage.py", "LineageStore.records_injecting", "r.ts ASC, r.lineage_id ASC"): "uuid",
     ("backend/memory/lineage.py", "LineageStore.page", "r.ts DESC, r.lineage_id DESC"): "uuid",
+    ("backend/memory/lineage.py", "LineageStore.page", "r.ts ASC, r.lineage_id ASC"): "uuid",
+    ("backend/memory/lineage.py", "LineageStore.later_requests", "r.ts, r.lineage_id"): "uuid",
     ("backend/memory/lineage.py", "LineageStore.verify_request_bodies", "request_hash"): "hex",
+    ("backend/memory/lineage.py", "LineageStore.verify_answer_bodies", "a.lineage_id"): "uuid",
 }
 
 _ORDER_BY = re.compile(r"\bORDER\s+BY\b", re.I)
@@ -775,12 +779,13 @@ def test_c4_companion_under_a_linguistic_collation_every_text_order_moves(tmp_pa
 
 
 def _off_form(db) -> list[str]:
-    """Every lineage id (the records, the recall index) and every kept
-    request hash on `db` that is not in its one form."""
+    """Every lineage id (the records, the recall index, the kept answers) and
+    every hash a kept request is keyed by on `db` that is not in its one form."""
     out = []
     for table, col, form in (("lineage_records", "lineage_id", UUID_FORM),
                              ("lineage_injections", "lineage_id", UUID_FORM),
-                             ("request_bodies", "request_hash", HEX_FORM)):
+                             ("request_bodies", "request_hash", HEX_FORM),
+                             ("answer_bodies", "lineage_id", UUID_FORM)):
         values = [row[0] for row in db.execute(f"SELECT {col} FROM {table}").fetchall()]
         for value in sorted({v for v in values if not (isinstance(v, str) and form.fullmatch(v))}, key=repr):
             out.append(f"{table}.{col} = {value!r} ({values.count(value)} rows) is not in the form {form.pattern}")
@@ -792,7 +797,7 @@ def check_one_form(db) -> dict:
     all in their one form, and there are some. Raises naming each value
     outside it."""
     counts = {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-              for t in ("lineage_records", "lineage_injections", "request_bodies")}
+              for t in ("lineage_records", "lineage_injections", "request_bodies", "answer_bodies")}
     problems = _off_form(db)
     if problems:
         raise AssertionError("\n".join(problems))
@@ -815,7 +820,8 @@ def _rig_records(root: Path, target, turns: int):
     return rig
 
 
-def test_c5_the_uuid_and_hex_orders_sort_values_of_one_form(tmp_path):
+def test_c5_the_uuid_and_hex_orders_sort_values_of_one_form(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEXUS_KEEP_ANSWERS", "on")                        # UF-1: off keeps none, and there must be some
     rig = _rig_records(tmp_path / "rig", lite(tmp_path / "rig" / "kb.db"), turns=3)
     try:
         counts = check_one_form(rig.lineage.conn)
@@ -823,7 +829,7 @@ def test_c5_the_uuid_and_hex_orders_sort_values_of_one_form(tmp_path):
     finally:
         rig.close()
     print(f"C5: {counts}; e.g. lineage_id {sample[0]!r}, request_hash {sample[1][:16]}…")
-    assert counts["lineage_records"] == 3 and counts["lineage_injections"] > 0 and counts["request_bodies"] > 0, counts
+    assert counts["lineage_records"] == 3 and min(counts.values()) > 0, counts
 
 
 def test_c6_companion_an_id_and_a_hash_outside_the_form_are_named(tmp_path):

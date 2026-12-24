@@ -1,7 +1,8 @@
 """Packet E.3 — persistence, demotion-not-deletion, lazy wall-clock decay.
 
 The payoff test is `test_recurrence_survives_restart_and_reaches_the_gate`:
-before E.3, `recurrence_count` reset to 0 on every process start, so the
+before E.3, the episodes (`recurrence_count` then, `episodes` since UF-3)
+reset to 0 on every process start, so the
 two-stage gate could never be satisfied by genuine cross-session
 reinforcement. That is the inversion this packet exists to fix.
 """
@@ -88,8 +89,8 @@ def test_migration_is_rerunnable(tmp_path: Path):
 
 def test_recurrence_survives_restart_and_reaches_the_gate(tmp_path: Path):
     """Three refractory-separated episodes, each in its OWN process, now
-    consolidate. Before E.3 recurrence_count reset on every start, so this
-    was unreachable — the accumulation path was inverted."""
+    consolidate. Before E.3 the count reset on every start, so this was
+    unreachable — the accumulation path was inverted."""
     db = tmp_path / "kb.db"
 
     for day in range(3):                       # three separate "processes"
@@ -97,17 +98,17 @@ def test_recurrence_survives_restart_and_reaches_the_gate(tmp_path: Path):
         HebbianGraphStore(db).load_into(h)
         h.ingest_triple("interval_training", "improves", "vo2_max", weight=0.9)
         edge = h.get_edge("interval_training", "vo2_max")
-        # a burst of intra-session firing: intensity climbs, recurrence +1
+        # a burst of uses within a session: intensity climbs, one episode more
         for i in range(4):
-            edge.mark_fired(T0 + day * DAY + i * 60.0, refractory_seconds=WINDOW)
+            edge.mark_used(T0 + day * DAY + i * 60.0, refractory_seconds=WINDOW)
         HebbianGraphStore(db).save(h)
 
     final = Hippocampus()
     HebbianGraphStore(db).load_into(final)
     e = final.get_edge("interval_training", "vo2_max")
 
-    assert e.recurrence_count == 3             # one per episode, not per firing
-    assert e.fire_count >= CONSOLIDATION_THRESHOLD
+    assert e.episodes == 3                     # one per episode, not per use
+    assert e.uses >= CONSOLIDATION_THRESHOLD
 
     nc = Neocortex(tmp_path / "neo.db")
     assert nc.consolidate_from_hippocampus(final) == 1
@@ -115,19 +116,19 @@ def test_recurrence_survives_restart_and_reaches_the_gate(tmp_path: Path):
 
 
 def test_single_session_burst_still_does_not_consolidate(tmp_path: Path):
-    """The 555-row failure mode, now persisted: firing hard all day is one
+    """The 555-row failure mode, now persisted: used hard all day is one
     episode however many processes it spans."""
     db = tmp_path / "kb.db"
     h = Hippocampus()
     h.ingest_triple("sparse", "co_occurs", "about", weight=0.9)
     e = h.get_edge("sparse", "about")
     for i in range(50):
-        e.mark_fired(T0 + i * 60.0, refractory_seconds=WINDOW)
+        e.mark_used(T0 + i * 60.0, refractory_seconds=WINDOW)
     HebbianGraphStore(db).save(h)
 
     restored = Hippocampus()
     HebbianGraphStore(db).load_into(restored)
-    assert restored.get_edge("sparse", "about").recurrence_count == 1
+    assert (restored.get_edge("sparse", "about").uses, restored.get_edge("sparse", "about").episodes) == (50, 1)
 
     nc = Neocortex(tmp_path / "neo.db")
     assert nc.consolidate_from_hippocampus(restored) == 0

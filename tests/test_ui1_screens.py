@@ -473,7 +473,7 @@ def test_s5_a_later_signature_and_an_outside_stamp_are_told_as_what_they_are(con
     console.context.route(f"**/lineage/{lid}/credential", otherwise)
     console.visit(f"/trace?id={lid}")
     console.sees("signed after it was sealed, when this evidence was asked for")
-    console.sees("It carries an outside authority's stamp of when, which nexus-verify checks with that authority's certificate.")
+    console.sees("It carries an outside authority's stamp of when, which talima-verify checks with that authority's certificate.")
 
 
 def test_s5_the_evidence_of_a_disposed_record_offers_what_is_left_of_it(console, tmp_path):

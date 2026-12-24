@@ -57,7 +57,7 @@ def _hippo(n_good: int, refused_positions: set[int] = frozenset(),
         tgt = TOO_LONG if i in refused_positions else f"{prefix} target {i:03d}"
         h.upsert_node(src), h.upsert_node(tgt)
         h.add_edge(SynapticEdge(source=src, target=tgt, weight=0.9,
-                                fire_count=9, recurrence_count=5))
+                                uses=9, episodes=5))
     return h
 
 
@@ -185,7 +185,7 @@ def test_the_refusal_count_is_none_on_a_rolled_back_cycle(tmp_path, monkeypatch)
         src = f"s{i}"
         h.upsert_node(src), h.upsert_node(tgt)
         h.add_edge(SynapticEdge(source=src, target=tgt, weight=0.9,
-                                fire_count=9, recurrence_count=5))
+                                uses=9, episodes=5))
 
     orig_add = svc.neocortex.store.add
     calls = {"n": 0}

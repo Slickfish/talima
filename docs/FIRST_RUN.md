@@ -227,7 +227,8 @@ otherwise.
 automatic learning write (the association graph, reinforcement, tier moves, promotion, trails) until you switch it
 on. Every claim path, every confirmed act and every record still write, and every record says which state it was
 written in; `/cortex/stats.learning` and every `done` frame show it. To switch learning on, set
-`NEXUS_LEARNING=live` in `.env` and restart: that is your deliberate act. If you copied
+`NEXUS_LEARNING=live` in `.env` and restart: that is your deliberate act, and `docs/OPERATOR_RUNBOOK.md`, "The unfreeze
+decision", says how to take it. If you copied
 the file by hand, put the date you froze (or unfroze) in `NEXUS_LEARNING_FROZEN_SINCE` (`YYYY-MM-DD`); frozen with
 no date reads "frozen since: undeclared".
 

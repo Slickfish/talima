@@ -97,10 +97,10 @@ record that a reopen reverses with a new record, never an edit.
   (`python -m backend.intercept`, `talima-intercept`). Every exchange is recorded on its way to the provider, the
   request before it is sent, and verified offline like any other record (`docs/INTERCEPTOR.md`).
 
-**Not built yet** (`docs/CONTRACTS.md` says what each is): the remote connector; the work-unit ledger; the unfreeze
-decision; retiring the legacy prompt render; retention by policy, and what follows it; a chain document served by the
-console; and learning from confirmed outcomes on its own. Until the unfreeze decision is built, learning stays frozen on
-every new instance, and switching it on is the operator's decision.
+**Not built yet** (`docs/CONTRACTS.md` says what each is): the remote connector; retiring the legacy prompt render;
+retention by policy, and what follows it; a chain document served by the console; and learning from confirmed outcomes on
+its own. A new instance starts with learning frozen, and switching it on is the operator's decision, with two read-only
+scripts to take it by (`docs/OPERATOR_RUNBOOK.md`, "The unfreeze decision").
 
 Replay capture keeps what a re-run needs. Whether a real model reproduces its answers from it has not been measured
 yet, so no document claims that decisions can be re-run.

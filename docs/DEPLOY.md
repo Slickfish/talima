@@ -621,13 +621,11 @@ The release is refused when the audit reports an advisory that
 advisory has a fixed version published, or when a distribution of the image
 was not audited (`scripts/release_audit.py`), and on any advisory at all in
 the console's shipped packages. An answer names the advisory,
-why NEXUS is not exposed, and the test that holds the reason. Nine are
+why NEXUS is not exposed, and the test that holds the reason. Eight are
 answered. Four, on 4 December 2026, are chromadb's and all in Chroma's HTTP
 server, which NEXUS never starts: it opens the embedded client only. Four,
 on 20 December 2026, are orjson's and all in its `loads` and `dumps`:
-chromadb and FastAPI import orjson, and nothing NEXUS runs calls it. One,
-on 23 December 2026, is Pillow's, in its `ImageMath`: llama-index-core
-requires Pillow, and nothing in the image but Pillow names that module. The
+chromadb and FastAPI import orjson, and nothing NEXUS runs calls it. The
 two tools are installed from `deploy/release-tools.txt`, every dependency
 pinned and held to its hash.
 

@@ -1325,7 +1325,7 @@ def test_i10_the_ratchet_counts_the_gated_reads_and_the_documents_say_so(tmp_pat
     gets = derive_gets(_app(tmp_path, monkeypatch))
     gated = sorted(p for p, g in gets.items() if g)
     print(f"\nI10 gated reads: {gated}")
-    assert "/whoami" in gated and len(gated) == 32       # (thirty-two with UI-1's kept request and record search; thirty with CL-3's /governance/components; twenty-nine with W16 part 5b's /governance/revocations) twelve with W4's /whoami; W6 added /work-units/events, W8 /lineage/{id}/proof, W9 the credential and the commitment receipt, W10b the action receipt, W16 part 4b the eleven store-content reads
+    assert "/whoami" in gated and len(gated) == 35       # (thirty-five with UF-2's ledger; thirty-four with UF-1's answer and open questions; thirty-two with UI-1's kept request and record search; thirty with CL-3's /governance/components; twenty-nine with W16 part 5b's /governance/revocations) twelve with W4's /whoami; W6 added /work-units/events, W8 /lineage/{id}/proof, W9 the credential and the commitment receipt, W10b the action receipt, W16 part 4b the eleven store-content reads
     assert "/whoami" in GATED_READ_PREFIXES
     texts = {name: (ROOT / name).read_text(encoding="utf-8") for name in SECURITY_DOCUMENTS}
     assert unstated(texts) == []                                                       # CL-3: components
@@ -1414,19 +1414,19 @@ def test_i10_witness_a_count_other_than_the_tables_on_any_page_is_named():
                        ("THREAT_MODEL.md", "\nAs of now the gated reads are twenty-nine.\n"),
                        ("CHANGELOG.md", "\n- Twenty-seven gated reads.\n")):
         planted = {**texts, rel: texts[rel].replace("\n", plant, 1)}
-        found = count_problems(planted, 32)
+        found = count_problems(planted, 35)
         assert len(found) == 1 and found[0].startswith(f"{rel}: says"), (rel, found)
-    assert count_problems(texts, 31) != [], "a count that agrees with the table is the only one that passes"
+    assert count_problems(texts, 34) != [], "a count that agrees with the table is the only one that passes"
     from tests.test_auth_coverage import SECURITY_DOCUMENTS
     security = {name: texts[name] for name in SECURITY_DOCUMENTS}
-    reverted = {**security, "SECURITY.md": security["SECURITY.md"].replace("thirty-two gated reads", "thirty-two routes")}
+    reverted = {**security, "SECURITY.md": security["SECURITY.md"].replace("thirty-five gated reads", "thirty-five routes")}
     assert unstated(reverted) == ["SECURITY.md"], unstated(reverted)
-    gone = {**security, "THREAT_MODEL.md": security["THREAT_MODEL.md"].replace("thirty-two gated reads (A-2", "(A-2", 1)}
+    gone = {**security, "THREAT_MODEL.md": security["THREAT_MODEL.md"].replace("thirty-five gated reads (A-2", "(A-2", 1)}
     assert gone["THREAT_MODEL.md"] != security["THREAT_MODEL.md"]
     assert unstated(gone) == ["THREAT_MODEL.md"], ("the gated-set sentence's own count, deleted while the "
                                                     "limitations table keeps another", unstated(gone))
-    stale = {**texts, "SECURITY.md": texts["SECURITY.md"].replace("thirty-two gated reads", "twenty-nine gated reads", 1)}
-    assert [f for f in count_problems(stale, 32) if f.startswith("SECURITY.md")], "the enumeration's own count is read"
+    stale = {**texts, "SECURITY.md": texts["SECURITY.md"].replace("thirty-five gated reads", "twenty-nine gated reads", 1)}
+    assert [f for f in count_problems(stale, 35) if f.startswith("SECURITY.md")], "the enumeration's own count is read"
 
 
 # ---------------------------------------------------------------------------

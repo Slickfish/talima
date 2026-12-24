@@ -63,6 +63,13 @@ export function usedIn(kept: Kept, cited: boolean | null | undefined): string {
 /** Whether the record is, as far as this instance can check, the one that was written. */
 export const stands = (checked: Got<Checked>): boolean => checked.ok && checked.data.verdict === "intact";
 
+/** Why this record cannot say which of the two was changed, where a copy kept beside it does not match it; "" where it
+ *  can: sealed, and standing, it is not the record that was. */
+export const cannotSay = (checked: Got<Checked>): string =>
+  !checked.ok ? "The record could not be checked"
+    : !stands(checked) ? "The record does not verify"
+      : checked.data.layers.seal?.unsealed ? "The record is not sealed yet, and a change made to it together with its hash would not show" : "";
+
 /** What is proven of the record: only what was sealed, once it was. */
 export function proofOf(kept: Kept, checked: Got<Checked>): { tone: "good" | "bad" | ""; words: ComponentChildren } {
   if (!checked.ok) return { tone: "bad", words: <>Not checked: <Shown text={checked.say} /></> };

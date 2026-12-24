@@ -183,7 +183,7 @@ def test_d1_a_not_built_statement_names_no_item_id_and_the_published_list_exists
     docs = {rel: (REPO / rel).read_text(encoding="utf-8") for rel in reached()}
     print(f"\nD1 not built yet: {names}; {len(docs)} documents reached from README: {sorted(docs)}")
     # W10c: the interceptor is built and off the list (six entries became five).
-    assert len(names) >= 5 and {"The remote connector", "The work-unit ledger"} <= set(names), "non-vacuity: the list"
+    assert len(names) >= 5 and {"The remote connector", "Continuous learning"} <= set(names), "non-vacuity: the list"
     assert "The interceptor" not in names, "the interceptor is built (W10c): docs/INTERCEPTOR.md"
     assert {"README.md", "SECURITY.md", "docs/CONTRACTS.md"} <= set(docs), "non-vacuity: what README reaches"
     assert unanswered(docs, set()) == [], unanswered(docs, set())

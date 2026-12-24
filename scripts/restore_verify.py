@@ -26,8 +26,8 @@ PASS or FAIL with what it saw:
       databases (they open read-write and migrate older schemas, so the
       restored copy is not what they are given): verify_chain,
       verify_sealed_lineage (every record's three layers), verify_recall_index,
-      verify_request_bodies (reported: `none kept` is a true state, not a
-      failure) and verify_governance_records;
+      verify_request_bodies and verify_answer_bodies (reported: `none kept`
+      is a true state, not a failure) and verify_governance_records;
   R5  the restored databases' bytes are unchanged by the checks above
       (hashed before and after).
 
@@ -406,6 +406,7 @@ def r4_verifiers(restored: Path, scratch: Path) -> bool:
         sealed = verify_sealed_lineage(lineage, chain)
         recall = lineage.verify_recall_index()
         bodies = lineage.verify_request_bodies()
+        answers = lineage.verify_answer_bodies()
         gov = RecalibrationStore(second / "kb.db").verify_governance_records(chain)
     finally:
         try:
@@ -421,6 +422,7 @@ def r4_verifiers(restored: Path, scratch: Path) -> bool:
         "verify_sealed_lineage": (sealed.get("verdict") == "intact", f"{sealed.get('verdict')} ({sealed.get('records_checked')} records)"),
         "verify_recall_index": (bool(recall.get("consistent")), f"consistent={recall.get('consistent')} ({recall.get('pairs')} pairs)"),
         "verify_request_bodies": (bodies.get("verdict") in ("intact", "none kept"), f"{bodies.get('verdict')} ({bodies.get('checked')} checked, {bodies.get('failed')} failed)"),
+        "verify_answer_bodies": (answers.get("verdict") in ("intact", "none kept"), f"{answers.get('verdict')} ({answers.get('checked')} checked, {answers.get('failed')} failed)"),
         "verify_governance_records": (gov.get("verdict") == "intact", f"{gov.get('verdict')}"),
     }
     ok = all(v[0] for v in results.values())
@@ -553,6 +555,7 @@ def r4_pg_verifiers(second) -> bool:
         sealed = verify_sealed_lineage(lineage, chain)
         recall = lineage.verify_recall_index()
         bodies = lineage.verify_request_bodies()
+        answers = lineage.verify_answer_bodies()
         gov = recal.verify_governance_records(chain)
     finally:
         for s in opened:
@@ -565,6 +568,7 @@ def r4_pg_verifiers(second) -> bool:
         "verify_sealed_lineage": (sealed.get("verdict") == "intact", f"{sealed.get('verdict')} ({sealed.get('records_checked')} records)"),
         "verify_recall_index": (bool(recall.get("consistent")), f"consistent={recall.get('consistent')} ({recall.get('pairs')} pairs)"),
         "verify_request_bodies": (bodies.get("verdict") in ("intact", "none kept"), f"{bodies.get('verdict')} ({bodies.get('checked')} checked, {bodies.get('failed')} failed)"),
+        "verify_answer_bodies": (answers.get("verdict") in ("intact", "none kept"), f"{answers.get('verdict')} ({answers.get('checked')} checked, {answers.get('failed')} failed)"),
         "verify_governance_records": (gov.get("verdict") == "intact", f"{gov.get('verdict')}"),
     }
     ok = all(v[0] for v in results.values())

@@ -128,7 +128,7 @@ REQUIREMENTS = ROOT / "requirements.txt"
 # module that imports). Before W1's close the check was a hand list of 8 of
 # the 14 lines, so a broken langgraph passed it (the third verifier's critic,
 # C1, law 5).
-IMPORT_NAMES = {"python-dotenv": "dotenv", "llama-index-core": "llama_index.core",
+IMPORT_NAMES = {"python-dotenv": "dotenv",
                 "pyinstaller": "PyInstaller", "pyinstaller-hooks-contrib": "_pyinstaller_hooks_contrib"}
 REQUIREMENT_LINE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*([^;#]*?)\s*(;[^#]*)?\s*(#.*)?$")
 

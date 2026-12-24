@@ -454,6 +454,48 @@ def read_holder(db_path: "str | os.PathLike") -> "dict | None":
         os.close(fd)
 
 
+def held_now(db_path: "str | os.PathLike") -> "dict | None":
+    """UF-3 — who holds `db_path`'s lock at this moment: its holder's text, or None where nobody does. For a script that
+    only reads and must not read beside a process that writes. It takes nothing and writes nothing: the question is a
+    shared lock on the file, opened to read and given back at once, which an exclusive holder refuses; on Windows the
+    byte itself, given back the same way. No lock file is made where there is none, and none means nobody; a file that may
+    not be opened means that nobody could be asked, and that is raised (OSError). A Postgres target is asked for its
+    advisory lock on a short connection of its own, which has it for that moment."""
+    if is_postgres_target(db_path):
+        from backend.store import connect
+        db = connect(db_path, read_only=True)
+        try:
+            text_key = _pg_text_key(db)[0]
+            if db.execute("SELECT pg_try_advisory_lock(hashtext(?))", (text_key,)).fetchone()[0]:
+                db.execute("SELECT pg_advisory_unlock(hashtext(?))", (text_key,))
+                return None
+            return _pg_read_holder(db, text_key) or {}
+        finally:
+            db.close()
+    try:
+        fd = os.open(lock_path(db_path), os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError:
+        return None
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, LOCK_BYTE_OFFSET, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return _read_holder(fd) or {}
+        else:
+            import fcntl
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return _read_holder(fd) or {}
+        _os_unlock(fd)
+        return None
+    finally:
+        os.close(fd)
+
+
 def _release_all_at_exit() -> None:
     with _mutex:
         for key, entry in list(_registry.items()):

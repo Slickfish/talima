@@ -101,8 +101,11 @@ class Server:
         message = {"jsonrpc": "2.0", "id": self._id, "method": method}
         if params is not None:
             message["params"] = params
-        self.proc.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
-        self.proc.stdin.flush()
+        try:
+            self.proc.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
+            self.proc.stdin.flush()
+        except OSError:                                          # it was gone already: a broken pipe, or on Windows an invalid argument
+            raise EOFError(f"the process closed its input before answering {method}: {self.death()}") from None
         deadline = time.monotonic() + timeout
         while True:
             raw = self._lines.get(timeout=max(0.1, deadline - time.monotonic()))

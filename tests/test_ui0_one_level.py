@@ -66,7 +66,8 @@ LATER = "2099-01-01T00:00:00+00:00"
 #: The lists: a GET over several records or claims, and the parameters it needs. Each takes `classification=`.
 LISTS = {"/lineage/recent": {}, "/belief/{belief_id}/recall": {}, "/kb/as-of": {"date": LATER}, "/events/recent": {},
          "/kb/dedup/pending": {}, "/search/pending": {}, "/work-units/events": {}, "/belief/{belief_id}/provenance": {},
-         "/lineage/search": {}}
+         "/lineage/search": {}, "/outcome/questions": {},
+         "/work-units/ledger": {}}
 #: What shows the association graph: refused whole, for nothing can split it.
 GRAPH = ("/graph/snapshot", "/memory/column", "/curiosity/recent")
 #: A status that carries a few such words: served, the words withheld by name. {path: (where, the key that says so)}
@@ -145,6 +146,8 @@ def fill(live, *, sealed: bool = True, levels=tuple(WORDS)) -> dict:
             "last_seen_ts) VALUES (?, 'was', 9, 9, 0, 0, 0)", (f"{word}_by",))
     svc.trails.conn.commit()
     svc.last_dedup_candidates[:] = [_pair(live, claims[lvl], twins[lvl]) for lvl in levels]
+    for lvl in levels:                                      # a question about a claim of each, that nobody answered (UF-1)
+        svc.kairos.label_asker.note(claims[lvl], time.time())
     return {"shared": shared, "claims": claims, "records": records}
 
 
@@ -197,7 +200,7 @@ def drive(live) -> dict:
 
 #: One record's own answer. It holds what that record was shown, as a document holds paragraphs marked below it, at the
 #: one level it says, `marking_in_force`: nothing in it may be marked above that. Never a list.
-ONE_RECORD = {"/lineage/{lineage_id}", "/lineage/{lineage_id}/request"}
+ONE_RECORD = {"/lineage/{lineage_id}", "/lineage/{lineage_id}/request", "/lineage/{lineage_id}/answer"}
 
 
 def uncovered(live, answer) -> list:
@@ -1039,7 +1042,7 @@ def test_d17_the_first_claim_a_cycle_refused_is_not_quoted(tmp_path):
         _chat(live, _question("SECRET"), "SECRET")
         graph = live.services.hippocampus
         for edge in list(graph.edges()):
-            graph.add_edge(dataclasses.replace(edge, fire_count=9, recurrence_count=9))
+            graph.add_edge(dataclasses.replace(edge, uses=9, episodes=9))
         body = _post(live, "/kairos/cycle").json()
         assert "northern crew" in live.services.kairos.last_cycle.refusal_first_reason, "the fixture is refused for it"
         assert body["consolidation_refused"] >= 1 and body["refusal_by_reason"], "the counts and the rule are still said"
@@ -1546,10 +1549,11 @@ def _words(n: int) -> list:
 
 @pytest.mark.parametrize("above", ["SECRET", ND], ids=["above it", "at its level"])
 def test_d24_the_rows_that_turns_above_it_made_take_no_place_from_a_turns_own_claims(tmp_path, above):
-    """Nine turns named hobbern in one instance and tollan in the other, beside the same seven words, and the idle cycle
-    wrote what they put together as rows: ten on hobbern, above two claims that an answer had left. At one level the rows
-    are the instance's to use, and there they do take a claim's place, or this says nothing."""
-    told, beside = {}, " ".join(_words(7))
+    """Nine days' turns named hobbern in one instance and tollan in the other, beside the same fourteen words, seven at a
+    time, and the pier's wall in both; the idle cycle wrote what they said together as rows: fourteen on hobbern, above two
+    claims that an answer had left. At one level the rows are the instance's to use, and there they do take a claim's place,
+    or this says nothing."""
+    told, beside = {}, _words(14)
     for named in ("hobbern", "tollan"):
         stub = Reads()
         with cl_rig.session(tmp_path / named, stub=stub) as live:
@@ -1558,8 +1562,9 @@ def test_d24_the_rows_that_turns_above_it_made_take_no_place_from_a_turns_own_cl
             live.services.state = NexusLoopState()
             _chat(live, Reads.ASKED)
             for _ in range(9):
-                live.services.state = NexusLoopState()
-                _chat(live, f"is {named} {beside}?", above)
+                for asked in (f"is {named} {' '.join(beside[:7])}?", f"is {named} {' '.join(beside[7:])}?", "is the pier by the wall?"):
+                    live.services.state = NexusLoopState()
+                    _chat(live, asked, above)
                 time.time.base += 13 * 3600.0
             _post(live, "/kairos/cycle")
             live.services.state = NexusLoopState()

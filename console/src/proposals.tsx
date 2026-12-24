@@ -67,7 +67,7 @@ function Statement({ proposal, asked, level, gone }: Offer & { level: string }) 
   );
 }
 
-function Judge({ proposal, gone }: Offer) {
+export function Judge({ proposal, gone }: Pick<Offer, "proposal" | "gone">) {
   const work = useAct();
   const answers = (proposal.answers ?? {}) as Record<string, Body>;
   const rests = Number(proposal.rests_on) || 0;

@@ -1,4 +1,5 @@
-"""W16 part 6b (run/specs/W16.md E28; exit condition 6): the image's own pip, upgraded for its advisories.
+"""W16 part 6b (run/specs/W16.md E28; exit condition 6): the image's own pip, upgraded for its advisories, and since UF its
+setuptools too.
 
 The image is built on `python:3.11-slim`, whose ensurepip gives every venv pip 24.0, and whose own interpreter
 holds another. On 4 December the audit of what the image ships (`pip-audit` over `pip freeze --all` of the built
@@ -7,6 +8,10 @@ pin there would break `pip install -r requirements.txt` on Windows, where pip ca
 run as `python -m pip`. So the pin is the image's: both stages of deploy/Dockerfile upgrade their interpreter's pip
 to one exact version, the build stage before it installs anything else.
 
+**setuptools** (UF, 24 December) stands beside it in both, at 79.0.1. A requirement of `llama-index-core` took the venv's to a
+later one until UF-0 dropped that package; nothing does now, and the audit of the image built then refused two advisories
+that later versions fix. PyInstaller, which `requirements.txt` names, needs one, so it is taken up and not out.
+
 WHAT IS HELD
     P1  Every `pip install` in a tracked Dockerfile installs a requirements file (`-r`) or exact pins
         (`name==version`), and nothing that floats. The population is printed; zero fails.
@@ -14,9 +19,13 @@ WHAT IS HELD
         interpreter's pip to IMAGE_PIP's version, by `python -m pip`, and in the build stage that is the first
         thing pip installs. IMAGE_PIP names the advisories the upgrade was made for (S8's shape: a CVE or a GHSA
         id), the version it left and the one it took; a pin in the file that is not the table's fails, both ways.
+    P3  The image's setuptools, in each of the same stages: IMAGE_SETUPTOOLS's version and no other, by the pip that stage
+        has upgraded, and nothing the stage installs after it names another.
     Witnesses. P1: a floating name, a lower bound, a URL, an editable path, a bare upgrade of pip (`--upgrade pip`).
         P2: a stage that does not upgrade; one that upgrades after installing the requirements; one that upgrades
-        with `pip` and not `python -m pip`; a bump the table does not describe; a table entry that is no advisory.
+        with `pip` and not `python -m pip`; a bump the table does not describe; a table entry that is no advisory. P3: a
+        stage that leaves the base's; one that takes another version; one that takes it by the old pip; a later line that
+        takes it down again.
 WHAT IS NOT HELD
     That the advisories are real, or that the version taken fixes them: the release's audit reads the built image
     (tests/test_w16_release_audit.py), and the run's evidence is that audit on the image built from this file.
@@ -40,6 +49,9 @@ IMAGE_PIP = {
     "advisories": ["CVE-2025-8869", "CVE-2026-1703", "CVE-2026-3219", "CVE-2026-6357", "CVE-2026-8643",
                    "CVE-2026-13346"],
 }
+# The two the audit refused on the image built from f0cc6e7 (24 December): a source archive packed on macOS, and a wheel's
+# old way in on Windows. Neither is anything this image does; both have a version that fixes them.
+IMAGE_SETUPTOOLS = {"from": "79.0.1", "to": "84.2.1", "advisories": ["CVE-2026-59890", "GHSA-xmj3-9gf7-h52w"]}
 EXACT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9][A-Za-z0-9.!+_-]*$")
 TAKES_A_VALUE = {"-r", "--requirement", "-c", "--constraint", "-i", "--index-url", "--extra-index-url", "--cert",
                  "--target", "-t", "--prefix", "--root", "--python-version", "--platform", "--implementation",
@@ -116,8 +128,7 @@ def floating_problems(name: str, text: str) -> list:
     return problems
 
 
-def image_pip_problems(name: str, text: str, table: dict) -> list:
-    """Every way the file's stages do not upgrade their pip as the table says; [] when each does."""
+def table_problems(table: dict) -> list:
     problems = []
     for key in ("from", "to"):
         if not re.fullmatch(r"\d+(?:\.\d+)+", str(table.get(key, ""))):
@@ -125,8 +136,12 @@ def image_pip_problems(name: str, text: str, table: dict) -> list:
     advisories = table.get("advisories") or []
     if not advisories:
         problems.append("the table names no advisory: an upgrade is made for one")
-    problems += [f"the table's {a!r} is no CVE or GHSA id" for a in advisories if not ADVISORY.fullmatch(str(a))]
-    stages, from_images = {}, []
+    return problems + [f"the table's {a!r} is no CVE or GHSA id" for a in advisories if not ADVISORY.fullmatch(str(a))]
+
+
+def stages_on_an_image(text: str) -> list:
+    """The numbers of the stages that start from an image, and not from a stage of the file."""
+    from_images = []
     stage = -1
     names = set()
     for _line, keyword, rest in instructions(text):
@@ -138,6 +153,27 @@ def image_pip_problems(name: str, text: str, table: dict) -> list:
             if len(words) >= 3 and words[1].upper() == "AS":
                 names.add(words[2].lower())
             names.add(str(stage))
+    return from_images
+
+
+def image_setuptools_problems(name: str, text: str, table: dict) -> list:
+    """Every way a stage built on an image does not leave its interpreter with the table's setuptools; [] when each does."""
+    problems, wanted = table_problems(table), f"setuptools=={table.get('to')}"
+    for at in stages_on_an_image(text):
+        installs = [(caller, operands) for _line, stage, caller, operands in pip_installs(text) if stage == at]
+        named = [(n, o) for n, (_caller, operands) in enumerate(installs) for o in operands if re.match(r"(?i)setuptools(?![\w.-])", o)]
+        if not named:
+            problems.append(f"{name}: stage {at} starts from an image and keeps the setuptools it brings, {table.get('from')}")
+        elif [o for _n, o in named] != [wanted]:
+            problems.append(f"{name}: stage {at} takes setuptools to {[o for _n, o in named]}, and the table says {wanted}")
+        elif not any(o.lower().startswith("pip==") for _caller, operands in installs[:named[0][0]] for o in operands):
+            problems.append(f"{name}: stage {at} takes setuptools by a pip it has not upgraded yet")
+    return problems
+
+
+def image_pip_problems(name: str, text: str, table: dict) -> list:
+    """Every way the file's stages do not upgrade their pip as the table says; [] when each does."""
+    problems, stages, from_images = table_problems(table), {}, stages_on_an_image(text)
     for line, at, caller, operands in pip_installs(text):
         stages.setdefault(at, []).append((line, caller, operands))
     wanted = f"pip=={table.get('to')}"
@@ -267,3 +303,44 @@ def test_p2_witness_a_table_that_does_not_describe_the_upgrade_is_named(what, ta
     with pytest.raises(AssertionError) as refused:
         assert problems == [], "\n".join(problems)
     assert named in str(refused.value), (what, problems)
+
+
+# ---------------------------------------------------------------- P3, setuptools
+
+def test_p3_each_stage_built_on_an_image_takes_its_setuptools_to_the_tables_pin():
+    files = _files()
+    assert files and any(stages_on_an_image(text) for _name, text in files), "a population of zero fails"
+    problems = [p for name, text in files for p in image_setuptools_problems(name, text, IMAGE_SETUPTOOLS)]
+    assert problems == [], "\n".join(problems)
+
+
+TOOLED = GOOD.replace("pip==26.3 && ", "pip==26.3 && /opt/venv/bin/python -m pip install setuptools==84.2.1 && ").replace(
+    "--no-cache-dir pip==26.3\n", "--no-cache-dir pip==26.3\nRUN /usr/local/bin/python -m pip install setuptools==84.2.1\n")
+
+
+def _tooled(old: str, new: str) -> str:
+    assert TOOLED.count(old) == 1, old
+    return TOOLED.replace(old, new)
+
+
+@pytest.mark.parametrize("text, named", [
+    (GOOD, "stage 1 starts from an image and keeps the setuptools it brings, 79.0.1"),
+    (_tooled("RUN /usr/local/bin/python -m pip install setuptools==84.2.1\n", ""), "stage 1 starts from an image and keeps"),
+    (_tooled("RUN /usr/local/bin/python -m pip install setuptools==84.2.1", "RUN /usr/local/bin/python -m pip install setuptools==83.0.0"),
+     "['setuptools==83.0.0'], and the table says setuptools==84.2.1"),
+    (_tooled("/opt/venv/bin/python -m pip install pip==26.3 && /opt/venv/bin/python -m pip install setuptools==84.2.1 && ",
+             "/opt/venv/bin/python -m pip install setuptools==84.2.1 && /opt/venv/bin/python -m pip install pip==26.3 && "),
+     "stage 0 takes setuptools by a pip it has not upgraded yet"),
+    (_tooled("-r /tmp/requirements.txt", "-r /tmp/requirements.txt 'Setuptools<81'"), "'Setuptools<81'"),
+], ids=["neither stage", "the runtime's interpreter alone", "another version", "by the old pip", "taken down again by a later line"])
+def test_p3_witness_a_stage_that_ships_another_setuptools_is_named(text, named):
+    assert image_setuptools_problems("planted", TOOLED, IMAGE_SETUPTOOLS) == [], "the shape that holds"
+    problems = image_setuptools_problems("planted", text, IMAGE_SETUPTOOLS)
+    with pytest.raises(AssertionError) as refused:
+        assert problems == [], "\n".join(problems)
+    assert named in str(refused.value), problems
+
+
+def test_p3_witness_a_package_whose_name_only_begins_so_is_not_taken_for_it():
+    assert image_setuptools_problems("planted", _tooled("-r /tmp/requirements.txt", "setuptools-scm==8.0"), IMAGE_SETUPTOOLS) == []
+    assert "no CVE or GHSA id" in "".join(image_setuptools_problems("planted", TOOLED, {**IMAGE_SETUPTOOLS, "advisories": ["newer"]}))

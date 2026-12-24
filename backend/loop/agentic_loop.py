@@ -33,6 +33,7 @@ from backend.cortex.forecast import (
 from backend.cortex.hebbian import HebbianUpdater
 from backend.cortex.predictive import PredictiveCortex
 from backend.cortex.propagation import propagate
+from backend.cortex.uses import count_uses                             # UF-3 (B-17)
 from backend.eval.calibration_log import log_confidence as _log_confidence
 from backend.eval.citation_capture import capture_turn
 from backend.eval.fire_capture import capture_fire, observe as fire_observe
@@ -1173,7 +1174,7 @@ async def complete_turn(
     active_provider = handle.active_provider
 
     structured = reply
-    answer_text = structured.answer
+    answer_text = structured.stated
     assistant_msg = {"role": "assistant", "content": answer_text}
     # C-38 — the empty answer is a DECLARED STATE, never a fallback: the
     # console is told, `done` and the record carry it, and nothing below
@@ -1414,7 +1415,7 @@ async def complete_turn(
                 # of the reasoning (an AST guard holds it); no reasoning text
                 # enters the sealed record.
                 response_text=structured.raw,
-                answer_text=structured.answer,
+                answer_text=answer_text,
                 reasoning_text=structured.reasoning,
                 answer_empty_reason=structured.recorded_reason,        # never an error's words (UI-1)
                 # MCP-2 — under MCP NEXUS sent no prompt: the prefix hash is
@@ -1693,6 +1694,14 @@ async def complete_turn(
         }), state
         hippocampus.relax_all()
 
+    # Stage 5.5: UF-3 (B-17) — consolidation's count: the pairs whose two terms this
+    # turn's question or its stated answer said, whichever rule moved the weights above
+    # and whether or not anything was retrieved. After the record, so a turn that left
+    # none counts nothing; on the graph as it is now, so a pair that this turn formed is
+    # counted from this turn.
+    if hippocampus is not None:
+        count_uses(hippocampus, user_message, assistant_msg["content"])
+
     # Stage 7: atomic state transition
     _now = __import__("time").time()
     # Fix 0 / Part B — non-locked override clears at end of turn.
@@ -1775,8 +1784,8 @@ async def complete_turn(
     # fixed.
     #
     # Note this touches `triples.fire_count`, which nothing reads for a
-    # decision. I-1's counter is `SynapticEdge.fire_count` (neocortex.py:86),
-    # a different object on a different layer, and is untouched.
+    # decision. I-1's counter was `SynapticEdge.fire_count`, a different object
+    # on a different layer; since UF-3 consolidation reads `uses` beside it.
     # B-43 — `reinforced` counts writes MADE; `skipped` counts the attempts
     # the freeze refused (FZ-2). `fire()` reports which, so a frozen turn
     # reads reinforced 0 / skipped n beside `learning: frozen`, not a count
@@ -1821,7 +1830,7 @@ async def complete_turn(
         # (null when the reply carried none), and the declared empty-answer
         # state with its reason (only when set). The extraction window is
         # declared, not changed.
-        "answer_chars": len(structured.answer),
+        "answer_chars": len(answer_text),
         "reasoning_chars": (len(structured.reasoning) if structured.reasoning is not None else None),
         "answer_empty": structured.answer_empty,
         **({"answer_empty_reason": structured.answer_empty_reason} if structured.answer_empty else {}),

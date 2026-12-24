@@ -1,5 +1,8 @@
 """AH step 1 — draw the labelled sample. READ ONLY, and it proves it.
 
+AN INSTRUMENT OF THE GATE AS IT WAS until 1.4.0, which counted the signals that
+crossed an edge; today's counts the turns that used it (UF-3).
+
 Emits `consolidation_sample.json`: edges stratified ACROSS the counter
 space — well below the gate, just below, fire-passing-but-recurrence-
 failing, just above, well above — because the separation question needs
@@ -46,7 +49,7 @@ from scripts._env import load_env                                # noqa: E402
 # judge whether an edge is co-activation debris would be circular.
 SUBSTRATE_RELATIONS = ("co_activated", "recurring_query_term")
 
-# The gate under test (neocortex.py: DEFAULT thresholds 7 and 3).
+# The gate under test: as it was until 1.4.0, on crossings, at 7 and 3.
 GATE_FIRE, GATE_REC = 7, 3
 
 # Stratum -> SQL predicate over the counters. Spanning the space is the

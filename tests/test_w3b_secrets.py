@@ -1837,6 +1837,11 @@ SCRIPT_RECIPES = {
     "scripts/archive_consolidation.py": (["--kb", "{url}", "--report", "{tmp}/ac.json"], {0}),
     "scripts/archive_pregate.py": (["--kb", "{url}", "--report", "{tmp}/ap.json"], {0}),
     "scripts/as2_instance_windows.py": (["--db", "{url}"], {0}),
+    "scripts/unit_ledger.py": (["--db", "{url}"], {0}),
+    # UF-3: the fixture is no frozen instance, so the first says not to, and the second finds no unfreeze in the record
+    "scripts/unfreeze_decision.py": (["--db", "{url}"], {1}),
+    "scripts/unfreeze_after.py": (["--db", "{url}"], {2}),
+    "scripts/store_hygiene_report.py": (["--db", "{url}"], {0}),
     "scripts/cp_b49_tally.py": (["--db", "{url}"], {0}),
     "scripts/diag_downstream.py": (["--db", "{url}"], {0}),
     "scripts/export_postgres_to_sqlite.py": (["--from", "{url}", "--out", "{tmp}/export"], {0}),
@@ -1848,7 +1853,8 @@ IN_PROCESS = {"scripts/backup.py", "scripts/restore_verify.py"}       # P3 runs 
 #: The scripts whose first line is the store, by law 15 (the two archivers
 #: print a report whose store line is inside it).
 FIRST_LINE_NAMES_THE_STORE = {"scripts/as2_instance_windows.py", "scripts/cp_b49_tally.py", "scripts/diag_downstream.py",
-                              "scripts/export_postgres_to_sqlite.py", "scripts/replay_check.py"}
+                              "scripts/export_postgres_to_sqlite.py", "scripts/replay_check.py", "scripts/unit_ledger.py",
+                              "scripts/unfreeze_decision.py", "scripts/unfreeze_after.py", "scripts/store_hygiene_report.py"}
 
 
 def test_p2_population_every_url_taking_script_has_a_recipe():

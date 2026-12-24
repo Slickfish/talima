@@ -283,6 +283,10 @@ PROBES: dict[str, tuple[str, str]] = {
         "off",
         "('off' if not __import__('backend.providers.replay_capture', fromlist=['x'])"
         ".keep_requests_enabled() else 'on')"),
+    # UF-1 — the answers kept beside their records, probed by the predicate the record's one writer reads.
+    "NEXUS_KEEP_ANSWERS": (
+        "on",
+        "('on' if __import__('backend.memory.capture_settings', fromlist=['x']).keep_answers_enabled() else 'off')"),
     "NEXUS_INFERENCE_SEED": (
         "off",
         "('off' if not __import__('backend.providers.replay_capture', fromlist=['x'])"
@@ -656,6 +660,7 @@ OFF_VALUES = {
     "NEXUS_HISTORY_WRAP":           "off",       # CHANGE A — the pre-A history path byte for byte
     "NEXUS_REPLY_SEPARATION":       "off",       # C-38 — the pre-C-38 reply path: content is the answer, nothing parsed
     "NEXUS_KEEP_REQUESTS":          "off",       # W0b — no request bytes kept; records otherwise unchanged
+    "NEXUS_KEEP_ANSWERS":           "off",       # UF-1 — no answer's words kept: the shipped default
     "NEXUS_INFERENCE_SEED":         "off",       # W0b — no seed sent: the pre-W0b request exactly
     "NEXUS_ANCHOR":                 "off",       # W9 — nothing leaves the machine: the shipped default
     "NEXUS_SIGN_REQUESTS":          "off",       # W10b — no signature header: the shipped default

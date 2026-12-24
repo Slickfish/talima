@@ -61,6 +61,11 @@ class SynapticEdge:
     activation_type: ActivationType = ActivationType.EXCITATORY
     last_fired: float = 0.0
     fire_count: int = 0
+    # UF-3 (B-17) — THE TWO COUNTERS BELOW COUNT CROSSINGS, AND DECIDE
+    # NOTHING. `propagate()` moves them for every edge a signal crosses, and a
+    # signal crosses an edge because one of its ends was reached. They stood
+    # as consolidation's gate until UF-3 and promoted what was near instead of
+    # what was used; the gate reads `uses` and `episodes`, further down.
     # E.2 — episode counter. MONOTONE: never decays, never resets. fire_count
     # measures intensity within a session; recurrence_count measures how many
     # refractory-separated episodes this association has survived. The two
@@ -73,6 +78,15 @@ class SynapticEdge:
     # n_edges is stable and nothing is destroyed. Firing restores it: an
     # association re-earns its place by being used again.
     demoted: bool = False
+    # UF-3 — what consolidation's gate reads: the turns that said both terms,
+    # each in the question or in the answer (backend/cortex/uses.py), and the
+    # episodes among them, half a day apart (E.2's window). Monotone. The two instants are the
+    # first use ever counted and the last use that opened an episode; 0.0 is
+    # none.
+    uses: int = 0
+    episodes: int = 0
+    first_used_at: float = 0.0
+    last_episode_at: float = 0.0
 
     def current_weight(self, now: float | None = None) -> float:
         """Time-decayed weight. Stored weight is unchanged (Law I)."""
@@ -129,6 +143,19 @@ class SynapticEdge:
             self.last_counted_at = now
             return True
         return False
+
+    def mark_used(self, now: float | None = None, *, refractory_seconds: float | None = None) -> bool:
+        """UF-3 — count one turn that used both terms. True when it opened an episode. It moves no weight and no
+        crossing, and `count_uses` is its one caller."""
+        now = time.time() if now is None else now
+        window = _default_refractory_seconds() if refractory_seconds is None else refractory_seconds
+        self.uses += 1
+        self.first_used_at = self.first_used_at or now
+        if self.episodes and now - self.last_episode_at < window:
+            return False
+        self.episodes += 1
+        self.last_episode_at = now
+        return True
 
     def strengthen(self, multiplier: float = 1.0) -> None:
         delta = self.plasticity * multiplier

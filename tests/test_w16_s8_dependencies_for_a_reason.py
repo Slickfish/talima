@@ -31,8 +31,12 @@ BASE = "tests/fixtures/w16/requirements_base.txt"
 BASE_SHA256 = "a7436b44363eba202644173648791f2a87b0fa6969feb6bbe8c93fa7ce536ae6"   # W16's base, 031137c
 ADVISORY = re.compile(r"CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}")
 # One entry per pin changed since the base: {normalised name: {"advisory": id, "from": the rest of its line at the
-# base or None, "to": the rest of it now or None}}. Empty: nothing has changed since W16's base.
-ADVISORIES: dict = {}
+# base or None, "to": the rest of it now or None}}.
+ADVISORIES: dict = {
+    # It alone brought Pillow, whose advisory has no fixed version, and nothing of NEXUS's calls it: `backend/kb/
+    # llama_index_wrap.py` is its one user and has no caller but a test (the operator's ruling of 24 December, UF-0).
+    "llama-index-core": {"advisory": "CVE-2026-137940", "from": ">=0.10.0", "to": None},
+}
 
 
 def committed(path: str) -> bytes:

@@ -1943,7 +1943,7 @@ def test_c10_the_seed_tip_shows_the_bearer_header(tmp_path, monkeypatch, capsys)
 # requirement -> import name where it is not the requirement with "-" read as
 # "_": the test's own table, so a start.py that maps one wrongly fails here
 # rather than agreeing with itself.
-REQUIREMENT_MODULES = {"python-dotenv": "dotenv", "llama-index-core": "llama_index.core",
+REQUIREMENT_MODULES = {"python-dotenv": "dotenv",
                        # W2: the bundle's build tool
                        "pyinstaller": "PyInstaller", "pyinstaller-hooks-contrib": "_pyinstaller_hooks_contrib"}
 

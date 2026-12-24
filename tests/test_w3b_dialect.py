@@ -695,8 +695,9 @@ def test_s_the_pinned_counts_are_deliberate_numbers():
     from tests._sqlite_only import OPENS_SQLITE_UNDER_POSTGRES, SQLITE_ONLY_MODULES
     marked = marked_sqlite_only_modules()
     # W10c: (5, 4) -> (7, 4), the interceptor's two test modules (its store is SQLite files under its own root).
-    # The public tree: tests/test_bb3_harness.py stays private (W11c), so its module is not counted: (7, 4) -> (6, 4).
-    assert (len(SQLITE_ONLY_MODULES), len(OPENS_SQLITE_UNDER_POSTGRES)) == (6, 4), \
+    # UF-3: (7, 4) -> (8, 4), tests/test_uf3_unfreeze.py, the two scripts that read and copy one store's file.
+    # The public tree: tests/test_bb3_harness.py stays private (W11c), so its module is not counted: (8, 4) -> (7, 4).
+    assert (len(SQLITE_ONLY_MODULES), len(OPENS_SQLITE_UNDER_POSTGRES)) == (7, 4), \
         (sorted(SQLITE_ONLY_MODULES), sorted(OPENS_SQLITE_UNDER_POSTGRES))
     # W4 part 2: (18, 48) -> (19, 49), tests/test_w4_identity_record.py R2b — it
     # opens a copy of the committed pre-run SQLite fixture, as
@@ -743,7 +744,13 @@ def test_s_the_pinned_counts_are_deliberate_numbers():
     # install run on both stores in tests/test_cl3_components.py and tests/test_cl3_routes.py.
     # 24 December: (38, 122) -> (39, 130), tests/test_server_error_claims.py's eight tests on the store its turns wrote:
     # scripts/server_error_claims.py reads a SQLite file, and refuses a database's URL by name.
-    assert (len(marked), sum(marked.values())) == (39, 130), marked
+    # UF-1: (39, 130) -> (40, 131), tests/test_uf1_answers.py's one test of a restored backup's check: a hosted store's
+    # backup is pg_dump's, and its restore's check opens a second database (tests/test_w3b_backup.py).
+    # UF-2: (40, 131) -> (41, 136), tests/test_uf2_ledger.py's five tests of scripts/unit_ledger.py on the file the turns
+    # wrote; the ledger itself runs on both stores there, and the script's read of a URL is tests/test_w3b_secrets.py's.
+    # UF-3: (41, 136) -> (42, 137), tests/test_uf3_uses.py's older table, made with its own DDL in a SQLite file.
+    # UF-4: (42, 137) -> (43, 144), tests/test_uf4_hygiene.py's seven tests of scripts/store_hygiene_report.py, as UF-2's.
+    assert (len(marked), sum(marked.values())) == (43, 144), marked
 
 
 def test_s_companion_a_a_module_touching_no_sqlite_name_is_named(tmp_path):
