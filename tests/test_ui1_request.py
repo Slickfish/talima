@@ -419,4 +419,4 @@ def test_r7_the_route_is_gated_declares_itself_and_refuses_an_unknown_record(liv
     assert live.client.get(f"/lineage/{record.lineage_id}/request", headers={"Authorization": ""}).status_code == 401
     assert _request(live, "no-such-record").status_code == 404
     body = _request(live, record.lineage_id).json()
-    assert body["contract_version"] == CONTRACT_VERSION == 1 and body["per_person"]["declared"] is True
+    assert body["contract_version"] == CONTRACT_VERSION == 2 and body["per_person"]["declared"] is True

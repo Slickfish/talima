@@ -38,6 +38,9 @@ from backend.loop.prompt_render import (ASSOC_HEADER, KB_HEADER, UNCONFIRMED_HEA
                                         kb_sections)
 from tests.fixtures import cl_rig
 
+# CM-2 — CL-0's two settings, beside the rest of the memory as it was then; what ships is tests/test_cm2_default.py's.
+pytestmark = pytest.mark.memory_as_of("1.4.0")
+
 TOKEN = "cl0-renders-token"
 KEYS = ("self_extraction", "unconfirmed", "min_weight", "withheld")
 FLOOR = "0.05"
@@ -48,7 +51,7 @@ def _rig_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("NEXUS_API_TOKEN", TOKEN)
     monkeypatch.setenv("NEXUS_CALIBRATION_LOG", str(tmp_path / "calibration.jsonl"))
     monkeypatch.setenv("NEXUS_LEARNING", "frozen")               # how an instance runs (law 12)
-    monkeypatch.delenv(injection.RENDER_SETTING, raising=False)
+    monkeypatch.setenv(injection.RENDER_SETTING, "claim")        # the rollback since CM-2; the other two are the mark's
     monkeypatch.delenv(injection.FLOOR_SETTING, raising=False)
 
 
@@ -90,11 +93,11 @@ def section(sent: str, header: str) -> list:
 
 # ------------------------------------------------------------------------------------------------------- R0
 
-def test_r0_at_both_defaults_the_record_names_nothing_and_no_label_is_read(tmp_path, monkeypatch):
+def test_r0_at_both_rollbacks_the_record_names_nothing_and_no_label_is_read(tmp_path, monkeypatch):
     from backend.learn import labels as ledger
 
     def never(*_args, **_kwargs):
-        raise AssertionError("the label ledger was read at the default render")
+        raise AssertionError("the label ledger was read with nothing to leave out")
     monkeypatch.setattr(ledger, "labels", never)
     monkeypatch.setattr(ledger, "confirmed_claims", never)
     turns = run(tmp_path, monkeypatch)
@@ -104,7 +107,7 @@ def test_r0_at_both_defaults_the_record_names_nothing_and_no_label_is_read(tmp_p
     assert sum(len(t.injected) for t, _r, _s in turns) > 40, "non-vacuity: the rig injects"
 
 
-def test_r0_retrieve_returns_a_plain_list_at_the_defaults_and_hits_when_a_setting_is_set(tmp_path, monkeypatch):
+def test_r0_retrieve_returns_a_plain_list_at_the_rollbacks_and_hits_when_a_setting_is_set(tmp_path, monkeypatch):
     store = small_store(tmp_path)
     retriever = TripleRetriever(store)
     assert type(retriever.retrieve("glacier", top_k=3)) is list
@@ -134,8 +137,8 @@ def test_r4_the_status_surface_says_both_settings_and_whether_each_was_understoo
     with cl_rig.session(tmp_path) as live:
         said = live.client.get("/cortex/stats", headers=live.bearer).json()["injection"]
     assert said == injection.declaration()
-    assert said["self_extraction"] == {"setting": injection.RENDER_SETTING, "in_force": "claim", "understood": False,
-                                       "values": ["claim", "association", "omit"]}
+    assert said["self_extraction"] == {"setting": injection.RENDER_SETTING, "in_force": "omit", "understood": False,
+                                       "values": ["omit", "claim", "association"]}
     assert said["min_weight"]["in_force"] == 0.2 and said["min_weight"]["understood"] is True
 
 
@@ -295,7 +298,7 @@ def test_r3_with_every_candidate_withheld_no_block_is_sent_and_the_record_says_s
 # ------------------------------------------------------------------------------------------------------- R4, R5, R7
 
 @pytest.mark.parametrize("setting,value,in_force", [
-    (injection.RENDER_SETTING, "associations", "claim"), (injection.RENDER_SETTING, "off", "claim"),
+    (injection.RENDER_SETTING, "associations", "omit"), (injection.RENDER_SETTING, "off", "omit"),
     (injection.RENDER_SETTING, " Association ", "association"), (injection.RENDER_SETTING, "OMIT", "omit"),
     (injection.FLOOR_SETTING, "low", 0.0), (injection.FLOOR_SETTING, "-0.1", 0.0),
     (injection.FLOOR_SETTING, "1.5", 0.0), (injection.FLOOR_SETTING, "nan", 0.0),

@@ -243,7 +243,7 @@ PROBES: dict[str, tuple[str, str]] = {
         ".capture_enabled() else 'off')"),
     # W5 — the reference gateway's switch, read at call time.
     "NEXUS_REFERENCE_GATEWAY": (
-        "on",
+        "off",
         "('on' if __import__('backend.kb.source_policy', fromlist=['x'])"
         ".gateway_on() else 'off')"),
     # W6 — when an answer is released, read at call time.
@@ -312,8 +312,15 @@ PROBES: dict[str, tuple[str, str]] = {
         ".prompt_render_mode()"),
     # CL-0 — the two injection settings, each probed by the value the retriever reads.
     "NEXUS_SELF_EXTRACTION_RENDER": (
-        "omit",
+        "claim",
         "__import__('backend.kb.injection', fromlist=['x']).self_extraction_render()"),
+    # CM-2 — the two rules on associations, each probed by what the record would name.
+    "NEXUS_ASSOCIATIONS_AT_ZERO": (
+        "show",
+        "str(__import__('backend.kb.injection', fromlist=['x']).associations_in_force().get('at_zero', 'show'))"),
+    "NEXUS_ASKED_WORDS": (
+        "uncapped",
+        "str(__import__('backend.kb.injection', fromlist=['x']).associations_in_force().get('asked_words', 'uncapped'))"),
     "NEXUS_INJECTION_MIN_WEIGHT": (
         "0.25",
         "str(__import__('backend.kb.injection', fromlist=['x']).injection_min_weight())"),
@@ -648,7 +655,7 @@ OFF_VALUES = {
     "NEXUS_SUBSTRATE_CLOCK_REFRESH": "on",
     "NEXUS_CITATION_CAPTURE":       "off",       # AO — off writes nothing
     "NEXUS_FIRE_CAPTURE":           "off",       # CP — off writes nothing, walks nothing
-    "NEXUS_REFERENCE_GATEWAY":      "off",       # W5 — the request, the record and the store as before, byte for byte
+    "NEXUS_REFERENCE_GATEWAY":      "off",       # W5, CM-6 — the request, the record and the store as before, byte for byte
     "NEXUS_ANSWER_RELEASE":         "live",      # W6 — frames released as they arrive, the delivery before W6
     "NEXUS_CITATION_RULES":         "off",       # AU — the F.5 test exactly
     "NEXUS_PROMPT_RENDER":          "legacy",    # AW — the pre-AW block byte for byte
@@ -665,7 +672,10 @@ OFF_VALUES = {
     "NEXUS_ANCHOR":                 "off",       # W9 — nothing leaves the machine: the shipped default
     "NEXUS_SIGN_REQUESTS":          "off",       # W10b — no signature header: the shipped default
     "NEXUS_INTERCEPT_INJECT":       "off",       # W10c — a pure recorder: nothing added, no engine loaded; the shipped default
-    "NEXUS_SELF_EXTRACTION_RENDER": "claim",     # CL-0 — the block as before: the shipped default
+    # CM-2 — the three that give 1.4.0's memory back; what ships is `omit`, `hide` and `capped`.
+    "NEXUS_SELF_EXTRACTION_RENDER": "claim",     # each claim of the model's own is given as a claim
+    "NEXUS_ASSOCIATIONS_AT_ZERO":   "show",      # an association at 0.00 has a place
+    "NEXUS_ASKED_WORDS":            "uncapped",  # asked words stand outside the associations' share
     "NEXUS_INJECTION_MIN_WEIGHT":   "0",         # CL-0 — every retrieved row as before: the shipped default
     "NEXUS_LABEL_QUESTIONS":        "off",       # CL-2 — the idle cycle asks nothing: the shipped default
     "NEXUS_LEARNED_RANKING":        "off",       # CL-3 — no learned scorer is asked, whatever is installed: the shipped default

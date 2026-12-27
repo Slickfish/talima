@@ -53,6 +53,7 @@ writeFileSync(join(out, "index.html"), `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NEXUS console</title>
+<link rel="icon" type="image/png" href="/favicon.ico">
 <link rel="stylesheet" href="/app/${ASSETS}/${assets.css}">
 <script type="module" src="/app/${ASSETS}/${assets.js}"></script>
 </head>

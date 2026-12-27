@@ -51,6 +51,7 @@ def pin() -> dict:
     return json.loads(PIN.read_text(encoding="utf-8"))
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("state", STATES)
 def test_p1_p2_p3_the_eight_turns_give_the_base_capture(tmp_path, monkeypatch, state):
     """The literals were captured on the base by this function, before any CL code. A pin of unchanged behaviour
@@ -72,6 +73,7 @@ def test_p1_the_two_learning_states_are_two_captures():
     assert states["live"]["request_hashes"][0] == states["frozen"]["request_hashes"][0], "the first turn is the same"
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_p1_witness_a_planted_system_line_moves_every_hash(tmp_path, monkeypatch):
     from backend.loop import agentic_loop
     monkeypatch.setattr(agentic_loop, "STABLE_SYSTEM_PREFIX",
@@ -83,6 +85,7 @@ def test_p1_witness_a_planted_system_line_moves_every_hash(tmp_path, monkeypatch
         assert got == want
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_p1_witness_the_zero_weight_rows_left_out_moves_the_turns_that_inject_one(tmp_path, monkeypatch):
     """What CL-0 measures and may change: a slot filled at weight 0.00. With such rows left out of retrieval the
     pin fails on the turns that injected one, so the pin reads what is injected, not only the prefix."""
@@ -101,6 +104,7 @@ def test_p1_witness_the_zero_weight_rows_left_out_moves_the_turns_that_inject_on
         assert got == want["request_hashes"]
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_p2_witness_a_record_that_carries_one_field_more_is_named(tmp_path, monkeypatch):
     """A learned component's version on the record, as rule 3 will add it, written with nothing installed."""
     from backend.memory import lineage

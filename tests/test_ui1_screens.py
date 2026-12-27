@@ -393,12 +393,12 @@ def test_s4_a_review_is_recorded_against_the_record_and_said(console, button, de
     console.state()
     lid = console.ask()
     page = console.visit(f"/trace?id={lid}")
-    console.sees("It counts for the one claim the answer used.")
+    console.sees("This is about the answer as a whole, and says nothing of any claim.")
     assert console.posted == [], "nothing is sent before the click"
     page.get_by_role("button", name=button, exact=True).click()
     console.sees(f"Recorded: {button.lower()}.")
     assert console.posted == [("/outcome/confirm", {
-        "event_type": "review", "decision": decision, "direction": direction, "references": {"lineage_id": lid},
+        "event_type": "review", "decision": decision, "direction": direction, "references": {"lineage_id": lid, "about": "answer"},
         "magnitude": 0, "confirmed": True})]
     assert console.record(lid)["review"]["state"] == decision
     sync_api.expect(page.locator(".card .reviewed")).to_have_text(f"Reviewed: {button.lower()}")
@@ -406,13 +406,13 @@ def test_s4_a_review_is_recorded_against_the_record_and_said(console, button, de
 
 @pytest.mark.parametrize("sentences, card, did, counted", [
     ([HELD], "1 source, use not recorded", "The record does not say whether the answer used its one source.",
-     "The record does not say which claims the answer used, so it counts for the one it may have used."),
+     "The record does not say which claims the answer used: it may have used this one."),
     ([HELD, "brastor gate is at grid nine"], "2 sources, use not recorded",
      "The record does not say which of its 2 sources the answer used.",
-     "The record does not say which claims the answer used, so it counts for each of the 2 it may have used, shared equally"),
+     "The record does not say which claims the answer used: it may have used any of these."),
 ], ids=["one", "two"])
 def test_s4_a_record_from_before_use_was_recorded_says_so_and_can_be_reviewed(console, sentences, card, did, counted):
-    """The first builds' records have no used flag: the server counts a review of one for every claim it was shown."""
+    """The first builds' records have no used flag: every claim one was shown can be judged beside it."""
     shown = [console.state(sentence) for sentence in sentences]
     old = console.services.lineage.record_turn(
         query=ASKED, contradictions=[], model_id="an-older-model", response_text="At grid twelve.", prompt_prefix="P",
@@ -422,16 +422,18 @@ def test_s4_a_record_from_before_use_was_recorded_says_so_and_can_be_reviewed(co
     console.sees(did)
     console.sees(counted)
     assert page.locator("tbody tr td:nth-child(4)").all_inner_texts() == ["Not recorded"] * len(shown)
-    page.get_by_role("button", name="Right", exact=True).click()
-    console.sees("Recorded: right.")
+    for claim in page.locator(".judged li").all():
+        claim.get_by_role("button", name="This is right").click()
+        sync_api.expect(claim.locator(".said")).to_have_text("Recorded: this claim is right.")
     from backend.learn import labels
-    assert {label.claim_id for label in labels.labels(console.services.store.conn)} == set(shown), "each claim is labelled"
+    assert {label.claim_id for label in labels.labels(console.services.store.conn) if label.kind == labels.OUTCOME} == set(shown), "each claim is labelled"
 
 
-def test_s4_with_no_claim_used_no_review_is_offered(console):
+def test_s4_with_no_claim_used_there_is_none_to_judge_and_the_answer_can_be(console):
     page = console.visit(f"/trace?id={console.ask('what is the weather today?')}")
-    console.sees("there is no claim for a review to count for")
-    assert all(page.get_by_role("button", name=name, exact=True).is_disabled() for name in ("Right", "Wrong", "Not sure"))
+    console.sees("so there is no claim here to judge")
+    assert all(page.get_by_role("button", name=name, exact=True).is_enabled() for name in ("Right", "Wrong", "Not sure"))
+    assert page.get_by_role("button", name="This is right").count() == 0
 
 
 # S5 -------------------------------------------------------------------------------------------------------------
@@ -634,7 +636,8 @@ def test_s8_a_web_search_is_asked_for_by_name_and_never_for_a_marked_question(co
     page = console.visit("/")
     _type(page, "what is the latest quillon news today?")
     card = page.get_by_role("region", name="Search the web for this?")
-    sync_api.expect(card).to_contain_text("The question leaves this instance")
+    sync_api.expect(card).to_contain_text("These words leave this instance")
+    sync_api.expect(card.get_by_label("The words that will be sent")).to_have_value("what is the latest quillon news today?")
     card.get_by_role("button", name="Search and ask again").click()
     sync_api.expect(page.locator(".turn")).to_have_count(2)
     sync_api.expect(page.locator(".turn[data-state=answered]")).to_have_count(2)

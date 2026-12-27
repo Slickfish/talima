@@ -60,6 +60,7 @@ def pin() -> dict:
     return json.loads(PIN.read_text(encoding="utf-8"))["states"]
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("state", STATES)
 def test_v1_the_eight_turns_give_the_base_capture(tmp_path, monkeypatch, state):
     """A pin of unchanged behaviour passes on the base by construction; its failures are the witnesses below."""
@@ -68,6 +69,7 @@ def test_v1_the_eight_turns_give_the_base_capture(tmp_path, monkeypatch, state):
     assert got == want
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("state", STATES)
 def test_v2_the_eight_turns_with_the_idle_cycle_after_each_give_the_base_capture(tmp_path, monkeypatch, state):
     want, got = pin()[state]["cycled"], cycled_capture(tmp_path, monkeypatch, state)
@@ -75,6 +77,7 @@ def test_v2_the_eight_turns_with_the_idle_cycle_after_each_give_the_base_capture
     assert got == want
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_v1_witness_a_planted_system_line_moves_every_hash(tmp_path, monkeypatch):
     from backend.loop import agentic_loop
     monkeypatch.setattr(agentic_loop, "STABLE_SYSTEM_PREFIX",
@@ -85,6 +88,7 @@ def test_v1_witness_a_planted_system_line_moves_every_hash(tmp_path, monkeypatch
         assert got == want
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_v2_witness_a_cycle_that_writes_a_claim_of_its_own_moves_the_pin(tmp_path, monkeypatch):
     from backend.memory import kairos
     from backend.kb.tiered_store import Granularity

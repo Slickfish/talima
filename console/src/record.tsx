@@ -8,20 +8,24 @@ import { type Failed, type Got, read, save } from "./api";
 import { UNDECLARED, brief, many, short, utc, when } from "./format";
 import { FlagWords, NO_QUESTION, type Flag, type Review } from "./records";
 import {
-  Door, EXCHANGE, MCP, NOTHING, answerHash, became, cameBack, exchangeOf, noAnswer, noSource, proofOf, sentOf, stands, stepsOf, unstated, usedIn, uses,
+  Door, EXCHANGE, MCP, NOTHING, answerHash, became, cameBack, exchangeOf, leftOutSaid, noAnswer, noSource, proofOf, sentOf, stands, stepsOf, unstated, untold, usedIn, uses,
   webShown,
 } from "./said";
 import { DRAWN_MAX, Exactly, Given, Shown, lengthOf } from "./text";
 
-type Source = {
+/** What people have said of a claim, counted (CL-1). */
+type Evidence = { confirmations: number; refutations: number; last_label_at: number | null };
+export type Source = {
+  evidence?: Evidence;
   belief_id: number; cited?: boolean | null; weight_at_injection?: number | null; classification?: string | null; reliability?: string | null;
-  resolved: boolean; subject?: string; relation?: string; object?: string; source?: string; evidence_class?: string;
+  brought_in?: BroughtIn | null; resolved: boolean; subject?: string; relation?: string; object?: string; source?: string; evidence_class?: string;
   archived?: boolean; archive_reason?: string | null; superseded_at?: number | null; superseded_since_record?: boolean | null;
   classification_now?: string | null; reliability_now?: string | null;
 };
 export type Action = { action_id: string; kind: string; target: string; evidence_class: string; state: string; status: string | null };
 export type Gateway = { admitted: number; withheld: number; by_rule: Record<string, number>; withheld_results: Array<{ rank: number; rules: string[] }> };
 export type Web = { state: string; status: string | null; shown: boolean | null };
+type BroughtIn = { kind: string; ref: string; name: string; at: number; times: number };
 export type Kept = {
   lineage_id: string; ts: number; model_id: string; record_scope: string; scope: string | null; work_unit_id: string | null;
   accountable_identity: string | null; identity_mechanism: string; classification: string | null; marking_in_force: string;
@@ -30,8 +34,16 @@ export type Kept = {
   flags: Flag[]; flag_meaning: Record<string, string>; review: Review; actions: Action[];
   answer_hash: string | null; answer_chars: number | null; answer_empty_reason: string | null; reasoning_chars: number | null;
   response_hash: string; query_hash: string; request_hash: string | null; learning_mode: string | null; sealed_block: number | null;
-  reference_gateway: Gateway | null; context: { hash?: string } | null;
+  reference_gateway: Gateway | null; context: Context | null; server_error: ServerError | null;
 };
+/** What the record holds of the sources a question was given: `withheld`, how many of the rows that hold one of its words each
+ *  setting left out; `withheld_of`, what that counts, which a record from before 1.5.0 does not say; `withheld_up_to`, the level it
+ *  goes up to, where a claim here is marked above it; `min_weight`, the floor. */
+export type Context = { hash?: string; withheld?: { unconfirmed?: number; at_zero?: number; under_floor?: number } | null;
+  withheld_of?: string; withheld_up_to?: string; min_weight?: number };
+/** An error of Ollama's that was taken for the answer, before 1.3.0: `reply` is the text whose hash the record holds, and
+ *  what the page says of the error it reads out of that. `checked`: this browser worked the hash out. */
+export type ServerError = { reply: string; checked?: boolean };
 type Layer = { ok?: number | boolean | null; failed?: number; unsealed?: number };
 export type Checked = { verdict: string; layers: { row?: Layer; seal?: Layer; chain?: Layer }; proofs?: { failed?: number } };
 type Part = { part: string; role: string; text: string; beside: string[]; check: { against: string; matches: boolean } | null };
@@ -47,7 +59,27 @@ export async function openRecord(id: string): Promise<Opened | Failed> {
   const path = `/lineage/${encodeURIComponent(id)}`;
   const [kept, checked, request, answer] = await Promise.all([
     read<Kept>(path), read<Checked>(`${path}/verify`), read<Request>(`${path}/request`), read<Answer>(`${path}/answer`)]);
-  return kept.ok ? { kept: kept.data, checked, request, words: await wordsOf(answer, kept.data, checked) } : kept;
+  if (!kept.ok) return kept;
+  const its = await provenError(kept.data);
+  return { kept: its, checked, request, words: await wordsOf(answer, its, checked) };
+}
+
+/** The record with the error that was taken for its answer, where its text has the hash the record holds, and without it
+ *  otherwise: the instance's word for it is not taken where this browser can work the hash out. */
+async function provenError(kept: Kept): Promise<Kept> {
+  const error = kept.server_error;
+  if (!error) return kept;
+  const digest = await sha256Of(new TextEncoder().encode(error.reply));
+  return { ...kept, server_error: digest === null || digest === answerHash(kept) ? { reply: error.reply, checked: digest !== null } : null };
+}
+
+/** The error's own words, out of the text it was recorded as. */
+function wordsOfError(reply: string): string {
+  try {
+    return String((JSON.parse(reply) as { error?: unknown }).error ?? reply);
+  } catch {
+    return reply;
+  }
 }
 
 const CLASSES: Record<string, string> = {
@@ -111,8 +143,16 @@ const marksOf = (source: Source): string[] => [
   mark("Reliability", source.reliability, source.reliability_now),
   mark("Classification", source.classification, source.classification_now)].filter(Boolean);
 
+/** Where a claim was last brought in from, and when (CM-6): a note beside it, and no part of what the record sealed. */
+function broughtIn({ kind, ref, name, at, times }: BroughtIn): ComponentChildren {
+  const often = times > 1 ? `, the last of ${times} times` : "";
+  return kind === "web" ? <>Kept from a page on {brief(at)}{often}: <Shown text={name ? `${name}, ${ref}` : ref} /></>
+    : <>Brought in from Wikidata on {brief(at)}{often}: <Shown text={`${name} (${ref})`} /></>;
+}
+
 function Sources({ kept }: { kept: Kept }) {
   if (kept.injected.length === 0) return <p class="empty">{noSource(kept)}</p>;
+  const alsoLeftOut = leftOutSaid(kept) || untold(kept).trim();       // a count of none is no word that none was
   return (
     <>
       <div class="scroll">
@@ -129,6 +169,7 @@ function Sources({ kept }: { kept: Kept }) {
                   <td>
                     {source.resolved ? <Shown text={`${source.subject} ${source.relation} ${source.object}`} /> : `claim ${source.belief_id}`}
                     {marksOf(source).map((words) => <span class="meta mark"><Shown text={words} /></span>)}
+                    {source.brought_in && <span class="meta mark">{broughtIn(source.brought_in)}</span>}
                   </td>
                   <td>{CLASSES[source.evidence_class ?? ""] ?? (source.source ? <Given text={source.source} /> : "Not known")}</td>
                   <td class={now.bad ? "status bad" : "status"}>{now.words}{now.why && <>: <Given text={now.why} /></>}</td>
@@ -140,6 +181,7 @@ function Sources({ kept }: { kept: Kept }) {
           </tbody>
         </table>
       </div>
+      {alsoLeftOut && <p class="meta">{alsoLeftOut}</p>}
       {kept.injected.every((source) => marksOf(source).length === 0) && (
         <p class="meta">No reliability and no classification is stated for {kept.injected.length === 1 ? "this source" : "any of these sources"}.</p>
       )}
@@ -323,6 +365,9 @@ function gave(kept: Kept, exchange: Action | undefined): ComponentChildren {
     const back = cameBack(exchange);
     return typeof back === "string" ? `${back}.` : back;
   }
+  if (kept.server_error) {
+    return <>No answer came. Ollama answered with an error: <Given text={wordsOfError(kept.server_error.reply)} /></>;
+  }
   if (unstated(kept)) return <>{reasoned} It gave no stated answer: <Given text={unstated(kept)} /></>;
   if (noAnswer(kept)) return theirs ? "The client reported an empty answer." : "It gave an empty answer.";
   if (kept.answer_chars === null) return "The record does not say how long the answer was.";
@@ -331,7 +376,7 @@ function gave(kept: Kept, exchange: Action | undefined): ComponentChildren {
 
 function Answered({ kept, exchange }: { kept: Kept; exchange: Action | undefined }) {
   const hash = answerHash(kept);
-  const came = hash !== NOTHING;                                 // the hash of no bytes says by itself that nothing did
+  const came = hash !== NOTHING && !kept.server_error;           // the hash of no bytes says by itself that nothing did
   const noted = unstated(kept) ? "Why there was no answer" : came && (kept.answer_chars !== null || kept.reasoning_chars) ? "How long it was" : "";
   const its = kept.record_scope === EXCHANGE ? "what came back" : kept.answer_hash ? "the answer" : "the reply";
   const used = uses(kept);
@@ -348,6 +393,14 @@ function Answered({ kept, exchange }: { kept: Kept; exchange: Action | undefined
           a change to the note. The note: <Given text={kept.answer_empty_reason} />
         </p>
       )}
+      {kept.server_error && (
+        <p class="meta">
+          Before 1.3.0 such an error was taken for the answer, and the record holds the hash of its
+          text: <code><Shown text={hash} /></code> <span>{kept.server_error.checked
+            ? "This browser worked out the sha256 of that text, and it is the same."
+            : "The instance says that it is the text's. This browser computes a hash only on https or localhost, so this page could not check it itself."}</span>
+        </p>
+      )}
       {came && (
         <p class="meta">
           The record holds the hash of {its} and not its words. The hash: <code><Shown text={hash} /></code>
@@ -357,8 +410,37 @@ function Answered({ kept, exchange }: { kept: Kept; exchange: Action | undefined
   );
 }
 
+/** The errors that stopped a request before anything of it left, by the names a record has them by: `NOT_SENT` in backend/memory/actions.py. */
+const NEVER_LEFT = ["ConnectError", "ConnectTimeout", "PoolTimeout", "ProxyError", "UnsupportedProtocol", "InvalidURL"];
+
+/** What this instance sent out because a person confirmed it (UI-B42): no act of the model's. */
+function Allowed({ kept, exchange }: { kept: Kept; exchange: Action | undefined }) {
+  const sent = kept.actions.filter((action) => action !== exchange && action.evidence_class === "runtime");
+  if (sent.length === 0) return null;
+  return (
+    <section class="panel" aria-labelledby="allowed">
+      <h2 id="allowed">What a person confirmed</h2>
+      <ul class="allowed">
+        {sent.map((action) => (
+          <li>
+            {action.kind === "web_search" ? "A web search. " : <><Given text={action.kind} /> </>}{became(action)}
+            <p class="meta">
+              {action.state === "failed" && NEVER_LEFT.includes(action.status ?? "") ? "Nothing there took it, so no word of it left: " : "It was sent to "}
+              <Shown text={action.target} />
+            </p>
+          </li>
+        ))}
+      </ul>
+      <p class="meta">
+        The instance records each before it sends it: where to, and a fingerprint of the words, not the words. Where the model was shown what
+        one found, the words are in the request too.
+      </p>
+    </section>
+  );
+}
+
 function Did({ kept, exchange }: { kept: Kept; exchange: Action | undefined }) {
-  const tools = kept.actions.filter((action) => action !== exchange);
+  const tools = kept.actions.filter((action) => action !== exchange && action.evidence_class !== "runtime");
   return (
     <section class="panel" aria-labelledby="did">
       <h2 id="did">What the model did</h2>
@@ -454,6 +536,7 @@ export function RecordView({ opened }: { opened: Opened }) {
           <>
             <Steps steps={stepsOf(kept, request, exchange)} />
             <WasShown {...opened} />
+            <Allowed kept={kept} exchange={exchange} />
             <Did kept={kept} exchange={exchange} />
           </>
         )}

@@ -76,7 +76,7 @@ def test_w1_the_next_request_of_the_conversation_shows_and_proves_the_answer(liv
     assert (body["kept"], body["verified"], body["words"], body["held_in"], body["carried_by"]) == (
         True, True, NEXUS, "later_request", second.lineage_id)
     assert (body["hash"], body["hash_of"]) == (first.answer_hash, "answer") and _sha(body["words"]) == first.answer_hash
-    assert body["contract_version"] == 1 and body["record_scope"] == "full_turn" and body["marking_in_force"] == "not declared"
+    assert body["contract_version"] == 2 and body["record_scope"] == "full_turn" and body["marking_in_force"] == "not declared"
     assert none(answer(live, second), "not_kept"), "the last of a conversation has no request after it"
     assert body["keep_answers"] == {"setting": KEEP, "in_force": "off"}
 
@@ -303,6 +303,7 @@ def test_w1_a_record_from_before_the_answer_was_hashed_apart_is_checked_by_its_r
 
 # ---------------------------------------------------------------- W2
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_w2_off_keeps_nothing_and_on_changes_no_request_and_no_record(tmp_path, monkeypatch):
     """The base's own capture (tests/_uf_base_pins.json), with the setting on: every request hash, every record's carried
     fields and the store's rows are the base's, and the answers are kept beside them."""
@@ -427,7 +428,7 @@ def test_w4_the_cursor_goes_forward_and_misses_none_that_share_an_instant(live):
         cursor = body["next"]
         if not cursor:
             break
-    assert got == want and body["contract_version"] == 2
+    assert got == want and body["contract_version"] == 4
 
 
 def test_w4_each_row_says_whether_its_answer_can_be_read(live, monkeypatch):

@@ -91,6 +91,7 @@ def by_text(rows) -> dict:
     return {row["text"]: row for row in rows}
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.sqlite_only("the script reads the SQLite file that the turns wrote; a database's URL it refuses by name")
 def test_e1_the_record_is_found_by_its_hash_and_its_claim_by_its_turn(before):
     ordinary = before(200, AN_ANSWER, claim=ORDINARY)

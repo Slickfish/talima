@@ -27,13 +27,15 @@ import asyncio
 import json
 from pathlib import Path
 
+import pytest
+
 from backend.kb.granularity import Granularity
 from backend.kb.retriever import TripleRetriever, render_kb_line
 from backend.kb.tiered_store import CLASS_ORDER, TripleStore, classify
 from backend.loop.agentic_loop import MAX_INJECTED_TRIPLES, STABLE_SYSTEM_PREFIX, assemble_context
 from backend.loop.compaction import estimate_tokens_text
 from backend.loop.prompt_render import (
-    ASSOC_HEADER, AW_RENDER_VERSION, CORTEX_HEADER, KB_HEADER, PROMPT_RENDER_VERSION,
+    ASSOC_HEADER, AW_RENDER_VERSION, CORTEX_HEADER, GATEWAY_RENDER_VERSION, KB_HEADER,
     derive_block, kb_line, render_cortex_line,
 )
 from backend.memory.hippocampus import Hippocampus
@@ -68,11 +70,11 @@ def test_every_rendered_line_carries_its_rows_class(tmp_path, monkeypatch):
     assoc = _section(block, ASSOC_HEADER)
     cortex = _section(block, CORTEX_HEADER)
     assert kb and assoc and cortex, "the fixture must reach all three sections"
-    assert set(_classes_in(kb)) == {"asserted"}                 # human_assertion rows
-    assert set(_classes_in(assoc)) == {"consolidation"}         # the substrate row's source
+    assert set(_classes_in(kb)) == {"asserted via=human_assertion"}                       # its class, and where it is from (W5)
+    assert set(_classes_in(assoc)) == {"consolidation via=hippocampus_consolidation"}     # the substrate row's source
     assert all(" src=" in ln for ln in cortex)
     assert set(_classes_in(cortex)) <= set(CLASS_ORDER)
-    assert rec.context["render"] == PROMPT_RENDER_VERSION
+    assert rec.context["render"] == GATEWAY_RENDER_VERSION
     assert all(len(r) == 3 for r in rec.context["activation"])
     store.close(); lineage.close()
 
@@ -116,6 +118,7 @@ def test_a_record_under_the_aw_render_derives_without_classes(tmp_path, monkeypa
 # The spoof must-fail, and the static guard on where src comes from
 # ---------------------------------------------------------------------------
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_a_class_spoofed_inside_a_term_never_reaches_the_bracket(tmp_path, monkeypatch):
     store, hippo, lineage, _ids = _rig(tmp_path, monkeypatch)
     bid = store.add(subject="interval training", relation="raises",
@@ -175,7 +178,7 @@ def test_the_estimator_counts_the_longer_lines_and_injection_is_count_capped(tmp
     assert estimate_tokens_text(with_src) > estimate_tokens_text(without)
     added = len(with_src) - len(without)
     lines = sum(1 for ln in with_src.splitlines() if " src=" in ln)
-    assert lines and 8 <= added / lines <= 20          # " src=" + a class name
+    assert lines and 8 <= added / lines <= 48          # " src=" + a class name, " via=" + a source's
     # Injection is a count cap, not a token budget: the same query injects the
     # same hits whatever the line length.
     assert len(ctx.hits) <= MAX_INJECTED_TRIPLES

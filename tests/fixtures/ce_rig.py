@@ -198,12 +198,17 @@ class _Provider:
 class CERig:
     def __init__(self, root: Path, *, pairs: int = 0, answer_chars: int = 800, kb_lines: int = 17,
                  user_chars: int = 76, seed_session_memory: bool = False, hebbian: bool = True,
-                 clock="rig", store=None):
+                 clock="rig", store=None, source: str = "asserted"):
         """`clock`: "rig" (the default, a fresh `RigClock`), "host" (the
         machine's own clock, the pre-W0 behaviour), or any `RigClock`.
         `store` (W3b part 4): where the claims and the records live, a path
         or a `StoreTarget`; the default, kb.db under `root`, is every pin's,
-        and the parity rig passes one target per backend."""
+        and the parity rig passes one target per backend. `source`: who its
+        claims are by. The default names no registered source, so they have
+        always been read as the model's own answers, which every pin holds;
+        as it ships since 1.5.0 such claims are given to no question (CM-2),
+        so a test of what ships names another."""
+        self.source = source
         self.root = Path(root)
         self.kb_target = store if store is not None else self.root / "kb.db"
         self.root.mkdir(parents=True, exist_ok=True)
@@ -224,7 +229,7 @@ class CERig:
         self.store = TripleStore(self.kb_target)
         for i in range(1, kb_lines + 1):
             self.store.add(subject=f"concept{i}", relation="improves", object=f"outcome{i}",
-                           weight=0.88, tier=1, granularity=Granularity.TOPIC, source="asserted")
+                           weight=0.88, tier=1, granularity=Granularity.TOPIC, source=self.source)
         self.retriever = TripleRetriever(self.store)
         self.hippocampus = Hippocampus()
         self.hebbian = HebbianUpdater() if hebbian else None

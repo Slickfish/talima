@@ -402,7 +402,7 @@ def _claim_store(tmp_path):
     # a deliberate non-alphabetical order so scan order is visible.
     for obj in ("zeta outcome", "alpha outcome", "mid outcome", "beta outcome"):
         store.add(subject="interval training", relation="improves", object=obj,
-                  weight=0.7, tier=1, granularity=Granularity.TOPIC, source="asserted")
+                  weight=0.7, tier=1, granularity=Granularity.TOPIC, source="human_assertion")
     return store
 
 
@@ -550,7 +550,7 @@ def test_j_admits_count_is_the_statements_own(tmp_path):
     from backend.kb.work_units import WorkUnitStore
     store = TripleStore(tmp_path / "kb.db")
     ids = [store.add(subject="interval training", relation="improves", object=f"outcome {i}",
-                     weight=0.6, tier=1, granularity=Granularity.TOPIC, source="asserted") for i in range(3)]
+                     weight=0.6, tier=1, granularity=Granularity.TOPIC, source="human_assertion") for i in range(3)]
     units = WorkUnitStore(store.conn)
     units.conn.execute("INSERT INTO work_unit (work_unit_id, work_unit_type, opened_at, opened_by, "
                        "attribution_status) VALUES ('u1', 'claim', ?, 'operator', 'attributed')", (time.time(),))

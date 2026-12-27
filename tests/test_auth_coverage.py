@@ -55,6 +55,18 @@ EXPECTED_WRITERS = frozenset({
     # the system, so it is the LAST endpoint that should be reachable without
     # a token. Guarded by `Depends(require_token)` like every other writer.
     ("POST",   "/kb/assert/confirm"),
+    # CM-3 — what that gate would keep of a statement. It writes nothing; it
+    # is a POST because its body holds a person's words, which an address
+    # would leave in every log on the way.
+    ("POST",   "/kb/assert/shape"),
+    # CM-6 — a person's own look-up: a word and an item's id are sent to
+    # Wikidata, each on a confirm, and what was ticked is stored on a third.
+    ("POST",   "/kb/outside/find"),
+    ("POST",   "/kb/outside/statements"),
+    ("POST",   "/kb/outside/keep"),
+    # CM-6 — whether a search engine is there. It writes the request's own
+    # row, so it is a POST, and it names no words, so nothing confirms it.
+    ("POST",   "/search/engine"),
     # W9 (D8) — commit now, reveal later: holds a person's note and its salt.
     ("POST",   "/commit"),
     # W.1 — the semantic index backfill. Acknowledged deliberately: it writes
@@ -120,6 +132,12 @@ PAYLOADS: dict[tuple[str, str], dict | None] = {
     ("POST", "/kairos/cycle"):       None,
     ("POST", "/kb/assert/confirm"):  {"sentence": "The dose was 600mg.",
                                       "confirmed": False},
+    ("POST", "/kb/assert/shape"):    {"sentence": "The dose was 600mg."},
+    # CM-6 — unconfirmed, so that nothing is sent from an auth test.
+    ("POST", "/kb/outside/find"):    {"word": "mercury", "confirmed": False},
+    ("POST", "/kb/outside/statements"): {"look": "none", "item": "Q1", "confirmed": False},
+    ("POST", "/kb/outside/keep"):    {"look": "none", "keep": [0], "confirmed": False},
+    ("POST", "/search/engine"):      {},
     ("POST", "/commit"):             {"content": "a note to hold", "confirmed": False},
     # W.1 — unconfirmed for the same reason: the correct-token case must stop
     # at the Law 3 gate rather than embedding the whole store inside an auth
@@ -249,7 +267,9 @@ def test_writer_set_matches_the_acknowledged_list(app_and_token):
     # W16 — 16 -> 17 with /governance/revocations/confirm (part 5b).
     # W16-B31 — 17 -> 18 with /console/session, gated by its own credential (OWN_CREDENTIAL_WRITERS).
     # CL-3 — 17 -> 18 bearer writers with /governance/components/confirm; 18 -> 19 in all.
-    assert len(EXPECTED_WRITERS) == 18 and len(derived) == len(EXPECTED_WRITERS) + len(OWN_CREDENTIAL_WRITERS) == 19
+    # CM-3 — 18 -> 19 with /kb/assert/shape, which writes nothing; 19 -> 20 in all.
+    # CM-6 — 19 -> 23 with the three of /kb/outside and /search/engine; 20 -> 24 in all.
+    assert len(EXPECTED_WRITERS) == 23 and len(derived) == len(EXPECTED_WRITERS) + len(OWN_CREDENTIAL_WRITERS) == 24
 
 
 @pytest.mark.parametrize("method,path", sorted(OWN_CREDENTIAL_WRITERS))
@@ -511,7 +531,7 @@ def test_gated_reads_are_exactly_the_evidence_reads_and_the_store_content_reads(
     # search, thirty-two until UF-1's answer and open questions,
     # thirty-four until UF-2's ledger), so a thirty-sixth moves this line and
     # those sentences in the same commit.
-    assert len(gated) == 35, gated
+    assert len(gated) == 36, gated
 
 
 @pytest.mark.parametrize("name", SECURITY_DOCUMENTS)

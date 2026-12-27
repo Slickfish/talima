@@ -28,7 +28,6 @@ from pathlib import Path
 
 import httpx
 import pytest
-import uvicorn
 
 from backend.intercept import app as iapp
 from backend.intercept import config as iconfig
@@ -37,6 +36,7 @@ from backend.intercept.recorder import EXCHANGE_KIND, Recorder
 from backend.intercept.stub_upstream import StubUpstream
 from backend.store_lock import EXIT_STORE_LOCKED
 from tests import _proc
+from tests._served import Served as _Served
 
 REPO = Path(__file__).resolve().parent.parent
 ANTHROPIC = "/v1/messages"
@@ -45,35 +45,17 @@ KEY = "sk-not-a-real-key-W10c-wire-91ab"
 
 
 def _free_port() -> int:
+    """For a server that is a child process, which can be handed a number and no socket."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
-class Served:
-    """An ASGI application on a loopback port, in a thread, until the block ends."""
+class Served(_Served):
+    """An ASGI application on a loopback port, in a thread, until the block ends, as the interceptor's own server runs."""
 
     def __init__(self, app):
-        self.port = _free_port()
-        self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="critical",
-                                                    proxy_headers=False, server_header=False, date_header=False))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
-
-    def __enter__(self) -> "Served":
-        self.thread.start()
-        for _ in range(400):
-            if self.server.started:
-                return self
-            time.sleep(0.025)
-        raise AssertionError("the test server never came up")
-
-    def __exit__(self, *exc) -> None:
-        self.server.should_exit = True
-        self.thread.join(timeout=20)
+        super().__init__(app, log_level="critical", proxy_headers=False, server_header=False, date_header=False)
 
 
 class Gate:

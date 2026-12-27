@@ -45,13 +45,15 @@ from backend.store import ConnHandle, Database, Row, StoreTarget
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from heapq import nsmallest
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, NamedTuple, Sequence
 
 from backend.kb.gate import (  # noqa: F401 (BeliefRejected re-exported)
     BeliefRejected, check_triple, gate_enabled, normalise_relation,
     normalise_term,
 )
+from backend.kb import origins as _origins
 from backend.kb.source_policy import store_refusal
 from backend.kb.granularity import Granularity
 from backend.kb.schema import DEFAULT_DB, SUBSTRATE_RELATIONS, connect, raise_records
@@ -268,8 +270,12 @@ def effective_prominence(triple: "Triple", now: float | None = None,
     `rebalance()` idempotent. Zero means "nothing has been recorded", which is
     also what a store with no recalibration wired reports.
     """
-    base = triple.current_weight(now) * arrival_scale(triple.source)
-    return min(max(base + adjustment, 0.0), 1.0)
+    return standing(triple.current_weight(now), arrival_scale(triple.source), adjustment)
+
+
+def standing(worth: float, scale: float, adjustment: float = 0.0) -> float:
+    """What a row that is worth `worth` as evidence is worth to ranking, by its class's `scale` and its recorded `adjustment`."""
+    return min(max(worth * scale + adjustment, 0.0), 1.0)
 
 
 # --------------------------------------------------------------------------
@@ -360,10 +366,32 @@ class Triple:
         a belief sits in and is worth exactly zero prominence at a frozen
         instant.
         """
-        now = now or time.time()
-        days = max(0.0, (now - self.last_fired) / DAY_SECONDS)
-        decayed = self.weight - decay_rate_for_source(self.source) * days
-        return max(0.0, decayed)
+        return weight_now(self.weight, self.last_fired, decay_rate_for_source(self.source), now or time.time())
+
+
+def weight_now(weight: float, last_fired: float, a_day: float, now: float) -> float:
+    """A row's prominence at `now`: its stored weight less what its evidence class loses a day."""
+    days = max(0.0, (now - last_fired) / DAY_SECONDS)
+    return max(0.0, weight - a_day * days)
+
+
+class Match(NamedTuple):
+    """CM-1 — a row that holds a word of the question, without its own words: what decides whether it may be shown and where it
+    stands. A `Triple` has the same fields, and is asked the same."""
+    id: int
+    tier: int
+    weight: float
+    last_fired: float
+    source: str
+    relation: str
+
+
+class Shown(NamedTuple):
+    """What `TripleStore.search_shown` found: the rows, in their order; for each word the ids of the rows it may give a place by
+    turn, its best first and the word that fewest of them hold first; and the ids of the rows that were left out, by reason."""
+    rows: list
+    found_by: tuple
+    left_out: dict
 
 
 # --------------------------------------------------------------------------
@@ -533,8 +561,9 @@ class TripleStore:
         granularity: str | Granularity,
         source: str,
         marks: "SourceMarks | None" = None,
+        origin: "_origins.Origin | None" = None,
     ) -> int:
-        if marks and self._defer_commits:
+        if (marks or origin) and self._defer_commits:
             # A pass that catches one belief's failure and goes on would
             # commit the claim without the marking it was given.
             raise RuntimeError("a marked source is admitted on its own commit, never inside a deferred pass")
@@ -634,6 +663,13 @@ class TripleStore:
             except Exception:
                 self.conn.rollback()
                 raise
+        # CM-6 — where it was brought in from, in the same transaction and for the same reason.
+        if origin is not None:
+            try:
+                _origins.insert(self.conn, int(row["id"]), now, origin)
+            except Exception:
+                self.conn.rollback()
+                raise
         # Packet AA — one commit per PASS when a `deferred_pass()` is open.
         # Outside one, per-row commit is unchanged: every other caller keeps
         # durability-on-return, the contract they were written against.
@@ -687,6 +723,19 @@ class TripleStore:
         """Whether any claim of this store carries a classification: one read of a table that is empty by default."""
         return self.conn.execute(
             "SELECT 1 FROM source_marks WHERE classification IS NOT NULL LIMIT 1").fetchone() is not None
+
+    def not_above(self, claims: Sequence[int], level: "str | None") -> list:
+        """Those of `claims` that carry no classification above `level`: what a record at that level may count (CM-2)."""
+        marks = self.marks_in_force(claims)
+        return [claim for claim in claims if not above(marks.get(claim, {}).get("classification"), level)]
+
+    def left_archived(self, claims: Sequence[int], level: "str | None") -> set:
+        """Those of `claims`, just added again, that were archived and still are: a question is given none of them, and whoever
+        added them at `level` is told so (CM-6). Of one that is marked above `level` that is not told: it is not among them."""
+        ids = sorted({int(c) for c in claims})
+        archived = [int(r["id"]) for at in range(0, len(ids), 500) for part in [ids[at:at + 500]] for r in self.conn.execute(
+            f"SELECT id FROM triples WHERE archived = 1 AND id IN ({','.join('?' * len(part))})", part).fetchall()]
+        return set(self.not_above(archived, level))
 
     def levels_marked(self) -> list:
         """Each classification a claim here has been given, once."""
@@ -1097,6 +1146,53 @@ class TripleStore:
         out = sorted(seen.values(), key=lambda t: (t.tier, -t.weight, t.id if t.id is not None else -1))
         return out[:limit]
 
+    def search_shown(self, terms: Sequence[str], *, places: int, why: "Callable[[Match], str | None]",
+                     place: "Callable[[Match], tuple]", aside: "Callable[[Match], str | None]", aside_places: "dict[str, int]") -> Shown:
+        """CM-1 — `search_terms` where a rule leaves rows out (run/specs/CM-1.md): they are left out BEFORE anything is cut, so none
+        takes a place from a row that will be shown, and what is cut goes by the order the rows are given in (`place`, which
+        ends in the id) and not by the weight they were stored with (M1).
+
+        Who is given one of the `places` is the caller's to say, once every channel has added its rows
+        (`retriever.given_places`, M1c). So each word's best rows are read, as many as there are places, and which word found
+        which is handed on. A row that has no turn is ranked aside, in the group that `aside` names (None: it has one), of which
+        the best are read, as many as `aside_places` says, and takes none of a word's.
+
+        `why` names the reason a row is left out, or is None. `left_out` holds every live row that holds one of the words and was
+        left out, once, by that reason: all of them are read, so none is missing. How many of them a record may tell is asked of
+        `not_above`.
+        """
+        placed: "dict[int, tuple | None]" = {}          # id -> its place in the order; None where it is left out or ranked apart
+        left_out: "dict[str, list]" = {}
+        grouped: "dict[str, list]" = {}
+        by_word: list = []
+        for term in terms:
+            wildcard, found = f"%{term.lower()}%", []
+            for row in self.conn.execute(
+                    "SELECT id, tier, weight, last_fired, source, relation FROM triples "
+                    "WHERE archived = 0 AND (LOWER(subject) LIKE ? OR LOWER(object) LIKE ?)", (wildcard, wildcard)).fetchall():
+                claim = row["id"]
+                if claim not in placed:
+                    match = Match(claim, row["tier"], row["weight"], row["last_fired"], row["source"], row["relation"])
+                    reason, placed[claim] = why(match), None
+                    if reason is not None:
+                        left_out.setdefault(reason, []).append(claim)
+                    elif (group := aside(match)) is not None:
+                        grouped.setdefault(group, []).append(place(match))
+                    else:
+                        placed[claim] = place(match)
+                if placed[claim] is not None:
+                    found.append(placed[claim])
+            if found:
+                by_word.append((len(found), nsmallest(places, found)))
+        by_word.sort(key=lambda word: word[0])
+        order = sorted({at for _held, best in by_word for at in best}.union(
+            *(nsmallest(aside_places[group], found) for group, found in grouped.items())))
+        ids = [at[-1] for at in order]
+        rows = self.conn.execute(f"SELECT * FROM triples WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall() if ids else []
+        by_id = {row["id"]: self._row_to_triple(row) for row in rows}
+        return Shown([by_id[claim] for claim in ids if claim in by_id],
+                     tuple(tuple(at[-1] for at in best) for _held, best in by_word), left_out)
+
     def surfaces_with_claims(self, surfaces: Sequence[str], *,
                              exclude_relations: Sequence[str] = ()) -> set[str]:
         """Which of `surfaces` is the subject or object of a LIVE claim row.
@@ -1136,7 +1232,7 @@ class TripleStore:
         return found
 
     def surface_classes(self, surfaces: Sequence[str], *, exclude_relations: Sequence[str] = (),
-                        level: "str | None" = LEVELS[-1]) -> dict[str, str]:
+                        level: "str | None" = LEVELS[-1], why: "Callable[[Match], str | None] | None" = None) -> dict[str, str]:
         """BA fix 4 — for each of `surfaces` that is the subject or object of
         a live claim row, the STRONGEST evidence class among those rows
         (earliest in CLASS_ORDER). The cortex section renders it beside the
@@ -1148,7 +1244,11 @@ class TripleStore:
         UI-1 — `level` is what the turn that is told carries. A claim marked
         above it lends a name neither its class nor a place, unless nothing
         lower holds the name (`marking_of_names`, archived claims included):
-        the name then brings the turn's record to the lowest that does."""
+        the name then brings the turn's record to the lowest that does.
+
+        CM-2 — `why` names the reason a claim is given to no question
+        (`injection.Rule.why`), or is None. Such a claim lends a name
+        nothing, as an archived one does not."""
         surfaces = [s for s in surfaces if s]
         if not surfaces:
             return {}
@@ -1159,7 +1259,8 @@ class TripleStore:
         for i in range(0, len(surfaces), 200):
             chunk = surfaces[i:i + 200]
             ph = ",".join("?" for _ in chunk)
-            sql = (f"SELECT id, subject, object, source, archived FROM triples WHERE (archived = 0 OR ? = 1) "
+            more = "" if why is None else ", tier, weight, last_fired, relation"
+            sql = (f"SELECT id, subject, object, source, archived{more} FROM triples WHERE (archived = 0 OR ? = 1) "
                    f"AND (subject IN ({ph}) OR object IN ({ph}))")
             params: list = [int(marked), *chunk, *chunk]
             if exclude_relations:
@@ -1170,12 +1271,14 @@ class TripleStore:
             marks = self.marks_in_force(r["id"] for r in rows) if marked else {}
             for r in rows:
                 cls, own = classify(r["source"]), marks.get(int(r["id"]), {}).get("classification")
+                lends = not r["archived"] and (why is None or why(Match(
+                    r["id"], r["tier"], r["weight"], r["last_fired"], r["source"], r["relation"])) is None)
                 for surface in (r["subject"], r["object"]):
                     if surface not in wanted:
                         continue
                     if marked:
-                        held.setdefault(surface, []).append((own, None if r["archived"] else cls))
-                    elif rank.get(cls, 99) < rank.get(best.get(surface), 99):
+                        held.setdefault(surface, []).append((own, cls if lends else None))
+                    elif lends and rank.get(cls, 99) < rank.get(best.get(surface), 99):
                         best[surface] = cls
         for surface, claims in held.items():
             told = highest((level, lowest(own for own, _ in claims)))

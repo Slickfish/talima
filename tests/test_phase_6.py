@@ -90,7 +90,7 @@ def test_faithfulness_is_not_computed_when_no_triples_injected():
 def test_faithfulness_credits_surfaced_triples(tmp_path: Path):
     store = TripleStore(tmp_path / "kb.db")
     tid = store.add(subject="python", relation="is_a", object="language",
-                    weight=0.9, tier=1, granularity=Granularity.TOPIC, source="t")
+                    weight=0.9, tier=1, granularity=Granularity.TOPIC, source="wikidata")
     hits = TripleRetriever(store).retrieve("python language")
     assert hits
     score = faithfulness_score("python is a programming language", hits)
@@ -103,7 +103,7 @@ def test_faithfulness_credits_surfaced_triples(tmp_path: Path):
 def test_context_precision_credits_fired_nodes(tmp_path: Path):
     store = TripleStore(tmp_path / "kb.db")
     store.add(subject="python", relation="is_a", object="language",
-              weight=0.9, tier=1, granularity=Granularity.TOPIC, source="t")
+              weight=0.9, tier=1, granularity=Granularity.TOPIC, source="wikidata")
     hits = TripleRetriever(store).retrieve("python language")
     assert context_precision_score(hits, fired_node_ids={"python"}) == 1.0
     assert context_precision_score(hits, fired_node_ids=set()) == 0.0

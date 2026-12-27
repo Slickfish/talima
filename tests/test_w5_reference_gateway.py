@@ -130,7 +130,7 @@ def _pin() -> dict:
 def test_p1_off_the_three_turns_give_the_base_capture(tmp_path, monkeypatch):
     """The literals were captured on the base by this function, before any gateway code existed. A pin of unchanged
     behaviour passes on the base by construction; its law-16 failure is the companion below."""
-    monkeypatch.delenv(SETTING, raising=False)
+    monkeypatch.setenv(SETTING, "off")
     pin = _pin()
     rows = gateway_pin_turns(tmp_path, pin["questions"], search_turn=pin["search_turn"])
     for row, want in zip(rows, pin["request_hashes"]):
@@ -171,7 +171,7 @@ AWKWARD_OFF = ("\n\n[WEB SEARCH — top results]\n"
 
 
 def test_p1b_the_off_render_is_the_loop_s_old_lines(monkeypatch):
-    monkeypatch.delenv(SETTING, raising=False)
+    monkeypatch.setenv(SETTING, "off")
     adm = gw.admit_results(AWKWARD)
     assert adm.block == AWKWARD_OFF
     assert adm.gateway is None and list(adm.results) == [r.to_dict() for r in AWKWARD]
@@ -314,7 +314,7 @@ def test_on_through_a_turn_the_frame_the_labels_the_render_and_the_derivation(tm
 
 
 def test_off_the_record_names_the_render_it_always_named(tmp_path, monkeypatch):
-    monkeypatch.delenv(SETTING, raising=False)
+    monkeypatch.setenv(SETTING, "off")
     pin = _pin()
     rows = gateway_pin_turns(tmp_path, pin["questions"][:1], search_turn=0)
     assert rows[0]["record"].context["render"] == prompt_render.PROMPT_RENDER_VERSION
@@ -364,9 +364,10 @@ def test_v4_what_carries_a_label_and_what_does_not(tmp_path, monkeypatch):
 # P3 — the setting
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("value,state", [(None, "off"), ("", "off"), ("off", "off"), ("on", "on"), (" ON ", "on"),
-                                         ("true", "off"), ("1", "off"), ("enabled", "off")])
-def test_p3_only_the_literal_on_is_on(monkeypatch, value, state):
+@pytest.mark.parametrize("value,state", [(None, "on"), ("", "on"), ("off", "off"), (" OFF ", "off"), ("on", "on"), (" ON ", "on"),
+                                         ("false", "on"), ("0", "on"), ("disabled", "on")])
+def test_p3_only_the_literal_off_is_off(monkeypatch, value, state):
+    """CM-6, ruling 7: on is the default, and a value nobody can read switches no policy off."""
     if value is None:
         monkeypatch.delenv(SETTING, raising=False)
     else:
@@ -376,7 +377,7 @@ def test_p3_only_the_literal_on_is_on(monkeypatch, value, state):
     recognised = value is None or value.strip().lower() in ("", "on", "off")
     assert ("setting_not_recognised" in decl) == (not recognised), decl
     if not recognised:
-        assert decl["treated_as"] == "off"
+        assert decl["treated_as"] == "on"
     assert {row["source"] for row in decl["policy"]} == set(source_policy.REFERENCE_POLICY)
 
 
@@ -394,10 +395,12 @@ def test_p3_only_the_literal_on_is_on(monkeypatch, value, state):
 LAYOUT = "layout: indentation, a separator or a line break of the rendered block"
 LABEL = "a piece of the label the gateway writes"
 KEY = "a key or a value of the declaration the frame and the status surface carry"
+FIELD = "a result's own field, by name"
 GATEWAY_STRINGS = {
     "": LAYOUT, "\n": LAYOUT, "\n\n": LAYOUT, "\n    ": LAYOUT, " ": LAYOUT, "  ": LAYOUT, "    ": LAYOUT,
     "  [": "the off render's opening of the engine's name", "] ": "the off render's closing of it",
     "\n\n[WEB SEARCH — top results]\n": "the off render's header line, as the loop always wrote it",
+    "  searched for: ": "the line that names a person's own words, where the search was not for the question (CM-6)",
     "[WEB SEARCH — top results]": "the web section's header",
     " — ": "the separator a section header's stem is cut at",
     "[src=": LABEL, " via=": LABEL, ":": LABEL, " host=": LABEL, "]": LABEL,
@@ -411,6 +414,8 @@ GATEWAY_STRINGS = {
     "imperative_shape": "a rule's name", "markup": "a rule's name", "runtime_grammar": "a rule's name",
     "state": KEY, "admitted": KEY, "withheld": KEY, "by_rule": KEY, "withheld_results": KEY, "rank": KEY, "rules": KEY,
     "results_admitted": "a counter's name", "results_withheld:": "a counter's name",
+    "title": FIELD, "url": FIELD, "snippet": FIELD, "engine": FIELD, "address": FIELD,      # CM-6: `handed_out`, a result as a caller gets it
+    "https://": "before the site's name, where a caller writes a result into a question itself (CM-6)",
 }
 GATEWAY_IMPORTS = {
     ("__future__", "annotations"), ("re", None), ("dataclasses", "dataclass"), ("urllib.parse", "urlsplit"),
@@ -586,7 +591,8 @@ ADMISSION_USES = {"block": "the text appended to the dynamic block",
 
 def result_uses(source: str, name: str = "web_results") -> list[str]:
     """Every read of the results' name (`name_reads`) that is neither an `if`'s own test nor the one argument of
-    `admit_results`."""
+    `admit_results`, which may be handed the words searched for beside it, by that name, nor that of `nothing_from`, which
+    says why a search brought nothing and reads no result (CM-6)."""
     tree = ast.parse(source)
     parents = {id(c): p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
     other = []
@@ -597,7 +603,9 @@ def result_uses(source: str, name: str = "web_results") -> list[str]:
         if isinstance(parent, ast.If) and parent.test is node:
             continue
         if (isinstance(parent, ast.Call) and getattr(parent.func, "id", None) == "admit_results"
-                and parent.args == [node] and not parent.keywords):
+                and parent.args == [node] and all(k.arg == "searched_for" for k in parent.keywords)):
+            continue
+        if isinstance(parent, ast.Call) and getattr(parent.func, "id", None) == "nothing_from" and parent.args == [node] and not parent.keywords:
             continue
         other.append(f"line {node.lineno}: {ast.unparse(parent)[:70]}")
     return other
@@ -709,13 +717,13 @@ def _backend_sources() -> dict[str, str]:
 def test_p4b_the_loop_hands_the_results_to_the_gateway_and_no_other_code_reads_a_result():
     src = LOOP_SRC.read_text(encoding="utf-8")
     assert result_uses(src) == [] and admission_uses(src) == []
-    assert src.count("admit_results(web_results)") == 1 and "web_results = await search_tool.search(" in src
+    assert src.count(AFTER) == 1 and "web_results = await search_tool.search(" in src
     assert field_reads(_backend_sources()) == []
     readers = {w for w in RESULT_READERS if (REPO / w).is_file()}
     assert readers == set(RESULT_READERS), "the two modules that may read a result exist"
 
 
-AFTER = "_admission = admit_results(web_results)"
+AFTER = "_admission = admit_results(web_results, searched_for=other_words)"
 P4B_PLANTS = {
     "a join over the results themselves": ("dynamic_block += ''.join(str(r) for r in web_results)", "results"),
     "one result read out of the gateway's return": ("dynamic_block += _admission.results[0]['snippet']", "admission"),
@@ -864,13 +872,13 @@ def test_the_status_surface_says_the_state_and_names_an_unrecognised_setting(tmp
                           snapshots_dir=tmp_path / "snapshots", provider=hsh._Stub(plant=None))
     client = TestClient(create_app(svc))
     monkeypatch.delenv(SETTING, raising=False)
-    off = client.get("/cortex/stats").json()["reference_gateway"]
-    assert off["state"] == "off" and "setting_not_recognised" not in off and len(off["policy"]) == len(SOURCE_CLASS)
-    monkeypatch.setenv(SETTING, "yes")
+    unset = client.get("/cortex/stats").json()["reference_gateway"]
+    assert unset["state"] == "on" and "setting_not_recognised" not in unset and len(unset["policy"]) == len(SOURCE_CLASS)
+    monkeypatch.setenv(SETTING, "no")
     odd = client.get("/cortex/stats").json()["reference_gateway"]
-    assert (odd["state"], odd["setting_not_recognised"], odd["treated_as"]) == ("off", "yes", "off")
-    monkeypatch.setenv(SETTING, "on")
-    assert client.get("/cortex/stats").json()["reference_gateway"]["state"] == "on"
+    assert (odd["state"], odd["setting_not_recognised"], odd["treated_as"]) == ("on", "no", "on")
+    monkeypatch.setenv(SETTING, "off")
+    assert client.get("/cortex/stats").json()["reference_gateway"]["state"] == "off"
 
 
 COPY_FILES = ("backend/kb/source_policy.py", "backend/loop/reference_gateway.py", "docs/REFERENCE_GATEWAY.md")
@@ -881,7 +889,7 @@ COPY_PARTS = (
     ("docs/CONTRACTS.md", "**Content from outside passes a reference gateway", "**NEXUS attributes cognition to work units"),
     # W11c (the operator's answer): the public changelog's gateway line, in the 1.0.0 entry both trees carry.
     ("CHANGELOG.md", "- **The reference gateway, switched off by default**", "\n- **"),
-    (".env.example", "# --- The reference gateway (W5)", "NEXUS_REFERENCE_GATEWAY=off"),
+    (".env.example", "# --- The reference gateway (W5)", "NEXUS_REFERENCE_GATEWAY=on"),
 )
 
 

@@ -1,0 +1,210 @@
+{
+ "captured_at_commit": "cc227a4 (main at ae53243 with the CM track's records alone; no CM code), 2026-12-26",
+ "fixture": "tests/fixtures/cm_rig.py: a crowded store, six turns through POST /chat, one web search confirmed and answered from the rig's own results; every setting the track touches at its v1.4.0 value (cm_rig.V140)",
+ "capture": "tests/test_cm_base_pins.py: capture(), three times under PYTHONHASHSEED 0, 1 and 12345: the captures agreed",
+ "positions": {
+  "frozen": {
+   "request_hashes": [
+    "90cd7b130f50cf70d86ee2e3954ebd2be9be8327126ea84e8df75471f84946ac",
+    "6c6724ce93a894fa97dd37606e54e5fa2142c4cd8802818498d1bdef27211d7b",
+    "0c8eddba841d737121109fbb2cdb133c091fcb463b40e98e6ab6441b7c9fedf6",
+    "c870fd1c7cf13d15c4acf21f5d2cd490de3a6694301ea7444104817595c371c0",
+    "2a9846522cc4c56c9855c9243f3cea1195298ef345354a8b797eb3e1e1d5324a",
+    "1e4a67ae48b416fd93bdeb7b3f158e5e052ae610cc8c38fa5de94c7f8ce89856"
+   ],
+   "given": [
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    },
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 2,
+     "co_activated": 4,
+     "extraction": 1,
+     "recurring_query_term": 7
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 0
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 3,
+     "co_activated": 4,
+     "extraction": 2,
+     "recurring_query_term": 2
+    },
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    }
+   ],
+   "store_rows_by_source": {
+    "extraction": 206,
+    "hippocampus_consolidation": 7,
+    "human_assertion": 4,
+    "procedural_promotion": 7,
+    "wikidata": 4
+   }
+  },
+  "live": {
+   "request_hashes": [
+    "90cd7b130f50cf70d86ee2e3954ebd2be9be8327126ea84e8df75471f84946ac",
+    "6c6724ce93a894fa97dd37606e54e5fa2142c4cd8802818498d1bdef27211d7b",
+    "0c8eddba841d737121109fbb2cdb133c091fcb463b40e98e6ab6441b7c9fedf6",
+    "c870fd1c7cf13d15c4acf21f5d2cd490de3a6694301ea7444104817595c371c0",
+    "2a9846522cc4c56c9855c9243f3cea1195298ef345354a8b797eb3e1e1d5324a",
+    "1e4a67ae48b416fd93bdeb7b3f158e5e052ae610cc8c38fa5de94c7f8ce89856"
+   ],
+   "given": [
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    },
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 2,
+     "co_activated": 4,
+     "extraction": 1,
+     "recurring_query_term": 7
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 0
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 3,
+     "co_activated": 4,
+     "extraction": 2,
+     "recurring_query_term": 2
+    },
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    }
+   ],
+   "store_rows_by_source": {
+    "extraction": 206,
+    "hippocampus_consolidation": 7,
+    "human_assertion": 4,
+    "procedural_promotion": 7,
+    "wikidata": 4
+   }
+  },
+  "association": {
+   "request_hashes": [
+    "59f1019bf4f03375cc1e5ea2b3710d6f6c6e3e69f2fd7af788145f3e087e08d4",
+    "33d2ea358d74ae9046a6f89d6d8cc093c0cf02be507119aee794e8a8db7d8f84",
+    "82743b9d16f0d7a4271229daf804dc40591fb2ac281467bb5c059aa9e3f97878",
+    "c870fd1c7cf13d15c4acf21f5d2cd490de3a6694301ea7444104817595c371c0",
+    "a017b4b8d92c8646534e76e01eff462d4a8be4209cb70f9609a05c2e0ecf07df",
+    "827474ddb783bb0db9a89401c276137a26cf8ba1615b76b289da3653e6110dd1"
+   ],
+   "given": [
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    },
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 2,
+     "co_activated": 4,
+     "extraction": 1,
+     "recurring_query_term": 7
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 0
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 3,
+     "co_activated": 4,
+     "extraction": 2,
+     "recurring_query_term": 2
+    },
+    {
+     "associations at 0.00": 0,
+     "extraction": 20
+    }
+   ],
+   "store_rows_by_source": {
+    "extraction": 206,
+    "hippocampus_consolidation": 7,
+    "human_assertion": 4,
+    "procedural_promotion": 7,
+    "wikidata": 4
+   }
+  },
+  "channels": {
+   "request_hashes": [
+    "2ef35e228998e4a0ac36c040fac71d6482473d75bd7b896cf2c3044315c8e794",
+    "6718466461c8df30280a6174ff462a969d004fa21c3f1952034eed75e0a21503",
+    "4fe7c272dfe1a4710ebe4427b029f4153abf476aba1d401fb4afa2c968b8fce5",
+    "02624aab7ffe2517149ed17acc145ea0fb83a970aef5a58ed59edf4fd3ae2df7",
+    "e2ce5791d7d634a70183f88e043f9b29a92cfa41b89c95eea3fe77c4cb28dad6",
+    "f865f4663becc570fbc9a83ad2cd0436fc182527d8ca2356cded662d3946bfca"
+   ],
+   "given": [
+    {
+     "associations at 0.00": 0,
+     "external": 1,
+     "extraction": 19
+    },
+    {
+     "asserted": 1,
+     "associations at 0.00": 0,
+     "extraction": 19
+    },
+    {
+     "asserted": 3,
+     "associations at 0.00": 2,
+     "co_activated": 4,
+     "external": 3,
+     "extraction": 1,
+     "recurring_query_term": 7
+    },
+    {
+     "asserted": 3,
+     "associations at 0.00": 0,
+     "external": 3,
+     "extraction": 2
+    },
+    {
+     "asserted": 3,
+     "associations at 0.00": 3,
+     "co_activated": 4,
+     "external": 1,
+     "extraction": 4,
+     "recurring_query_term": 2
+    },
+    {
+     "associations at 0.00": 0,
+     "external": 1,
+     "extraction": 19
+    }
+   ],
+   "store_rows_by_source": {
+    "extraction": 206,
+    "hippocampus_consolidation": 7,
+    "human_assertion": 4,
+    "procedural_promotion": 7,
+    "wikidata": 4
+   }
+  }
+ }
+}

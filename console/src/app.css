@@ -858,10 +858,83 @@ main.ask {
   padding-left: 18px;
 }
 
+.part {
+  display: inline-block;
+  max-width: 100%;
+  margin: 1px 0;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  vertical-align: bottom;
+  white-space: normal;
+}
+
+.proposal .fact + .acts {
+  margin-top: 8px;
+}
+
+/* Heard and not seen: what a box's place says to whoever sees it. */
+.read-out {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.link:has(.part) {
+  text-decoration: none;
+}
+
+.fact [aria-live]:focus {
+  outline: none;
+}
+
 .claims {
   margin: 6px 0;
-  padding-left: 18px;
   font-size: 13px;
+  list-style: none;
+}
+
+.judged {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.judged li {
+  margin: 0 0 14px;
+}
+
+.judged .meta {
+  margin: 4px 0;
+}
+
+.judge {
+  margin: 8px 0 0;
+}
+
+.judge > summary {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.state-a-fact,
+.bring-in-facts {
+  margin: 0 0 14px;
+}
+
+.fact-boxes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .fact-boxes {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .composer {
@@ -871,6 +944,48 @@ main.ask {
 
 .composer textarea {
   resize: vertical;
+}
+
+.found {
+  margin: 10px 0 0;
+}
+
+.results,
+.matches,
+.statements,
+.allowed {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.results li,
+.matches li,
+.statements li {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.results p {
+  margin: 2px 0;
+}
+
+.statements {
+  padding-left: 0;
+  list-style: none;
+}
+
+.statements .tick {
+  margin: 0;
+}
+
+.statements li > .meta {
+  display: block;
+  margin-left: 24px;
+}
+
+.words-to-send .field input,
+.bring-in .field input {
+  width: 100%;
 }
 
 .composer-row {

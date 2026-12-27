@@ -53,7 +53,7 @@ def _store(tmp_path: Path) -> TripleStore:
     return TripleStore(tmp_path / "kb.db")
 
 
-def _add(store, subject, *, tier, weight, idle_days=0.0, source="x",
+def _add(store, subject, *, tier, weight, idle_days=0.0, source="extraction",
          relation="r", object="oo"):
     tid = store.add(subject=subject, relation=relation, object=object,
                     weight=weight, tier=tier, granularity=Granularity.TOPIC,
@@ -147,7 +147,7 @@ def test_decay_never_alters_the_record(tmp_path):
 # no longer depends on the tier.
 #
 # CAVEAT, recorded rather than papered over: under F.3's class rates this
-# fixture's belief (`source="x"` -> unregistered -> extraction, 0.05/day) has
+# fixture's belief (`source="extraction"`, 0.05/day) has
 # already decayed to zero by day 26, so it now crosses tiers at zero
 # prominence and this test would pass even if a discontinuity remained. It is
 # left exactly as written because its value is the historical before/after
@@ -259,7 +259,7 @@ def test_reinforcement_lifts_from_the_floor(tmp_path):
         f"unfired={prominence(u)}")
     assert f.current_weight() > u.current_weight()
     # Law 4 / I-2 — the unfired one is still there, in full.
-    assert u.weight == 0.90 and u.source == "x"
+    assert u.weight == 0.90 and u.source == "extraction"
     store.close()
 
 

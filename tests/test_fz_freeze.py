@@ -113,6 +113,10 @@ PERMITTED_UNDER_FROZEN: dict[tuple[str, str, str], tuple[str, str]] = {
     ("trail_cursor", "cycle", "trails._ensure_cursor"):          ("record", "the trail cursor's one-time initialisation; not advanced under frozen"),
     # routes — confirmed human acts (Law 3) and the semantic index backfill
     ("triples", "route:assert_confirm", "tiered_store.add"):     ("confirmed act", "a human assertion"),
+    # CM-6 — a fact a person ticked, and where a claim came from, each time it was brought in or kept from a page.
+    ("triples", "route:outside_keep", "tiered_store.add"):       ("confirmed act", "a fact looked up and ticked"),
+    ("claim_origins", "route:outside_keep", "origins.insert"):   ("confirmed act", "the item it is of, and the request it came by"),
+    ("claim_origins", "route:assert_confirm", "origins.insert"): ("confirmed act", "the page a stated fact was kept from"),
     ("source_marks", "route:assert_confirm", "tiered_store.add"): ("confirmed act", "UI-0: the marking and grade it was stated with"),
     ("held_commitments", "route:commit_now", "lineage.hold_commitment"): ("confirmed act", "W9 (D8): a person's note, committed"),
     ("held_commitments", "cycle", "lineage.mark_commitments_sealed"): ("record", "W9 (D8): the seal that covers it"),
@@ -214,7 +218,7 @@ def _all_drivers(tr, fx, svc, client) -> dict:
     promoted = drive_turns_and_cycles(client, H, turns=60, every=10, questions=QUESTIONS)
     boundary = drive_boundary_turns(client, H)               # W6 — a close and a reopen, on turns
     assert boundary[1]["unit_closed"] and boundary[2]["unit_reopened"], boundary
-    drive_marked_turn(client, H)                             # UI-0 — the claims read out of a marked answer
+    drive_marked_turn(client, H, QUESTIONS[0])               # UI-0 — the claims read out of a marked answer
     routes = drive_routes(client, fx, H)
     scripts = drive_scripts(fx.kb_path)
     tr.__exit__(None, None, None)

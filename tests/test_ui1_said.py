@@ -171,22 +171,22 @@ KINDS = {
         "The answer uses the words of its one source.", "How long it was is a note beside the record, which its hash does not cover.",
         "The answer Its words were not kept. The record holds their hash, and no request kept since, at this record's level, carries them.",
         "The record holds the hash of the answer and not its words. The hash: ",
-        "It counts for the one claim the answer used."),
+        "Are the claims it used right? What you say of a claim is what NEXUS learns from."),
         ("Not sealed", "not sealed yet", "before it was sent", "Learning was frozen", "It leaves out", "web search",
          "Does not verify", "client", "application"), ("1 source, 1 used", "Console")),
     "an answer not sealed yet": Kind(lambda c: c.ask(), (
         "Not sealed yet: its hash matches, and a change made together with its hash would not show", "Recorded, and not sealed yet",
         "The record is not sealed yet. Evidence can be made of it once it is."), ("Verified", "sealed in block"), sealed=False),
     "one source of two used": Kind(lambda c: _written(c, injected=[_source(c.yard), _source(c.gate, cited=False)]), (
-        "2 sources found in memory", "The answer uses the words of 1 of its 2 sources.", "It counts for the one claim the answer used.",
+        "2 sources found in memory", "The answer uses the words of 1 of its 2 sources.", "Are the claims it used right? What you say of a claim is what NEXUS learns from.",
         "Not detected"), ("each of the 2", "Not recorded"), ("2 sources, 1 used",)),
     "no source used": Kind(lambda c: _written(c, injected=[_source(c.yard, cited=False)]), (
         "The answer does not use the words of its one source.",
-        "The answer was not found to use any of its sources, so there is no claim for a review to count for"),
+        "The answer was not found to use any claim it was shown, so there is no claim here to judge."),
         ("Yes",), ("1 source, 0 used",)),
     "no source shown": Kind(lambda c: _written(c), (
         "No source found in memory", "No source was found in memory for this question.",
-        "This answer had no source from memory, so there is no claim for a review to count for"), (), ("No source from memory",)),
+        "This answer had no source from memory, so there is no claim here to judge."), (), ("No source from memory",)),
     "no stated answer, while learning was frozen": Kind(
         lambda c: _written(c, answer_text="", answer_empty_reason="reasoning_cut_off", reasoning_text="x" * 40, learning_mode="frozen"), (
             "No stated answer came back", "It reasoned in 40 characters first. It gave no stated answer: reasoning_cut_off",
@@ -197,7 +197,7 @@ KINDS = {
             "The request was sent for stub-model to answer (", "No stated answer came back", f"What the model did It gave no stated answer: {SERVERS_ERROR}",
             "What was sent", "It is every message that was sent.",
             "1 source found in memory", "Stated by a person In force No answer",
-            "There was no answer, so there is no claim for a review to count for, and none can be recorded."),
+            "No answer came, so there is nothing here to judge."),
         ("An answer came back", "It answered in", "It reasoned", "does not use the words", "Not detected", "The record holds the hash",
          "is not the hash of nothing"), ("1 source, 0 used",), shown=False),
     "an error of the model's server, its source replaced before it and graded since": Kind(
@@ -205,7 +205,7 @@ KINDS = {
                            injected=[{**_source(c.old, cited=False), "reliability": "B"}]), (
             "Superseded before this turn, ", "Reliability: B then, E now"), shown=False),
     "an empty answer": Kind(lambda c: _written(c, answer_text="", response_text="", injected=[_source(c.yard, cited=False)]), (
-        "An empty answer came back", "What the model did It gave an empty answer.", "There was no answer, so there is no claim"),
+        "An empty answer came back", "What the model did It gave an empty answer.", "No answer came, so there is nothing here to judge."),
         ("An answer came back", "It answered in", "No stated answer", "does not use the words", "Not detected", "The record holds the hash"),
         shown=False),
     "an MCP client's": Kind(lambda c: _for_a_client(c, injected=[_source(c.yard)]), (
@@ -220,7 +220,7 @@ KINDS = {
     "an MCP client's, its answer empty": Kind(
         lambda c: _for_a_client(c, block=BLOCK + " again", answer_text="", response_text="", injected=[_source(c.yard, cited=False)]), (
             "The client reported an empty answer, and its model as client-reported:m", "What the model did The client reported an empty answer.",
-            "There was no answer, so there is no claim"),
+            "No answer came, so there is nothing here to judge."),
         ("The client reported an answer", "An empty answer came back", "It gave an empty answer", "does not use the words",
          "The record holds the hash"), shown=False),
     "an MCP client's, handed nothing": Kind(lambda c: _for_a_client(c, block=""), (
@@ -245,7 +245,7 @@ KINDS = {
         ("A question came in", "An answer came back", "It answered", "No source was found in memory", "model_exchange", "how long the answer was",
          "It is every message", "a user wrote"), ("Intercepted exchange",), ("Console",), shown=False),
     "an exchange that brought an error": Kind(_exchanged("completed", "500", injected=lambda c: [_source(c.yard, cited=False)]), (
-        "What the model did What came back was no answer: HTTP 500", "Stated by a person In force No answer", "There was no answer, so there is no claim",
+        "What the model did What came back was no answer: HTTP 500", "Stated by a person In force No answer", "No answer came, so there is nothing here to judge.",
         "What was sent"), ("A response came back", "An answer came back", "was not tested", "Not tested"), shown=False),
     "an exchange that did not finish": Kind(_exchanged(
         "incomplete", "harness_disconnected: the harness closed the connection", injected=lambda c: [_source(c.yard, cited=False)]), (
@@ -265,11 +265,11 @@ KINDS = {
         _exchanged("completed", "200", injected=lambda c: [_source(c.yard, cited=False)], context={"hash": "0" * 64}), (
             "1 source from memory added to it", "Whether the answer used the source added to the request was not tested.", "Not tested",
             "It leaves out the retrieval block added to it before it was forwarded",
-            "Whether the answer used its sources was not tested, so there is no claim for a review to count for"),
+            "Whether the answer used its sources was not tested, so there is no claim here to judge."),
         ("It is the whole request", "does not use the words", "Not detected"), ("1 source, use not recorded",), shown=False),
     "a web search that was shown": Kind(lambda c: _did(c, _written(c, block=WEB, injected=[_source(c.own)]), "web_search", "completed", "200"), (
         "A web search was made", "What a web search found was in the request too: By part shows it.",
-        f"web_search {UPSTREAM} This instance made it A response came back (HTTP 200)"),
+        f"What a person confirmed A web search. A response came back (HTTP 200) It was sent to {UPSTREAM}"),
         ("nothing it found", "own earlier answers"), ("1 source, 1 used; a web search",), ("gave it nothing",)),
     "a web search with every result withheld": Kind(
         lambda c: _did(c, _written(c, reference_gateway=WITHHELD), "web_search", "completed", "200"), (
@@ -293,14 +293,14 @@ KINDS = {
         ("results withheld",)),
     "a web search that brought an error": Kind(lambda c: _did(c, _written(c), "web_search", "completed", "502"), (
         "A web search was sent, and what came back was no results: HTTP 502", "Nothing a web search found was in the request.",
-        "This instance made it What came back was no answer: HTTP 502"),
+        "A web search. What came back was no answer: HTTP 502 It was sent to"),
         ("was in the request too", "A web search was made", "A response came back", "Done"), ("a web search that gave it nothing",)),
     "a web search that failed": Kind(lambda c: _did(c, _written(c), "web_search", "failed", "ReadTimeout"), (
         "A web search was tried, and it failed: ReadTimeout", "Nothing a web search found was in the request.",
-        "This instance made it The request failed: ReadTimeout"),
+        "A web search. The request failed: ReadTimeout It was sent to"),
         ("was in the request too", "A web search was made", "search was sent", "othing came back")),               # a part of it may have
     "a web search with no outcome": Kind(lambda c: _did(c, _written(c), "web_search", "requested", None), (
-        "A web search was asked for, and what became of it is not recorded", "This instance made it What came back is not recorded"),
+        "A web search was asked for, and what became of it is not recorded", "A web search. What came back is not recorded It was sent to"),
         ("was in the request too", "A web search was made", "search was sent")),
     "a web search, and its request gone": Kind(lambda c: _did(c, _written(c, block=WEB + " today"), "web_search", "completed", "200"), (
         "A web search was made",
@@ -319,7 +319,7 @@ KINDS = {
         ("Every source from memory is from its own earlier turns",)),
     "a note that there was no answer, put beside a sealed one": Kind(lambda c: c.ask(), (
         "Verified: what block", "An answer came back", "It answered in 31 characters. The answer uses the words of its one source.",
-        f"{OVERRULED} {SERVERS_ERROR}", "In force Yes", "It counts for the one claim the answer used."),
+        f"{OVERRULED} {SERVERS_ERROR}", "In force Yes", "Are the claims it used right? What you say of a claim is what NEXUS learns from."),
         ("No stated answer came back", "It gave no stated answer", "No answer", "Why there was no answer"), after=_noted),
     "an answer of no words, after its reasoning, from before 1.4.0": Kind(
         lambda c: _written(c, answer_text="\n", response_text="\n", injected=[_source(c.yard, cited=False)], reasoning_text="x" * 40,
@@ -342,7 +342,7 @@ KINDS = {
         ("Console", "tombstoned", "The request went to", "Accountable", "No one is recorded", "A question came in", "has not changed",
          "What the model did", "The question"), ("The record was disposed of", "2 sources, 1 used"), ("Console",), after=_disposed),
     "disposed of, no source found used": Kind(lambda c: _written(c, injected=[_source(c.yard, cited=False)]), (
-        "Not recorded", "The record does not say whether the answer used its sources, so there is no claim for a review to count for"),
+        "Not recorded", "The record was disposed of, so there is nothing left here to judge."),
         ("Not detected", "Not tested", "The answer does not use"), ("1 source, use not recorded",), after=_disposed),
     "disposed of, with no source, while learning was frozen": Kind(lambda c: _written(c, learning_mode="frozen"), (
         "The record names no source.", "Learning was frozen", f"whether learning was frozen and some notes beside its hash are kept. {ERASED}"),
@@ -386,7 +386,8 @@ STRAY = """() => {
 
 def _in_line(page, widths=(1440, 1024, 390)) -> None:
     """No stop of the page's follows a box, and none stands at the start of a line at any of these widths."""
-    assert page.evaluate(CLINGS) == [], "a stop follows a box, and a browser may begin a line with it"
+    clings = page.evaluate(CLINGS)
+    assert clings == [], f"a stop follows a box, and a browser may begin a line with it: {clings}"
     for width in widths:
         page.set_viewport_size({"width": width, "height": 1000})
         assert page.evaluate(STRAY) == [], f"a stop stands at the start of a line, at {width} pixels"
@@ -945,12 +946,14 @@ def test_w6_a_question_asked_again_is_asked_with_everything_it_was_first_asked_w
     card.get_by_role("button", name="Search and ask again").click()
     sync_api.expect(page.locator(".turn[data-state=answered]")).to_have_count(2)
     asked = [body for path, body in console.posted if path == "/chat"]
+    assert asked[1].pop("search") == "what is the latest quillon news today?", "and with the words that were confirmed (CM-6)"
     assert len(asked) == 2 and asked[0] == asked[1] and (asked[1]["accountable"], asked[1]["scope"], asked[1]["work_unit"]) == (
         "j. rivera", "north", "case-7")
 
 
-@pytest.mark.parametrize("shown, said", [(None, "A web search was made for it."), (True, "A web search was made for it."),
-                                         (False, "A web search gave it nothing.")])
+@pytest.mark.parametrize("shown, said", [(None, "A web search was made for it, and it brought no results."),
+                                         (True, "A web search was made for it."),
+                                         (False, "A web search was made for it, and it brought no results.")])
 def test_w6_an_answer_a_web_search_was_made_for_says_so(console, shown, said):                              # noqa: F811
     def kept(route):
         got = route.fetch()

@@ -47,9 +47,9 @@ def test_contradiction_retention(store):
     """Conflicting beliefs on the same (subject, object) are BOTH retained
     as distinct rows and related by the detector — never overwritten."""
     store.add(subject="exercise", relation="improves", object="health",
-              weight=0.7, tier=2, granularity=Granularity.TOPIC, source="src_a")
+              weight=0.7, tier=2, granularity=Granularity.TOPIC, source="human_assertion")
     store.add(subject="exercise", relation="worsens", object="health",
-              weight=0.7, tier=2, granularity=Granularity.TOPIC, source="src_b")
+              weight=0.7, tier=2, granularity=Granularity.TOPIC, source="extraction")
 
     rows = [t for t in store.all()
             if t.subject == "exercise" and t.object == "health"]
@@ -172,7 +172,7 @@ def test_wikidata_seeder_surfaces_warnings(monkeypatch, store):
 
 def test_retrieval_diag_not_on_stdout(store, capsys):
     store.add(subject="alpha", relation="is_a", object="thing",
-              weight=0.6, tier=2, granularity=Granularity.TOPIC, source="t")
+              weight=0.6, tier=2, granularity=Granularity.TOPIC, source="wikidata")
     hits = TripleRetriever(store).retrieve("alpha")
     assert len(hits) == 1
     out = capsys.readouterr()

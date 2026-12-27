@@ -1,7 +1,6 @@
 """Adaptive granularity tags — Phase 2 (CLAUDE.md test requirement).
 
-Every triple, every LlamaIndex chunk, and every Hippocampus edge carries one
-of these tags so downstream retrieval can rank by appropriate scope.
+Every triple and every Hippocampus edge carries one of these tags so downstream retrieval can rank by appropriate scope.
 """
 from __future__ import annotations
 

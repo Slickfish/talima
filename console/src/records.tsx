@@ -7,8 +7,9 @@ import { Questions } from "./queue";
 import { Door } from "./said";
 import { Given, Shown, plainly } from "./text";
 
-export type Flag = { flag: string; n: number; of: number; since?: number; belief_ids?: number[]; by_rule?: Record<string, number> };
-export type Review = { state: "none" | "right" | "wrong" | "not_sure"; n: number; at: number | null };
+export type Flag = { flag: string; n: number; of: number; since?: number; belief_ids?: number[]; by_rule?: Record<string, number>; at_least?: boolean };
+/** `about`: what the latest of them judged, the answer alone or each claim it used too (CM-4). */
+export type Review = { state: "none" | "right" | "wrong" | "not_sure"; n: number; at: number | null; about: string | null };
 type Row = {
   lineage_id: string; ts: number; question: string | null; question_chars: number | null; question_missing: string | null;
   model_id: string; record_scope: string; scope: string | null; work_unit_id: string | null; sealed: boolean;
@@ -33,6 +34,7 @@ const FLAG_CHIPS: Array<[string, string]> = [
   ["superseded_source", "Superseded source"],
   ["self_sourced", "Only its own earlier turns"],
   ["prominence_zero", "Prominence 0.00"],
+  ["all_left_out", "Memory left out"],
   ["gateway_withheld", "Search result withheld"],
 ];
 /** The answers that wait for a review that would count for a claim (UF-1): the one list read from the oldest on. */
@@ -62,6 +64,8 @@ export function FlagWords({ flag }: { flag: Flag }) {
       return <>Every source from memory is from its own earlier turns</>;
     case "prominence_zero":
       return <>{many(flag.n, "source")} at prominence 0.00</>;
+    case "all_left_out":
+      return <>{flag.at_least ? "At least " : ""}{many(flag.n, "match", "matches")} in memory left out</>;
     case "gateway_withheld":
       return <>{many(flag.n, "search result")} withheld</>;
     default:

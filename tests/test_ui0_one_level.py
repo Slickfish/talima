@@ -146,9 +146,20 @@ def fill(live, *, sealed: bool = True, levels=tuple(WORDS)) -> dict:
             "last_seen_ts) VALUES (?, 'was', 9, 9, 0, 0, 0)", (f"{word}_by",))
     svc.trails.conn.commit()
     svc.last_dedup_candidates[:] = [_pair(live, claims[lvl], twins[lvl]) for lvl in levels]
+    for word, _thing, _value in words.values():             # a seed of each word, with the word in its address, as before 1.5.0 (CM-6)
+        _seeded(svc, word)
     for lvl in levels:                                      # a question about a claim of each, that nobody answered (UF-1)
         svc.kairos.label_asker.note(claims[lvl], time.time())
     return {"shared": shared, "claims": claims, "records": records}
+
+
+def _seeded(svc, word: str) -> None:
+    from backend.memory import actions
+    row = {"action_id": f"seed-of-{len(svc.lineage.actions_of_no_turn(99))}", "kind": "seed_conceptnet", "evidence_class": "runtime", "method": "GET",
+           "target": f"https://api.conceptnet.io/c/en/{word}", "request_hash": "0" * 64, "credentials_json": "[]", "lineage_id": None,
+           "trigger_route": "/kb/seed/conceptnet", **actions.identity_fields(None), "identity_mechanism": None, "signature_key_id": None,
+           "signature": None, "requested_at": time.time(), "state": "requested"}
+    svc.lineage.action_requested(row)
 
 
 @pytest.fixture(scope="module")
@@ -529,7 +540,8 @@ def test_d8_it_counts_when_the_turn_that_was_shown_it_left_no_record(tmp_path):
         assert _get(live, "/graph/snapshot").json()["levels"] == ["SECRET", ND], "no record says that a turn was shown it"
 
 
-def test_d8_a_store_that_holds_claims_and_no_records_takes_a_later_mark(tmp_path):
+def test_d8_a_store_that_holds_claims_and_no_records_takes_a_later_mark(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEXUS_REFERENCE_GATEWAY", "off")            # its claims are of a source no policy names (CM-6)
     from backend.classification import SourceMarks
     from backend.kb.tiered_store import TripleStore
     store = TripleStore(tmp_path / "alone.db")
@@ -832,7 +844,7 @@ def test_d12_mcps_recall_and_as_of_are_bound_the_same_way(tmp_path):
                 body = ask(tool, **args, classification=level)
                 assert body["classification"] == level and body["other_levels"] == [other]
                 assert WORDS[other][0] not in json.dumps(body)
-                assert body["contract_version"] == 3
+                assert body["contract_version"] == {"nexus_recall": 4, "nexus_asof": 3}[tool]
     finally:
         runtime.services.store.close()
 
@@ -1062,7 +1074,9 @@ ACTS = {
                           "object_b": "f", "keep": "a", "confirmed": True},
     "/outcome/confirm": {"event_type": "review", "decision": "x", "direction": "neutral", "references": {"belief_ids": [1]},
                          "confirmed": True},
-    "/kb/assert/confirm": {"sentence": "The dose was 600mg.", "confirmed": True},
+    "/kb/assert/confirm": {"sentence": "The dose was 600mg.", "confirmed": True}, "/kb/assert/shape": {"sentence": "The dose was 600mg."},
+    "/kb/outside/find": {"word": "mercury", "confirmed": False}, "/kb/outside/statements": {"look": "none", "item": "Q1", "confirmed": False},
+    "/kb/outside/keep": {"look": "none", "keep": [0], "confirmed": False}, "/search/engine": {},
     "/search/confirm": {"query": "what is the weather today?", "confirmed": True},
     "/model/override": {"model": "code", "lock": False}, "/governance/envelope/confirm": {},
     "/governance/components/confirm": {}, "/governance/revocations/confirm": {}, "/console/session": {},
@@ -1547,6 +1561,7 @@ def _words(n: int) -> list:
     return ["".join(rng.choice(parts) for _ in range(3)) + "n" for _ in range(n)]
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("above", ["SECRET", ND], ids=["above it", "at its level"])
 def test_d24_the_rows_that_turns_above_it_made_take_no_place_from_a_turns_own_claims(tmp_path, above):
     """Nine days' turns named hobbern in one instance and tollan in the other, beside the same fourteen words, seven at a
@@ -1692,6 +1707,7 @@ def _read_out(live, subject: str, object_: str) -> int:
                                    granularity=Granularity.TURN, source="extraction")
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("above", ["SECRET", ND], ids=["above it", "at its level"])
 def test_d25_the_class_beside_a_name_is_that_of_a_claim_its_turn_may_be_shown(tmp_path, above):
     """A person stated something of one of two names. The prompt names both, each with the best class of the claims that
@@ -1715,6 +1731,7 @@ def test_d25_the_class_beside_a_name_is_that_of_a_claim_its_turn_may_be_shown(tm
     assert found == [], found
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_d25_nor_through_mcp(tmp_path):
     from backend.mcp.mcp_server import build_server
     blocks = {}

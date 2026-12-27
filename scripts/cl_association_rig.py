@@ -63,13 +63,15 @@ TOLERANCE = 1e-6
 def world(learning: str = "live"):
     """A temporary store, its services and a client, with the settings the rig needs; everything removed after."""
     from backend.kb.granularity import Granularity
+    from tests.fixtures.ce_rig import RigClock
     from tests.fixtures.cl_worlds import Answering, app_world
     tmp = Path(tempfile.mkdtemp(prefix="cl4-rig-"))
     saved = {k: os.environ.get(k) for k in SETTINGS}
     log = next(k for k in SETTINGS if not SETTINGS[k])
     os.environ.update({**SETTINGS, LEARNING: learning, log: str(tmp / "cal.jsonl")})
     try:
-        with app_world(tmp, Answering(ANSWER)) as (svc, client):
+        # The rig's clock, a microsecond a read: whether an edge fired within the last half second is no word on the host's speed.
+        with RigClock().installed(), app_world(tmp, Answering(ANSWER)) as (svc, client):
             for s, r, o in CLAIMS:
                 svc.store.add(subject=s, relation=r, object=o, weight=0.8, tier=1, granularity=Granularity.TOPIC,
                               source="human_assertion")

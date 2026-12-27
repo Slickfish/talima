@@ -26,6 +26,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -36,12 +38,51 @@ import httpx
 # What the action modules catch, from here: they import no network library of their own.
 HTTPError = httpx.HTTPError
 HTTPStatusError = httpx.HTTPStatusError
+#: What went wrong before anything was sent: no address, nothing at it that took the connection, or a proxy that would not
+#: connect to it. After any other error the request may have arrived.
+NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol, httpx.InvalidURL)
+
+
+class _NoQueryInTheRequestLine(logging.Filter):
+    """The network client logs each request's whole URL (logger `httpx`, INFO), and a request's words ride in its query, as
+    a provider's key can (`?key=`). Wherever this module is loaded that line names the URL without its query: a log never
+    holds what the store does not."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 2 and isinstance(args[1], httpx.URL) and args[1].query:
+            record.args = (args[0], args[1].copy_with(query=None), *args[2:])
+        return True
+
+
+logging.getLogger("httpx").addFilter(_NoQueryInTheRequestLine())
+
+_NO_TEXT = re.compile("[\x00\ud800-\udfff]")      # a NUL, and half of a character: JSON can say them, no text here can hold them
+
+
+def _whole(value):
+    if isinstance(value, str):
+        return _NO_TEXT.sub("\ufffd", value)
+    if isinstance(value, list):
+        return [_whole(v) for v in value]
+    return {_whole(k): _whole(v) for k, v in value.items()} if isinstance(value, dict) else value
+
+
+def json_of(response):
+    """CM-6 — an answer from outside as JSON, a mark in place of each character that nothing here could store or send on. What
+    is none, or is nested so deep that it cannot be read, is a ValueError."""
+    try:
+        return _whole(response.json())
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+
 
 # W10c — `intercepted`: a tool use the interceptor saw the model ask for and, later, the harness report a result
 # for. The class says what NEXUS saw; it never says the tool ran.
 EVIDENCE_CLASSES = ("runtime", "client_reported", "intercepted")
 # W10c — `model_exchange`: the request the interceptor forwards to its upstream, its row written before it leaves.
-RUNTIME_KINDS = ("web_search", "seed_conceptnet", "seed_wikidata", "model_exchange")
+# CM-6 — `engine_check`: whether a search engine answers here; it carries no words.
+RUNTIME_KINDS = ("web_search", "seed_conceptnet", "seed_wikidata", "model_exchange", "engine_check")
 # W10c — `incomplete`: an exchange whose response was cut, or whose record could not be written.
 STATES = ("requested", "completed", "failed", "incomplete")
 # A header whose value is a credential: by its name, or by a name ending in a word that says so.
@@ -225,15 +266,25 @@ def record_reported(store, *, lineage_id: str, kind: str, target: str, request_h
     return store.action(row["action_id"])
 
 
+def id_of(response_or_error) -> "str | None":
+    """CM-6 — the recorded action that this response, or this error, came of."""
+    return getattr(response_or_error, "action_id", None) or getattr(getattr(response_or_error, "response", None), "action_id", None)
+
+
 async def recorded_get(store, *, kind: str, url: str, params=None, headers=None, timeout: float = 10.0,
-                       trigger: Trigger, client=None, now: "float | None" = None):
+                       trigger: Trigger, client=None, now: "float | None" = None, target: "str | None" = None):
     """Send one GET as a recorded runtime action and return its response; the one place an action is sent.
 
     The row is committed before the request leaves; the outcome (`completed` with the status and the body's hash,
     or `failed` with the error's class) is written before the response is returned. A network error is recorded
-    and re-raised, so the caller's own handling runs as before."""
+    and re-raised, so the caller's own handling runs as before. `target` (CM-6) is the address as the row holds it, for a
+    service that takes a word in the address itself: the row holds no word that was sent, and `request_hash` covers it."""
     if store is None or trigger is None:
         raise ActionNotRecorded(f"action_not_recorded: a {kind} request with no record to write was not sent")
+    try:
+        target = target or target_of(url)
+    except ValueError:                                  # there is nowhere to send it, so nothing to record
+        raise httpx.InvalidURL("an address that is none") from None
     from backend.memory import http_signatures as _hs
     when = time.time() if now is None else now
     signed, send_url, send_params = None, url, params
@@ -251,7 +302,7 @@ async def recorded_get(store, *, kind: str, url: str, params=None, headers=None,
                                     f"not be signed ({type(e).__name__}); it was not sent") from None
         headers = {**(headers or {}), "Signature-Input": signed["Signature-Input"], "Signature": signed["Signature"]}
     row = {"action_id": str(uuid.uuid4()), "kind": kind, "evidence_class": "runtime", "method": "GET",
-           "target": target_of(url), "request_hash": request_hash("GET", url, params),
+           "target": target, "request_hash": request_hash("GET", url, params),
            "credentials_json": canonical(credentials_of(_merged_headers(client, headers))).decode("ascii"),
            "lineage_id": trigger.lineage_id, "trigger_route": trigger.route,
            **identity_fields(trigger.accountable_identity), "identity_mechanism": trigger.identity_mechanism,
@@ -269,8 +320,10 @@ async def recorded_get(store, *, kind: str, url: str, params=None, headers=None,
             response = await client.get(send_url, params=send_params, headers=headers or {}, timeout=timeout)
         except Exception as e:
             _outcome(store, row, state="failed", status=type(e).__name__, body=None, now=now)
+            e.action_id = row["action_id"]                                              # CM-6: `id_of`
             raise
         _outcome(store, row, state="completed", status=response.status_code, body=response.content, now=now)
+        response.action_id = row["action_id"]
         return response
     finally:
         if own:
@@ -286,10 +339,11 @@ class Session:
     _client: object
     _timeout: float
 
-    async def get(self, url: str, *, kind: str, params=None, headers=None, timeout: "float | None" = None):
+    async def get(self, url: str, *, kind: str, params=None, headers=None, timeout: "float | None" = None,
+                  target: "str | None" = None):
         return await recorded_get(self._store, kind=kind, url=url, params=params, headers=headers,
                                   timeout=self._timeout if timeout is None else timeout, trigger=self._trigger,
-                                  client=self._client)
+                                  client=self._client, target=target)
 
 
 @contextlib.asynccontextmanager

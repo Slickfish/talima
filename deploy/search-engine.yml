@@ -1,0 +1,31 @@
+# A search engine of your own for NEXUS on a PC (docs/SEARCH_SETUP.md). With Docker Desktop running, from this repository:
+#   docker compose -f deploy/search-engine.yml up -d
+# It answers this machine alone, at http://localhost:8888, which is where NEXUS asks unless SEARXNG_URL says otherwise. To stop
+# it: `docker compose -f deploy/search-engine.yml down`. On a server use the `search` profile of docker-compose.yml instead.
+name: nexus-search
+
+services:
+  searxng:
+    # The same release as docker-compose.yml names.
+    image: searxng/searxng:2026.11.8-74418092d
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      GRANIAN_HOST: 0.0.0.0         # the image binds `::`, which a host without IPv6 refuses
+    configs:
+      - source: searxng_settings
+        target: /usr/local/searxng/settings.template.yml
+
+# What the search engine is told beside its own defaults. It holds no
+# secret: the image puts a random one in the place of `ultrasecretkey` when it
+# first starts. As shipped the image refuses JSON, which is how NEXUS asks.
+configs:
+  searxng_settings:
+    content: |
+      use_default_settings: true
+      search:
+        formats: [html, json]
+      server:
+        secret_key: "ultrasecretkey"
+        image_proxy: true

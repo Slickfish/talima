@@ -116,6 +116,24 @@ CREATE TABLE IF NOT EXISTS source_marks (
 CREATE INDEX IF NOT EXISTS idx_source_marks_triple ON source_marks(triple_id);
 """
 
+# CM-6 — where a claim came from, one row each time a person brought it in: an
+# item of Wikidata, or the page a search found it on (backend/kb/origins.py).
+# Append-only and a note: `action_id` names the recorded request, which is the
+# sealed thing. A junction beside `triples`, as `source_marks` is and for its
+# reason: `add()` upserts on the claim key.
+CLAIM_ORIGINS_DDL = """
+CREATE TABLE IF NOT EXISTS claim_origins (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    triple_id  INTEGER NOT NULL,
+    ts         REAL NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('wikidata', 'web')),
+    ref        TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    action_id  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_claim_origins_triple ON claim_origins(triple_id);
+"""
+
 # UI-0 B4 — the records that are at a higher level now than they were sealed
 # at, because a claim they were shown was marked since. Derived from
 # `source_marks` and `lineage_injections`, so that a list can be judged

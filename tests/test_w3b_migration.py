@@ -267,7 +267,7 @@ def test_t3_the_next_claim_gets_the_id_the_source_would_have_given(tmp_path, pg)
     shutil.copytree(src, twin)
     assert _migrate(tmp_path, pg, "--confirm").returncode == 0
     claim = dict(subject="europa", relation="orbits", object="jupiter", weight=0.7, tier=1,
-                 granularity=Granularity.TOPIC, source="asserted")
+                 granularity=Granularity.TOPIC, source="human_assertion")
     lite = TripleStore(StoreTarget.sqlite(twin / "kb.db"))
     try:
         want = lite.add(**claim)

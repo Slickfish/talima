@@ -435,7 +435,7 @@ def at_level(level: "str | None") -> tuple:
 FULL_TURN = "full_turn"
 # UI-1 — what a list of records is made of, and what may narrow it, for the two statements of `LineageStore.page`.
 LISTED = ("SELECT r.lineage_id, r.ts, r.query_hash, r.injected_json, r.model_id, r.record_scope, r.scope, "
-          "r.work_unit_id, r.request_hash, r.sealed_block, r.reference_gateway, b.raw_bytes, "
+          "r.work_unit_id, r.request_hash, r.sealed_block, r.reference_gateway, r.context_json, b.raw_bytes, "
           "COALESCE(r.answer_hash, r.response_hash) AS said_hash FROM lineage_records r "
           "LEFT JOIN request_bodies b ON b.request_hash = r.request_hash")
 NARROWED = "(? = 0 OR r.scope = ?) AND (? = 0 OR r.work_unit_id = ?) AND (? = 0 OR r.model_id = ?)"
@@ -500,7 +500,8 @@ IDENTITY_MECHANISMS = {
 # literal `asserted` on every row, and the declaration says what each label
 # means. The keys did not change. 3 = UI-0: the view is bound to one level
 # (`classification=`, `other_levels`, `claim_withheld`), refused when mixed.
-RECALL_CONTRACT_VERSION = 3
+# 4 = CM-0: `identity_label` is null on a disposed record's row.
+RECALL_CONTRACT_VERSION = 4
 RECALL_PER_PERSON = {
     "declared": True,
     "field": "accountable",
@@ -509,7 +510,8 @@ RECALL_PER_PERSON = {
     "note": ("per-person rows: each record names the identity that was answerable for that answer, and "
              "each row's identity_label says how it was established. asserted: recorded as stated, never "
              "authenticated. proxy: taken from a loopback identity proxy's header; the proxy authenticated "
-             "the person and NEXUS did not. NEXUS itself authenticates no person. NEXUS never aggregates "
+             "the person and NEXUS did not. null: the record was disposed of, and how it was established went with "
+             "the rest. NEXUS itself authenticates no person. NEXUS never aggregates "
              "by person; a consumer that groups these rows does so on its own account."),
 }
 
@@ -810,6 +812,12 @@ class LineageRecord:
     # (hashed when present). None = it was off, or judged nothing.
     reference_gateway:  dict | None = None
 
+    @property
+    def disposed(self) -> bool:
+        """Whether its content was disposed of (W8, D9): a question's hash is hex digits, so the mark is never one. What
+        went cannot be named, and a default that stands for a value nobody has is false of it (CM-0, A1)."""
+        return self.query_hash == TOMBSTONE_MARK
+
     def to_dict(self) -> dict:
         return {
             "lineage_id":         self.lineage_id,
@@ -829,8 +837,9 @@ class LineageRecord:
             "work_unit_id":       self.work_unit_id,
             "accountable_identity": self.accountable_identity,
             # W4 — the stored value with the default NAMED, as `record_scope`
-            # does: a reader sees `asserted` or `proxy`, never a blank.
-            "identity_mechanism": self.identity_mechanism or IDENTITY_ASSERTED,
+            # does: a reader sees `asserted` or `proxy`, never a blank; null
+            # where the record was disposed of, and it is not known.
+            "identity_mechanism": None if self.disposed else self.identity_mechanism or IDENTITY_ASSERTED,
             "envelope_version":   self.envelope_version,        # W6 — None: no policy installed, or before W6
             "forecast":           self.forecast,                # W6 — None: no forecast ran
             "learned_components": self.learned_components,      # CL-3 — None: no learned component was applied
@@ -846,8 +855,9 @@ class LineageRecord:
             "reasoning_chars":    self.reasoning_chars,
             "answer_empty_reason": self.answer_empty_reason,
             # MCP-2 — the stored value, with the default NAMED rather than
-            # read as a blank: a reader sees `full_turn` or `mcp_block`.
-            "record_scope":       self.record_scope or FULL_TURN,
+            # read as a blank: a reader sees `full_turn` or `mcp_block`; null
+            # where the record was disposed of, and it is not known.
+            "record_scope":       None if self.disposed else self.record_scope or FULL_TURN,
             "inference_seed":     self.inference_seed,
             "model_digest":       self.model_digest,
             "inference_config_hash": self.inference_config_hash,
@@ -1679,7 +1689,8 @@ class LineageStore:
         """UI-1 — records newest first (UF-1: or oldest first), from past
         `before` (an instant and an id) in that order, with the columns a list
         is made of. Each value narrows by one recorded column; none is a
-        person's."""
+        person's. A disposed record is in no list narrowed to one
+        `record_scope`: its own went with the rest (CM-0)."""
         ever = float("inf")
         at, past = before or (-ever if oldest_first else ever, "")
         narrow = [x for value in (scope, work_unit, model, record_scope) for x in (int(value is not None), value)]
@@ -1688,11 +1699,11 @@ class LineageStore:
         if oldest_first:
             return self.conn.execute(
                 f"{LISTED} {RAISED} WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ? AND {NARROWED} "
-                f"AND (? = 0 OR COALESCE(r.record_scope, '{FULL_TURN}') = ?) AND r.ts >= ? "
+                f"AND (? = 0 OR (r.query_hash <> '{TOMBSTONE_MARK}' AND COALESCE(r.record_scope, '{FULL_TURN}') = ?)) AND r.ts >= ? "
                 "AND (r.ts > ? OR r.lineage_id > ?) ORDER BY r.ts ASC, r.lineage_id ASC LIMIT ?", asked).fetchall()
         return self.conn.execute(
             f"{LISTED} {RAISED} WHERE {AT_LEVEL} AND r.ts >= ? AND r.ts < ? AND {NARROWED} "
-            f"AND (? = 0 OR COALESCE(r.record_scope, '{FULL_TURN}') = ?) AND r.ts <= ? "
+            f"AND (? = 0 OR (r.query_hash <> '{TOMBSTONE_MARK}' AND COALESCE(r.record_scope, '{FULL_TURN}') = ?)) AND r.ts <= ? "
             "AND (r.ts < ? OR r.lineage_id < ?) ORDER BY r.ts DESC, r.lineage_id DESC LIMIT ?", asked).fetchall()
 
     def request_bodies(self, request_hashes) -> "dict[str, bytes]":
@@ -2104,7 +2115,8 @@ class LineageStore:
         never authenticated), or `proxy` (taken from a loopback identity
         proxy's header; the proxy authenticated the person, NEXUS did not).
         Recall contract version 2 (W4); version 1 printed `asserted` on every
-        row whatever the record said. `cited` rides beside it as
+        row whatever the record said. None on a disposed record (CM-0): how
+        it was established went with the rest. `cited` rides beside it as
         information; it does not select.
         """
         bid = int(belief_id)
@@ -2116,7 +2128,7 @@ class LineageStore:
         # `json_each`/`json_extract` in SQL, which has no backend-neutral
         # spelling. The page order is the index's join as before.
         rows = self.conn.execute(
-            f"SELECT r.lineage_id, r.ts, r.work_unit_id, r.accountable_identity, r.identity_mechanism, "
+            f"SELECT r.lineage_id, r.ts, r.query_hash, r.work_unit_id, r.accountable_identity, r.identity_mechanism, "
             f"r.scope, r.response_hash, r.sealed_block, r.injected_json "
             f"FROM {RECALL_INDEX_TABLE} i "
             f"JOIN lineage_records r ON r.lineage_id = i.lineage_id {RAISED} "
@@ -2137,7 +2149,8 @@ class LineageStore:
                 "work_unit_id":        r["work_unit_id"],
                 "accountable":         r["accountable_identity"],
                 # W4 (D12) — read from the record; a NULL is the default.
-                "identity_label":      r["identity_mechanism"] or IDENTITY_ASSERTED,
+                "identity_label":      (None if r["query_hash"] == TOMBSTONE_MARK
+                                        else r["identity_mechanism"] or IDENTITY_ASSERTED),
                 "scope":               r["scope"],
                 "weight_at_injection": item.get("weight_at_injection"),
                 "cited":               (None if cited is None else bool(cited)),
@@ -2309,6 +2322,24 @@ class LineageStore:
         """The actions a turn triggered, oldest first."""
         rows = self.conn.execute("SELECT * FROM action_records WHERE lineage_id = ?", (lineage_id,)).fetchall()
         return sorted((dict(r) for r in rows), key=lambda r: (r["requested_at"], r["action_id"]))
+
+    def actions_of_no_turn(self, limit: int) -> list[dict]:
+        """CM-6 — the latest requests this instance sent that are on no record, newest first: what each was, where it went and
+        what became of it, and whether a turn sent it whose record is not there (it failed before one was written, or is not
+        done yet). No person, no words and no hash of them: a ConceptNet request from before 1.5.0 has its word in the address,
+        and it is left out here."""
+        rows = self.conn.execute(
+            "SELECT a.action_id, a.kind, a.method, a.target, a.trigger_route, a.state, a.status, a.requested_at, a.sealed_block, "
+            "a.lineage_id FROM action_records a LEFT JOIN lineage_records r ON r.lineage_id = a.lineage_id "
+            "WHERE r.lineage_id IS NULL AND a.evidence_class = 'runtime' ORDER BY a.requested_at DESC LIMIT ?",
+            (int(limit),)).fetchall()
+        out = []
+        for r in map(dict, rows):
+            of_a_turn = r.pop("lineage_id") is not None
+            if r["kind"] == "seed_conceptnet":             # the word is all that follows, whatever is in it
+                r["target"] = r["target"].split("/c/en/", 1)[0] + "/c/en/{word}"
+            out.append({**r, "turn_without_a_record": of_a_turn})
+        return sorted(out, key=lambda r: (r["requested_at"], r["action_id"]), reverse=True)
 
     def searches_for(self, lineage_ids) -> "dict[str, list[dict]]":
         """UI-1 — the web searches this instance made for each of these turns, oldest first; a turn with none is absent.

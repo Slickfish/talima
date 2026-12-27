@@ -14,6 +14,7 @@ from backend.kb.gate import BeliefRejected
 from backend.kb.granularity import Granularity
 from backend.kb.source_registry import KBSource, default_registry
 from backend.kb.tiered_store import TripleStore
+from backend.kb import outside as _outside       # CM-6: how an answer from outside is read
 from backend.memory import actions as _actions   # W10b: the recorder owns the network
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ class SeedResult(NamedTuple):
 
 
 _REFUSAL_CAP = 25
+NAMED = 50              # the most items that Wikidata names at once, so that a second one of the same name is seen (CM-6)
 
 
 def _record(refusals: list[str], scope: str, rej: BeliefRejected) -> None:
@@ -50,6 +52,14 @@ def _record(refusals: list[str], scope: str, rej: BeliefRejected) -> None:
     the return value — the seeders are also called from scripts."""
     logger.warning("seed refusal [%s]: %s", scope, rej)
     refusals.append(f"{scope}: {rej}")
+
+
+def _kept(store: TripleStore, added: "list[tuple[int, str]]", refusals: list[str], marks) -> int:
+    """How many of the rows a run added a question can be given. One that was archived stays so, however often it is brought
+    in: it is told among the refusals and not counted (CM-6). `added` holds each row's id and its words."""
+    left = store.left_archived([claim for claim, _row in added], marks.classification if marks else None)
+    refusals.extend(f"{row}: archived" for claim, row in added if claim in left)
+    return sum(claim not in left for claim, _row in added)
 
 
 def _cap(refusals: list[str]) -> list[str]:
@@ -63,8 +73,7 @@ def _cap(refusals: list[str]) -> list[str]:
     if len(refusals) <= _REFUSAL_CAP:
         return refusals
     return refusals[:_REFUSAL_CAP] + [
-        f"… {len(refusals) - _REFUSAL_CAP} further refusals not listed "
-        f"({len(refusals)} in total); all are in the log"]
+        f"… {len(refusals) - _REFUSAL_CAP} further refusals not listed ({len(refusals)} in total)"]
 
 
 def _normalise_concept(uri: str) -> str:
@@ -80,12 +89,28 @@ def _normalise_relation(uri: str) -> str:
                    for i, c in enumerate(last))
 
 
+def _id_of(edge: dict, part: str) -> str:
+    at = edge.get(part)
+    said = at.get("@id") if isinstance(at, dict) else ""
+    return said if isinstance(said, str) else ""
+
+
+def _weight_of(edge: dict) -> float:
+    """An edge's weight, ConceptNet's one to five; the usual one where it is no number."""
+    said = edge.get("weight", 1.0)
+    try:
+        return float(said) if isinstance(said, (int, float)) else 1.0
+    except OverflowError:
+        return 1.0
+
+
 async def _fetch_conceptnet(concept: str, *, limit: int, client: _actions.Session) -> list[dict]:
     src: KBSource = default_registry.get("conceptnet")
     url = f"{src.endpoint}/c/en/{concept}"
-    r = await client.get(url, kind="seed_conceptnet", params={"limit": limit}, timeout=10.0)
+    r = await client.get(url, kind="seed_conceptnet", params={"limit": limit}, timeout=10.0,
+                         target=f"{src.endpoint}/c/en/{{word}}")          # CM-6: the row holds no word that was sent
     r.raise_for_status()
-    return r.json().get("edges", [])
+    return _outside.listed(_outside.answer_of(r).get("edges"))
 
 
 async def seed_conceptnet(
@@ -118,7 +143,7 @@ async def seed_conceptnet(
     if action_store is None or trigger is None:
         raise _actions.ActionNotRecorded("action_not_recorded: a ConceptNet seed with no record to write sent nothing")
 
-    inserted = 0
+    added: list[tuple[int, str]] = []
     warnings: list[str] = []   # Fix 3 — function-local so concurrent calls don't bleed
     refusals: list[str] = []
     async with _actions.session(store=action_store, trigger=trigger) as client:
@@ -126,7 +151,7 @@ async def seed_conceptnet(
             try:
                 edges = await _fetch_conceptnet(concept, limit=per_concept_limit, client=client)
             except _actions.ActionNotRecorded as e:
-                e.seeded = inserted
+                e.seeded = _kept(store, added, refusals, marks)
                 raise
             except _actions.HTTPStatusError as e:
                 warnings.append(
@@ -138,16 +163,17 @@ async def seed_conceptnet(
                     f"{concept}: network error — {type(e).__name__}"
                 )
                 continue
+            except ValueError as e:                     # CM-6: an answer that is none is this word's, and the others go on
+                warnings.append(f"{concept}: ConceptNet failed — {_outside.why_not(e)}")
+                continue
             for e in edges:
-                start = _normalise_concept(e.get("start", {}).get("@id", ""))
-                end = _normalise_concept(e.get("end", {}).get("@id", ""))
-                rel = _normalise_relation(e.get("rel", {}).get("@id", ""))
+                start, end = (_normalise_concept(_id_of(e, part)) for part in ("start", "end"))
+                rel = _normalise_relation(_id_of(e, "rel"))
                 if not (start and end and rel):
                     continue
-                weight = float(e.get("weight", 1.0)) / 5.0  # ConceptNet weights ~1-5
-                weight = min(1.0, max(0.05, weight))
+                weight = min(1.0, max(0.05, _weight_of(e) / 5.0))
                 try:
-                    store.add(
+                    claim = store.add(
                         subject=start, relation=rel, object=end,
                         weight=weight, tier=2, granularity=granularity,
                         source="conceptnet", marks=marks,
@@ -155,8 +181,9 @@ async def seed_conceptnet(
                 except BeliefRejected as rej:
                     _record(refusals, concept, rej)
                     continue
-                inserted += 1
-    return SeedResult(inserted, warnings, _cap(refusals))
+                added.append((claim, f"{concept}: {start} {rel} {end}"))
+    seeded = _kept(store, added, refusals, marks)
+    return SeedResult(seeded, warnings, _cap(refusals))
 
 
 async def seed_wikidata(
@@ -175,6 +202,13 @@ async def seed_wikidata(
     W10b — both requests a concept takes are recorded runtime actions, as
     `seed_conceptnet`'s are: with no record to write nothing is sent, and a
     record that cannot be written stops the seed there.
+
+    CM-6 — it no longer guesses which item a word means. Its statements are
+    stored where exactly one of the first `NAMED` items that Wikidata gives for
+    the word bears it, as its name, as another name of it or as its id
+    (`Q308`). Where several do, and where none does, nothing is stored and the
+    warning names them; the console's "Bring in facts" asks which
+    (`backend/kb/outside.py`).
 
     Step 1: resolve concept string → QID via wbsearchentities API
     Step 2: SPARQL query for that QID's direct claims
@@ -204,7 +238,7 @@ async def seed_wikidata(
     from urllib.parse import urlsplit, urlunsplit
     parts = urlsplit(src.endpoint)
     api_url = urlunsplit((parts.scheme, "www.wikidata.org", "/w/api.php", "", ""))
-    inserted = 0
+    added: list[tuple[int, str]] = []
 
     async with _actions.session(
         store=action_store, trigger=trigger,
@@ -227,20 +261,32 @@ async def seed_wikidata(
                     "search":   concept,
                     "language": "en",
                     "format":   "json",
-                    "limit":    1,
+                    "limit":    NAMED,
                 }, timeout=15.0)
                 r.raise_for_status()
-                results = r.json().get("search", [])
+                results = _outside.items_in(r)
                 if not results:
                     warnings.append(f"{concept}: no Wikidata entity match")
                     continue
-                qid = results[0]["id"]
+                word = concept.strip().casefold()
+                bear_it = [m for m in results if word in (
+                    _outside.text_of(m.get("label")).casefold(), m["id"].casefold(),
+                    _outside.text_of(m["match"].get("text")).casefold() if isinstance(m.get("match"), dict) else "")]
+                if len(bear_it) != 1:
+                    named = [f"{m['id']} ({m.get('label') or 'no name'}, {m.get('description') or 'no description'})" for m in bear_it or results]
+                    warnings.append(f"{concept}: " + ("several items are called that" if bear_it else "no item is called exactly that")
+                                    + ", and nothing was stored: " + "; ".join(named[:7]) + (f"; and {len(named) - 7} more" if len(named) > 7 else ""))
+                    continue
+                qid = bear_it[0]["id"]
             except _actions.ActionNotRecorded as e:
-                e.seeded = inserted
+                e.seeded = _kept(store, added, refusals, marks)
                 raise
-            except (_actions.HTTPError, OSError, KeyError) as e:
+            except (_actions.HTTPError, OSError) as e:
                 warnings.append(
                     f"{concept}: QID lookup failed — {type(e).__name__}")
+                continue
+            except ValueError as e:                     # CM-6: an answer that is none is this word's, and the others go on
+                warnings.append(f"{concept}: QID lookup failed — {_outside.why_not(e)}")
                 continue
 
             # Step 2 — SPARQL for direct claims
@@ -260,23 +306,22 @@ async def seed_wikidata(
                     timeout=15.0,
                 )
                 r.raise_for_status()
-                bindings = r.json().get("results", {}).get("bindings", [])
+                said = _outside.said_in(r)
             except _actions.ActionNotRecorded as e:
-                e.seeded = inserted
+                e.seeded = _kept(store, added, refusals, marks)
                 raise
             except (_actions.HTTPError, OSError) as e:
                 warnings.append(
                     f"{concept}: SPARQL query failed — {type(e).__name__}")
                 continue
+            except ValueError as e:
+                warnings.append(f"{concept}: SPARQL query failed — {_outside.why_not(e)}")
+                continue
 
-            for b in bindings:
-                rel = b.get("propLabel", {}).get("value", "")
-                obj = b.get("valueLabel", {}).get("value", "")
-                if not (rel and obj):
-                    continue
+            for rel, obj in said:
                 rel_norm = rel.lower().replace(" ", "_")[:40]
                 try:
-                    store.add(
+                    claim = store.add(
                         subject=concept,
                         relation=rel_norm,
                         object=obj,
@@ -289,9 +334,10 @@ async def seed_wikidata(
                 except BeliefRejected as rej:
                     _record(refusals, concept, rej)
                     continue
-                inserted += 1
+                added.append((claim, f"{concept}: {concept} {rel_norm} {obj}"))
 
-    return SeedResult(inserted, warnings, _cap(refusals))
+    seeded = _kept(store, added, refusals, marks)
+    return SeedResult(seeded, warnings, _cap(refusals))
 
 
 def seed_offline_fixture(
@@ -325,19 +371,20 @@ def seed_offline_fixture(
         ("ollama", "is_a", "model_server", 0.9),
         ("ollama", "hosts", "deepseek_r1", 0.7),
     ]
-    n = 0
+    added: list[tuple[int, str]] = []
     refusals: list[str] = []
     for s, r, o, w in fixture:
         try:
-            store.add(
+            claim = store.add(
                 subject=s, relation=r, object=o, weight=w,
                 tier=1, granularity=granularity, source="offline_fixture", marks=marks,
             )
         except BeliefRejected as rej:
             _record(refusals, "offline_fixture", rej)
             continue
-        n += 1
-    return SeedResult(n, [], _cap(refusals))
+        added.append((claim, f"offline_fixture: {s} {r} {o}"))
+    seeded = _kept(store, added, refusals, marks)
+    return SeedResult(seeded, [], _cap(refusals))
 
 
 def seed_conceptnet_sync(*args, **kwargs) -> SeedResult:

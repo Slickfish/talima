@@ -15,10 +15,11 @@ WHY THIS EXISTS
     It is DATA. The information-flow rule in docs/REFERENCE_GATEWAY.md is
     this table in sentences.
 
-WHAT IT DOES, AND ONLY WHEN SWITCHED ON
-    `NEXUS_REFERENCE_GATEWAY=off` (the default) is the request, the record
-    and the store exactly as before: `store_refusal` answers None for every
-    source and no label changes. On, `TripleStore.add()` refuses by name a
+WHAT IT DOES, UNLESS SWITCHED OFF
+    `NEXUS_REFERENCE_GATEWAY=off` is the request, the record and the store
+    exactly as before W5, and was the default until 1.5.0 (CM-6, ruling 7):
+    `store_refusal` answers None for every source and no label changes. On,
+    as it is unless that is said, `TripleStore.add()` refuses by name a
     source that is not declared here or is not permitted to the store, at
     the one chokepoint every ingest route passes through; and the renderer
     writes `via=<provenance>` beside `src=<class>` on every stored row it
@@ -86,13 +87,13 @@ _COUNTS: dict[str, int] = {}
 
 def gateway_setting() -> str:
     """The setting as written, lower-cased. Read at call time (the E.2 pattern)."""
-    return os.environ.get(SETTING, OFF).strip().lower()
+    return os.environ.get(SETTING, "").strip().lower()
 
 
 def gateway_on() -> bool:
-    """True only for the literal `on`. Any other value is off, and
-    `declaration()` says so: an unreadable setting never switches a policy on."""
-    return gateway_setting() == ON
+    """False only for the literal `off`. Unset is on, and so is a value that is not
+    understood, which `declaration()` names: an unreadable setting never switches a policy off."""
+    return gateway_setting() != OFF
 
 
 def count(event: str, n: int = 1) -> None:
@@ -123,12 +124,12 @@ def store_refusal(source: str) -> str | None:
 
 def declaration() -> dict:
     """What a status surface says: the state, an unrecognised setting named
-    (and treated as off), the policy's rows, and the counts since start."""
+    (and treated as on), the policy's rows, and the counts since start."""
     raw = gateway_setting()
-    out: dict = {"state": ON if raw == ON else OFF, "setting": SETTING}
+    out: dict = {"state": OFF if raw == OFF else ON, "setting": SETTING}
     if raw not in (ON, OFF, ""):
         out["setting_not_recognised"] = raw
-        out["treated_as"] = OFF
+        out["treated_as"] = ON
     out["policy"] = [
         {"source": p.source, "declared_class": p.declared_class, "provenance": p.provenance,
          "outside": p.outside, "to_prompt": p.to_prompt, "to_store": p.to_store}

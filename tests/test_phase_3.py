@@ -247,7 +247,7 @@ def test_assemble_context_runs_propagation_when_hippocampus_present(tmp_path):
 
     store = TripleStore(tmp_path / "kb.db")
     store.add(subject="python", relation="is_a", object="language",
-              weight=0.9, tier=1, granularity=Granularity.TOPIC, source="t")
+              weight=0.9, tier=1, granularity=Granularity.TOPIC, source="wikidata")
     retriever = TripleRetriever(store)
     h = Hippocampus()
 

@@ -40,6 +40,7 @@ from backend.classification import LEVELS, NOT_DECLARED, UNKNOWN, above, highest
 from backend.kb import as_of as _as_of
 from backend.kb.recalibration import acts_on, provenance_for, supersede_acts
 from backend.kb.schema import SUBSTRATE_RELATIONS
+from backend.tools.search import standing_leaves
 
 MIXED = "mixed_classification"
 #: What `classification=` takes on a view: the six levels, and what nobody marked.
@@ -351,7 +352,7 @@ def pending_queries(services, selector: "str | None" = None, *, own: "str | None
     `own`, the question a caller has just said yes or no to: the answer is
     bound to that one's level, "not declared" when no record holds it, and is
     never refused, for the choice is made already."""
-    queries = list(services.search_consents)
+    queries = standing_leaves(services.search_consents)
     asked, plain = services.lineage.levels_asked({*queries, *([own] if own else [])}), nothing_marked(services)
 
     def at(query) -> "str | None":

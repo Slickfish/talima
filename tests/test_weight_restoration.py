@@ -124,7 +124,7 @@ def test_a_decayed_edge_stays_decayed_when_its_row_is_retrieved(tmp_path):
 def test_a_claim_triple_still_warms_the_graph(tmp_path):
     """The accepting direction, pinned — or the fix reads as a regression
     the day someone notices retrieved claims no longer refresh the graph."""
-    store, hippo = _rig(tmp_path, relation="raises", source="extraction")
+    store, hippo = _rig(tmp_path, relation="raises", source="wikidata")
     done = _turn(store, hippo)
     assert done["reinforcement"]["injected"] >= 1
     assert hippo.get_edge("safety", "qtc").weight == pytest.approx(0.9), (

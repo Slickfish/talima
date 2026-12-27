@@ -26,8 +26,8 @@ class AssembledContext:
     # UI-0 — every name the cortex section shows, under either render: the
     # record's marking reads them.
     names: tuple = ()
-    # CL-0 (G4) — what the record's `context` block says of the two injection
-    # settings when one is not at its default; None at both defaults.
+    # CL-0 (G4), CM-2 — what the record's `context` block says of the injection
+    # settings; None where every one gives what 1.4.0 gave.
     injection: "dict | None" = None
     # CL-3 — the learned components that dealt this retrieval's order
     # (`{kind: version}`), for the record to name; None when none did.

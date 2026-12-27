@@ -100,7 +100,7 @@ from typing import Sequence
 
 import numpy as np
 
-from backend.kb.tiered_store import Triple, TripleStore
+from backend.kb.tiered_store import Match, Triple, TripleStore
 
 logger = logging.getLogger("nexus.semantic")
 
@@ -371,9 +371,12 @@ class SemanticIndex:
 
     def search(self, query_vector: Sequence[float], *, k: int,
                min_similarity: float | None = None,
-               exclude_relations: Sequence[str] = ()) -> list[tuple[int, float]]:
+               exclude_relations: Sequence[str] = (),
+               why=None) -> list[tuple[int, float]]:
         """The `k` most similar LIVE beliefs, as (triple_id, cosine), none of
-        them of one of `exclude_relations`, whatever the index holds.
+        them of one of `exclude_relations`, whatever the index holds, and none
+        that `why` names a reason to leave out (CM-1): it is not among the `k`,
+        so it takes no place of them. `why` is asked of a `tiered_store.Match`.
 
         Returns [] rather than raising when the index is empty or absent — a
         retrieval path must never fail because a cache has not been built.
@@ -393,31 +396,32 @@ class SemanticIndex:
         # index built before W.2 already holds substrate rows and re-indexing
         # is the operator's call, not a side effect of upgrading.
         clause, params = self._exclusion_clause("t", exclude_relations)
+        held = ", t.tier AS tier, t.weight AS weight, t.last_fired AS last_fired, t.source AS source, t.relation AS relation"
         rows = self.store.conn.execute(
-            "SELECT e.triple_id AS id, e.vec AS vec FROM triple_embeddings e "
+            "SELECT e.triple_id AS id, e.vec AS vec" + (held if why is not None else "") + " FROM triple_embeddings e "
             "JOIN triples t ON t.id = e.triple_id "
-            # W3b D14 — a total order on the candidates: `np.argsort` below is
-            # not stable, so a similarity tie resolved by the backend's row
-            # order; on SQLite this is the join's scan order (by triple_id).
+            # W3b D14 — a total order on the candidates: a similarity tie is
+            # resolved by it below; on SQLite this is the join's scan order
+            # (by triple_id).
             "WHERE t.archived = 0 AND e.dim = ?" + clause + " ORDER BY t.id",
             (self.dim, *params)).fetchall()
+        if why is not None:
+            rows = [r for r in rows if why(Match(r["id"], r["tier"], r["weight"], r["last_fired"], r["source"], r["relation"])) is None]
         if not rows:
             return []
 
-        mat = np.vstack([_unpack(r["vec"], self.dim) for r in rows])
+        # In double precision: in single, a cosine's last bits are a tenth of the step that is rounded to below.
+        mat, q = np.vstack([_unpack(r["vec"], self.dim) for r in rows]).astype("f8"), q.astype("f8")
         norms = np.linalg.norm(mat, axis=1)
         norms[norms == 0.0] = 1.0
-        sims = (mat @ q) / (norms * qn)
+        sims = (mat @ q) / (norms * float(np.linalg.norm(q)))
 
         floor = semantic_min_similarity() if min_similarity is None else min_similarity
-        order = np.argsort(-sims)
-        out: list[tuple[int, float]] = []
-        for i in order[:max(k, 0)]:
-            s = float(sims[int(i)])
-            if s < floor:
-                break
-            out.append((int(rows[int(i)]["id"]), s))
-        return out
+        # SNIP-DET's rule (CM): by likeness to six decimals, then the claim's id, which the rows are in the order of. Equal cosines
+        # differ in their last bits by the processor and by numpy's build, and which of them were taken went by those bits.
+        near = np.round(sims, 6)
+        order = np.lexsort((np.arange(len(rows)), -near))
+        return [(int(rows[int(i)]["id"]), float(sims[int(i)])) for i in order[:max(k, 0)] if near[int(i)] >= floor]
 
 
 DEFAULT_INDEX_BATCH = 32

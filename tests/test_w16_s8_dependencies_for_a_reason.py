@@ -33,9 +33,15 @@ ADVISORY = re.compile(r"CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}")
 # One entry per pin changed since the base: {normalised name: {"advisory": id, "from": the rest of its line at the
 # base or None, "to": the rest of it now or None}}.
 ADVISORIES: dict = {
-    # It alone brought Pillow, whose advisory has no fixed version, and nothing of NEXUS's calls it: `backend/kb/
-    # llama_index_wrap.py` is its one user and has no caller but a test (the operator's ruling of 24 December, UF-0).
+    # It alone brought Pillow, whose advisory has no fixed version, and nothing of NEXUS's called it but a wrapper that
+    # had no caller itself (the operator's ruling of 24 December, UF-0; CM-0 deleted the wrapper).
     "llama-index-core": {"advisory": "CVE-2026-137940", "from": ">=0.10.0", "to": None},
+    # An earlier langgraph-sdk or langsmith requires orjson, and orjson's four advisories are answered by its being called
+    # nowhere and bound in chromadb and FastAPI alone (deploy/advisories_answered.json); an earlier langgraph holds the sdk
+    # under its first release without it. The three move together (CM-0; BACKLOG OJ-B17).
+    "langgraph": {"advisory": "CVE-2026-111186", "from": ">=0.2.0", "to": "==1.3.6"},
+    "langgraph-sdk": {"advisory": "CVE-2026-111186", "from": None, "to": "==0.4.17"},
+    "langsmith": {"advisory": "CVE-2026-111186", "from": None, "to": "==0.18.3"},
 }
 
 

@@ -52,6 +52,8 @@ ANSWERED_STORE_CALLS = {
                         "the archival events",
     (LEDGER, "verify_labels"): "the ledger's verifier: the same rows, read to compare them with one another",
     (LEDGER, "fan_out"): "how many claims an outcome labelled: its claim rows, counted (CL-1's weight)",
+    (LEDGER, "confirmed_answers"): "which claims an outcome ever labelled, to ask `confirmed_claims` of them: the ids alone, for a "
+                                   "display (CM-1); no label leaves it",
     (LEDGER, "asked_since"): "which claims a person named in an accepted outcome lately: the acts' own references, "
                              "so that an answered question is not put again (CL-2); no label and no actor is read",
     ("scripts/cl_label_count.py", "events"): "outcome events counted by direction and acceptance, so that an "
@@ -118,6 +120,7 @@ ANSWERED_IMPORTS = {
                                        "tests.fixtures.cl_plaus_worlds": "the worlds the measurement runs on"},
     "scripts/cl_association_rig.py": {"scripts._console": "utf-8 output", "scripts._env": "the .env every script loads",
                                       "tests.fixtures.cl_worlds": "the app a world serves (app_world), never backend.server (H.2)",
+                                      "tests.fixtures.ce_rig": "the rigs' clock, so that no figure depends on how fast the host is",
                                       "backend.kb.granularity": "the granularity of the three claims a world asserts",
                                       "backend.cortex.edges": "an untraced edge, planted beside the traced ones",
                                       "backend.learning": "the freeze's count of the writes it refused, read for (e)",
@@ -139,7 +142,10 @@ ANSWERED_IMPORTS = {
               "backend.store.as_database": "the connection type, over the read-only open",
               "backend.kb.tiered_store": "the null: a claim's effective prominence, by the store's own function",
               "backend.kb.recalibration": "the null: whether recorded adjustments are in force (the kill switch)"},
-    "scripts/cl_loop_measure.py": {"scripts._console": "utf-8 output", "scripts._env": "the .env every script loads",
+    "scripts/cl_loop_measure.py": {"backend.kb.injection": "the names of the settings it runs the turns under, and no store",
+                                   "backend.kb.source_policy": "the name of the gateway's setting, for the runs as of 1.4.0, and no store",
+                                   "tests.fixtures.cm_rig": "the crowded rig: a fixture, made in a temporary folder",
+                                   "scripts._console": "utf-8 output", "scripts._env": "the .env every script loads",
                                    "tests.fixtures.cl_rig": "the rig the establish is measured on"},
 }
 # ---- G1, the accessor form: who calls a store object's own method, and why ------------------------------------
@@ -200,6 +206,8 @@ ANSWERED_STORE_READS = {
         "the row of a claim this process has asked about, so that the question can be shown again; no label",
     ("backend/learn/questions.py", "still_open", "lineage.injection_counts"):
         "how many records rest on each claim, as `eligible` tells it beside a question; no label, no training data",
+    ("backend/learn/questions.py", "leave_out_settled", "store.get_by_id"):
+        "whether the claim a waiting card asks about still stands, so that the card is put or not; no label",
     ("scripts/cl_loop_measure.py", "measure", "live.services.lineage.get"):
         "the establish's own reading: each rig turn's record, to count what was injected and cited; a measurement "
         "printed for a person, fitted on by nothing",
@@ -211,7 +219,9 @@ ANSWERED_READERS = {
     (LEDGER, "confirmed_claims"): "a display's read: which claims a person confirmed last",
     (LEDGER, "counts"): "the ledger counted, for a surface; no label leaves it",
     (LEDGER, "verify_labels"): "the verifier: every label's claim must be a row of the store",
-    ("backend/kb/injection.py", "apply"): "the render: an extraction claim a person confirmed is shown as a claim",
+    (LEDGER, "confirmed_answers"): "the same display's read, of every claim an outcome ever labelled (CM-1)",
+    ("backend/kb/injection.py", "rule"): "an extraction claim a person confirmed is not left out by `omit`, and has a turn at the places",
+    ("backend/kb/injection.py", "shown_apart"): "the render `association`: one a person confirmed is shown as a claim",
     ("backend/learn/evidence.py", "evidence_for"): "the counts shown to a person: every label of the claims asked",
     ("scripts/store_hygiene_report.py", "report"): "UF-4: how many claims read out of answers no confirmed act stands "
                                                    "behind, counted for a person; no label leaves it",

@@ -112,6 +112,7 @@ from tests.conftest import POSTGRES_TEST_URL as PG_URL  # noqa: E402
 NO_PG = "no Postgres named: NEXUS_TEST_DATABASE_URL is unset (the Postgres job sets it; windows and macos run SQLite)"
 RIG = dict(pairs=20, answer_chars=800, user_chars=76)        # the pinned rig's shape (test_mcp2_build, SNIP-DET)
 PINNED_CLAIMS, CUTTING_CLAIMS = 17, 30
+STATED = "human_assertion"
 
 
 @pytest.fixture
@@ -143,7 +144,7 @@ def _counter_ids():
     return lambda: uuid.UUID(int=next(n))
 
 
-def run_rig(root: Path, store, claims: int, turns: int = 12) -> list[dict]:
+def run_rig(root: Path, store, claims: int, turns: int = 12, source: str = "asserted") -> list[dict]:
     """Twelve turns of CE's rig on `store`, the lineage ids from a counter
     and the warned-source set emptied first: one dict per turn with the row,
     the record, whether it recomputes on its store, and the injected ids in
@@ -152,7 +153,7 @@ def run_rig(root: Path, store, claims: int, turns: int = 12) -> list[dict]:
     from tests.fixtures.ce_rig import CERig
     with mock.patch.object(tiered_store, "_warned_sources", set()), \
             mock.patch("backend.memory.lineage.uuid.uuid4", side_effect=_counter_ids()):
-        rig = CERig(root, kb_lines=claims, store=store, **RIG)
+        rig = CERig(root, kb_lines=claims, store=store, source=source, **RIG)
         try:
             out = []
             for row in rig.run(turns):
@@ -179,10 +180,15 @@ def first_divergence(a: list[dict], b: list[dict]) -> "str | None":
     return None
 
 
-@pytest.mark.parametrize("claims", [PINNED_CLAIMS, CUTTING_CLAIMS], ids=["pinned", "cutting"])
-def test_r1_the_rig_runs_the_same_on_both_backends(tmp_path, pg_target, claims):
-    sqlite_run = run_rig(tmp_path / "lite", lite(tmp_path / "lite" / "kb.db"), claims)
-    pg_run = run_rig(tmp_path / "pg", pg_target, claims)
+# CM-2 — as 1.4.0 searched, on the rig's own claims, and as it ships, on claims that somebody stated: a rig whose claims are
+# given to nobody would compare nothing.
+@pytest.mark.parametrize("claims, source", [
+    pytest.param(PINNED_CLAIMS, "asserted", marks=pytest.mark.memory_as_of("1.4.0")), pytest.param(CUTTING_CLAIMS, "asserted", marks=pytest.mark.memory_as_of("1.4.0")),
+    (PINNED_CLAIMS, STATED), (CUTTING_CLAIMS, STATED)], ids=["pinned, 1.4.0", "cutting, 1.4.0", "pinned", "cutting"])
+def test_r1_the_rig_runs_the_same_on_both_backends(tmp_path, pg_target, claims, source):
+    sqlite_run = run_rig(tmp_path / "lite", lite(tmp_path / "lite" / "kb.db"), claims, source=source)
+    pg_run = run_rig(tmp_path / "pg", pg_target, claims, source=source)
+    assert len(sqlite_run[0]["injected"]) == min(claims, 20), "nothing was given, so nothing would be compared"
     fired = [t["turn"] for t in sqlite_run if t["row"][2]]
     print(f"R1 ({claims} claims): {len(sqlite_run)} turns, a compaction fire at turns {fired}; turn 1 injected "
           f"{len(sqlite_run[0]['injected'])} ids, {sqlite_run[0]['injected'][:5]}…; turn 12 record "
@@ -197,15 +203,16 @@ def test_r2_companion_float4_on_postgres_is_named_at_the_first_turn(tmp_path, pg
     instant loses its digits on the way into the store, so the record read
     back is not the record written and does not recompute to its hash."""
     from backend.store import dialect
-    sqlite_run = run_rig(tmp_path / "lite", lite(tmp_path / "lite" / "kb.db"), PINNED_CLAIMS, turns=2)
+    sqlite_run = run_rig(tmp_path / "lite", lite(tmp_path / "lite" / "kb.db"), PINNED_CLAIMS, turns=2, source=STATED)
     monkeypatch.setitem(dialect.TYPE_MAP, "REAL", "REAL")
-    pg_run = run_rig(tmp_path / "pg", pg_target, PINNED_CLAIMS, turns=2)
+    pg_run = run_rig(tmp_path / "pg", pg_target, PINNED_CLAIMS, turns=2, source=STATED)
     found = first_divergence(sqlite_run, pg_run)
     print(f"R2: {found}; the turn-1 record intact on Postgres: {pg_run[0]['intact']}")
     assert found is not None and found.startswith("turn 1: P1"), found
     assert pg_run[0]["intact"] is False and sqlite_run[0]["intact"] is True
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_r3_companion_a_reversed_tie_break_is_named_where_the_quota_cuts(tmp_path, pg_target, monkeypatch):
     """On the cutting shape the per-term LIMIT admits twenty of thirty tied
     claims and the tie-break decides which; reversed on the Postgres side,
@@ -227,6 +234,18 @@ def test_r3_companion_a_reversed_tie_break_is_named_where_the_quota_cuts(tmp_pat
           f"{sorted(pg_run[0]['injected'])[:3]}…")
     assert found is not None and found.startswith("turn 1:"), found
     assert set(sqlite_run[0]["injected"]) != set(pg_run[0]["injected"]), "the quota cut no tie group"
+
+
+def test_r3_companion_places_given_from_the_other_end_are_named_as_it_ships(tmp_path, pg_target, monkeypatch):
+    """CM-2: as it ships the search reads every row that holds a word and cuts by an order worked out in Python, so no SQL decides a
+    tie. Cut from the other end on the Postgres side alone, the injected set moves at turn 1."""
+    from backend.kb import tiered_store
+    sqlite_run = run_rig(tmp_path / "lite", lite(tmp_path / "lite" / "kb.db"), CUTTING_CLAIMS, turns=2, source=STATED)
+    monkeypatch.setattr(tiered_store, "nsmallest", lambda n, rows: sorted(rows)[-n:])
+    pg_run = run_rig(tmp_path / "pg", pg_target, CUTTING_CLAIMS, turns=2, source=STATED)
+    found = first_divergence(sqlite_run, pg_run)
+    assert found is not None and found.startswith("turn 1:"), found
+    assert set(sqlite_run[0]["injected"]) != set(pg_run[0]["injected"]), "the places were not cut"
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +294,7 @@ def _same_second(tmp_path, pg_target) -> dict:
         try:
             with mock.patch("backend.kb.tiered_store.time.time", return_value=1_700_000_000.0):
                 bid = store.add(subject="ganymede", relation="orbits", object="jupiter", weight=0.8, tier=1,
-                                granularity=Granularity.TOPIC, source="asserted")
+                                granularity=Granularity.TOPIC, source="human_assertion")
             with mock.patch("backend.kb.tiered_store.time.time", return_value=1_700_000_100.0):
                 store.archive_ids([bid], reason="same second")
                 store.unarchive_ids([bid], reason="same second")
@@ -654,7 +673,8 @@ def text_order_surfaces(target) -> dict:
 
         # The warned set emptied: two sources here are unregistered, and the
         # process-wide set must be left as the rest of the suite expects it.
-        with mock.patch.object(tiered_store, "_warned_sources", set()), \
+        # Such a source is admitted only with the reference gateway off (CM-6).
+        with mock.patch.object(tiered_store, "_warned_sources", set()), mock.patch.dict("os.environ", {"NEXUS_REFERENCE_GATEWAY": "off"}), \
                 mock.patch("backend.kb.tiered_store.time.time", return_value=TEXT_T0):
             claim = [add(s, "orbits", "jupiter moon") for s in TEXT_SUBJECTS][0]
             for r in TEXT_RELATIONS:
@@ -820,6 +840,7 @@ def _rig_records(root: Path, target, turns: int):
     return rig
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_c5_the_uuid_and_hex_orders_sort_values_of_one_form(tmp_path, monkeypatch):
     monkeypatch.setenv("NEXUS_KEEP_ANSWERS", "on")                        # UF-1: off keeps none, and there must be some
     rig = _rig_records(tmp_path / "rig", lite(tmp_path / "rig" / "kb.db"), turns=3)
@@ -832,6 +853,7 @@ def test_c5_the_uuid_and_hex_orders_sort_values_of_one_form(tmp_path, monkeypatc
     assert counts["lineage_records"] == 3 and min(counts.values()) > 0, counts
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_c6_companion_an_id_and_a_hash_outside_the_form_are_named(tmp_path):
     """The record writer given ids that are not uuids (a counter of
     `Turn-B<n>`), and a request body row planted under an upper-case
@@ -923,7 +945,7 @@ def _search(tmp_path, pg_target) -> dict:
         try:
             for i, s in enumerate(CORPUS):
                 store.add(subject=s, relation="is", object=f"item {i}", weight=0.5 + (i % 3) * 0.1, tier=1,
-                          granularity=Granularity.TOPIC, source="asserted")
+                          granularity=Granularity.TOPIC, source="human_assertion")
             out[name] = {repr(t): [x.subject for x in store.search_terms(t, limit=40)] for t in TERMS}
         finally:
             store.close()

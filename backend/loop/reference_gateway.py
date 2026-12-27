@@ -164,11 +164,14 @@ class Admission:
     gateway: dict | None       # the on position's declaration for that frame; None when off
 
 
-def admit_results(results) -> Admission:
-    """Search results to prompt lines, by the position of the switch."""
+def admit_results(results, searched_for: str = "") -> Admission:
+    """Search results to prompt lines, by the position of the switch. `searched_for` (CM-6): the words a person chose to
+    search for, where they are not the question's own; the block then says so in a line of its own."""
     results = list(results)
+    asked = f"  searched for: {_one_line(searched_for)}\n" if searched_for else ""
     if not source_policy.gateway_on():
-        return Admission(legacy_block(results), tuple(r.to_dict() for r in results), None)
+        return Admission(legacy_block(results).replace(WEB_HEADER + "\n", WEB_HEADER + "\n" + asked, 1),
+                         tuple(r.to_dict() for r in results), None)
 
     policy = source_policy.REFERENCE_POLICY["web_search"]
     lines: list[str] = []
@@ -198,8 +201,19 @@ def admit_results(results) -> Admission:
             lines.append(f"    {_one_line(snippet)} {label}")
         admitted.append(r.to_dict())
     source_policy.count("results_admitted", len(admitted))
-    block = ("\n\n" + WEB_HEADER + "\n" + "\n".join(lines)) if lines else ""
+    block = ("\n\n" + WEB_HEADER + "\n" + asked + "\n".join(lines)) if lines else ""
     return Admission(block, tuple(admitted), {
         "state": source_policy.ON, "admitted": len(admitted), "withheld": len(withheld),
         "by_rule": dict(sorted(by_rule.items())), "withheld_results": withheld,
     })
+
+
+def handed_out(results) -> tuple[list, dict | None]:
+    """CM-6 — the results of a search whose caller puts them into a question itself (`POST /search/execute`, which the previous
+    console calls): what the gateway admits, each as the model may read it, with the site for its address and the page's own
+    under `address`. With the gateway off, as they came and with no verdict."""
+    admission = admit_results(results)
+    if admission.gateway is None:
+        return list(admission.results), None
+    return [{"title": _one_line(r["title"][:TITLE_CUT]), "url": f"https://{host_of(r['url'])}", "snippet": _one_line(r["snippet"][:SNIPPET_CUT]),
+             "engine": engine_of(r["engine"]), "address": r["url"]} for r in admission.results], admission.gateway

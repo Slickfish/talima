@@ -425,7 +425,7 @@ def test_a_seed_run_survives_a_refused_row_and_reports_it(tmp_path):
 
         async def get(self, url, **kw):
             is_search = "api.php" in url
-            payload = ({"search": [{"id": "Q1"}]} if is_search else
+            payload = ({"search": [{"id": "Q1", "label": (kw.get("params") or {}).get("search")}]} if is_search else
                        {"results": {"bindings": [
                            {"propLabel": {"value": "described by"},
                             "valueLabel": {"value": SEED_REFUSED_OBJECT}},

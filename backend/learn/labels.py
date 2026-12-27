@@ -4,7 +4,8 @@ A label is what a confirmed act says about one claim. The acts are the ones the 
 
     outcome     an accepted outcome whose direction is confirming or contradicting (`outcome_events`), for each
                 claim it resolved: the claims are the rows of `recalibration_events` that carry its id as
-                `outcome_ref`, one for every claim, applied or refused, whatever the envelope permits
+                `outcome_ref`, one for every claim, applied or refused, whatever the envelope permits. A verdict on
+                a whole answer (CM-4: `about: answer`) resolves none, and is no label
     supersede   the same act where the sealed selector says so (`recall_count IS NOT NULL`, A-3)
     assertion   a claim row whose source is the human one: the act is the row, and nothing else records it
     archival    an archival event, either direction
@@ -43,11 +44,19 @@ KINDS = (OUTCOME, SUPERSEDE, ASSERTION, ARCHIVAL)
 ABOUT_THE_CLAIM = (CONFIRMED, REFUTED)            # the labels a fit or a count may use; an archival is neither
 BY_CLAIM, BY_RECORD = "claim", "record"
 DIRECTION_LABEL = {"confirming": CONFIRMED, "contradicting": REFUTED}      # neutral labels nothing
+# CM-4: what an outcome judges, said in its references. One that names a record and says that it is about the answer is a
+# person's verdict on the whole answer: no label, and no claim row. One that names a record and says nothing of the kind is
+# what it was before CM-4: a verdict on the answer and on every claim the answer used, in one word.
+ABOUT, THE_ANSWER = "about", "answer"
 ASSERTION_ACT = "assertion:"
 
 SPLIT_SEED = "cl-split-1"                          # committed before any fit (economy rule 9); never changed
 SPLIT_MODULUS = 5
 MIN_USABLE = 100                                   # under this, every report says so first (run/specs/CL.md, CL-0)
+
+
+def about_the_answer(references: "dict | None") -> bool:
+    return (references or {}).get(ABOUT) == THE_ANSWER
 
 
 @dataclass(frozen=True)
@@ -212,6 +221,15 @@ def confirmed_claims(conn: Database, claim_ids: Iterable[int]) -> set:
     return {claim for claim, verdict in last.items() if verdict == CONFIRMED}
 
 
+def confirmed_answers(conn: Database) -> set:
+    """CM-1 — `confirmed_claims` asked of every claim an outcome ever labelled: only an outcome confirms a claim that no person
+    stated. A display's read, as that one is."""
+    if not conn.has_table("recalibration_events"):
+        return set()
+    rows = conn.execute("SELECT DISTINCT belief_id AS belief_id FROM recalibration_events").fetchall()
+    return confirmed_claims(conn, [int(_value(row, "belief_id", 0)) for row in rows]) if rows else set()
+
+
 def counts(conn: Database) -> dict:
     """What a surface says about the ledger: how many labels, of which kind and which verdict, how many a fit may
     read and how many are held out. Counted from the ledger on every call; never by who gave them."""
@@ -235,9 +253,9 @@ GOVERNANCE_TABLES = ("outcome_events", "recalibration_events", "archival_events"
 
 def verify_labels(conn: Database, *, governance: "dict | None" = None) -> dict:
     """The ledger against the acts it is read from. Names: an accepted outcome that says something and resolved
-    no claim (`act_without_claims`); a claim row that carries an outcome's id where no such outcome was accepted
-    (`label_without_act`); an outcome that named its claims and has a claim row for one it did not name
-    (`claim_not_named_by_act`); a label on a claim the store does not hold (`claim_missing`); and, given the
+    no claim (`act_without_claims`), a verdict on a whole answer apart, which resolves none; a claim row that carries
+    an outcome's id where no such outcome was accepted (`label_without_act`); an outcome that named its claims, or
+    judged an answer and none, and has a claim row for one it did not name (`claim_not_named_by_act`); a label on a claim the store does not hold (`claim_missing`); and, given the
     governance verifier's result, an act whose row no longer recomputes (`act_does_not_recompute`). Read-only."""
     problems: list = []
     acts = 0
@@ -254,11 +272,14 @@ def verify_labels(conn: Database, *, governance: "dict | None" = None) -> dict:
             if not _value(row, "accepted", 3) or not says:
                 continue
             acts += 1
+            refs = json.loads(_value(row, "references_json", 2) or "{}")
+            verdict = about_the_answer(refs)
             if act_id not in resolved:
-                problems.append({"problem": "act_without_claims", "act_id": act_id})
+                if not verdict:
+                    problems.append({"problem": "act_without_claims", "act_id": act_id})
                 continue
-            named = {int(i) for i in (json.loads(_value(row, "references_json", 2) or "{}").get("belief_ids") or [])}
-            for claim in sorted(resolved[act_id] - named) if named else ():
+            named = {int(i) for i in (refs.get("belief_ids") or [])}
+            for claim in sorted(resolved[act_id] - named) if named or verdict else ():
                 problems.append({"problem": "claim_not_named_by_act", "act_id": act_id, "claim_id": claim})
         for act_id in sorted(resolved):
             if act_id not in outcomes or not _value(outcomes[act_id], "accepted", 3):

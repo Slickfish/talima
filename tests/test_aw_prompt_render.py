@@ -43,7 +43,7 @@ from backend.kb.tiered_store import TripleStore
 from backend.loop.agentic_loop import STABLE_SYSTEM_PREFIX, assemble_context, run_turn
 from backend.loop.prompt_render import (
     ASSOC_HEADER, CORTEX_HEADER, KB_HEADER, LEGACY_CORTEX_HEADER, LEGACY_RENDER,
-    PROMPT_RENDER_VERSION, context_hash, derive_block, prompt_render_mode,
+    GATEWAY_RENDER_VERSION, context_hash, derive_block, prompt_render_mode,
 )
 from backend.loop.state import NexusLoopState
 from backend.memory.hippocampus import Hippocampus
@@ -164,6 +164,7 @@ def test_sentinel_every_line_of_the_block_derives_from_the_record(tmp_path, monk
     store.close(); lineage.close()
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_non_vacuity_the_legacy_block_carried_every_defect_and_did_not_derive(
         tmp_path, monkeypatch):
     """Proves the fixture reaches all three defects — the sentinel would have
@@ -250,7 +251,7 @@ def test_system_message_is_prefix_plus_block_and_the_block_is_recorded(
     store, hippo, lineage, _ids = _rig(tmp_path, monkeypatch)
     system, done, rec = _turn(store, hippo, lineage)
     assert system == STABLE_SYSTEM_PREFIX + _block(system)
-    assert rec.context["render"] == PROMPT_RENDER_VERSION
+    assert rec.context["render"] == GATEWAY_RENDER_VERSION
     assert rec.context["hash"] == context_hash(_block(system))
     assert rec.context["activation"], "nothing recorded for a non-empty cortex half"
     # BA fix 4 widened each entry to [concept, activation, class].
@@ -262,6 +263,7 @@ def test_system_message_is_prefix_plus_block_and_the_block_is_recorded(
     store.close(); lineage.close()
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_migration_is_additive_on_a_used_store(tmp_path, monkeypatch):
     """`_used_store()` — a store an hour of use left behind, with a SEALED
     pre-AW record. The column is added, the old record reads no context,

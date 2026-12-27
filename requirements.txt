@@ -7,15 +7,19 @@ uvicorn[standard]>=0.27.0
 httpx>=0.27.0
 pydantic>=2.5.0
 
-# Phase 2 — KB + adaptive granularity. llama-index-core is not required (UF-0): backend/kb/llama_index_wrap.py, which
-# nothing in NEXUS calls, says so when it is asked for without it.
+# Phase 2 — KB + adaptive granularity
 SPARQLWrapper>=2.0.0
 
 # Phase 3 — Cortex + Hebbian
 networkx>=3.2
 
 # Phase 5 — KAIROS + LangGraph + procedural
-langgraph>=0.2.0
+# The three are pinned and move together (CM-0; BACKLOG OJ-B17): langgraph 1.2.0 holds langgraph-sdk under 0.4, and
+# langgraph-sdk before 0.4.16 and langsmith before 0.16.11 each require orjson, which the suite's guard refuses anywhere but
+# in chromadb and FastAPI. An environment made before the pins is brought level by `pip install -r requirements.txt`.
+langgraph==1.3.6
+langgraph-sdk==0.4.17
+langsmith==0.18.3
 
 # Phase 6 — DeepEval + model kernel (deepeval is optional; ragas.py works without it)
 # deepeval>=0.21.0

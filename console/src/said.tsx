@@ -3,7 +3,7 @@
 // is true of one is not of another. What the record's hash does not cover, or nobody looked at, is said to be so.
 import type { ComponentChildren } from "preact";
 import type { Got } from "./api";
-import { DOORS, many } from "./format";
+import { DOORS, UNDECLARED, many } from "./format";
 import type { Action, Checked, Gateway, Kept, Request, Web } from "./record";
 import { Given, Shown } from "./text";
 
@@ -29,10 +29,10 @@ export const exchangeOf = (kept: Kept): Action | undefined =>
  *  it is taken only where the hash of the answer is the hash of nothing: what was sealed says whether one came. */
 export const unstated = (kept: Kept): string => (answerHash(kept) === NOTHING && kept.answer_empty_reason) || "";
 
-/** Whether there is no answer whose use of its sources could be spoken of: none was stated, it was empty, or an
- *  exchange brought none. */
+/** Whether there is no answer whose use of its sources could be spoken of: none was stated, it was empty, an error stood
+ *  in its place, or an exchange brought none. */
 export function noAnswer(kept: Kept): boolean {
-  if (answerHash(kept) === NOTHING) return true;
+  if (answerHash(kept) === NOTHING || kept.server_error) return true;
   const sent = kept.record_scope === EXCHANGE ? exchangeOf(kept) : undefined;
   return sent?.state === "completed" && !ANSWERED.test(sent.status ?? "");
 }
@@ -142,7 +142,7 @@ export function webShown(kept: Kept, request: Got<Request>): string {
 export function stepsOf(kept: Kept, request: Got<Request>, exchange: Action | undefined): ComponentChildren[] {
   const n = kept.injected.length;
   const size = request.ok && request.data.verified && request.data.bytes ? ` (${many(request.data.bytes, "byte")})` : "";      // of its own bytes
-  const found = n ? `${many(n, "source")} found in memory` : "No source found in memory";
+  const found = n ? `${many(n, "source")} found in memory` : withheldSaid(kept) ? "What memory held on it was left out" : "No source found in memory";
   const recorded = kept.sealed_block === null ? "Recorded, and not sealed yet" : `Recorded, and sealed in block ${kept.sealed_block}`;
   if (kept.record_scope === MCP) {
     return ["An MCP client asked for context", found,
@@ -159,7 +159,7 @@ export function stepsOf(kept: Kept, request: Got<Request>, exchange: Action | un
   const model = <Given text={kept.model_id} />;
   return ["A question came in", found, search,
     noAnswer(kept) ? <>The request was sent for {model} to answer{size}</> : <>The request went to {model}{size}</>,
-    unstated(kept) ? "No stated answer came back" : noAnswer(kept) ? "An empty answer came back" : "An answer came back",
+    kept.server_error ? "An error came back, and no answer" : unstated(kept) ? "No stated answer came back" : noAnswer(kept) ? "An empty answer came back" : "An answer came back",
     recorded].filter(Boolean);
 }
 
@@ -177,8 +177,46 @@ export function uses(kept: Kept): string {
   return used ? "The answer uses the words of its one source." : "The answer does not use the words of its one source.";
 }
 
+const listed = (parts: string[]): string => parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+
+/** Whether a record's count was made by an earlier release, over every level, and a level above the record's has been carried here. */
+const overEveryLevel = ({ context, higher_levels }: Kept): boolean =>
+  !!context?.withheld && !context.withheld_of && higher_levels.length > 0;
+
+/** What is said beside a count, or beside none, of what it does not tell. The record can stand above the level that its count goes
+ *  up to: a source was marked after the answer, or a name that was shown brought it there. */
+export function untold(kept: Kept): string {
+  if (overEveryLevel(kept)) return " Its count of what was left out is over every level, and is not told here.";
+  const to = kept.context?.withheld_up_to;
+  return to ? ` Whether a claim ${to === UNDECLARED ? "that carries a classification" : `marked above ${to}`} was left out is not told here.` : "";
+}
+
+/** What the settings left out of what memory held on the question, each with its number, or "" where the record counts none. A
+ *  record from before 1.5.0 counted only what its search had kept, so there were as many at the least. */
+export function leftOutSaid(kept: Kept): string {
+  const { context } = kept;
+  if (overEveryLevel(kept)) return "";
+  const { unconfirmed = 0, at_zero = 0, under_floor = 0 } = context?.withheld ?? {};
+  const said = listed([
+    unconfirmed ? many(unconfirmed, "unconfirmed statement from an earlier answer", "unconfirmed statements from earlier answers") : "",
+    at_zero ? many(at_zero, "association worth 0.00", "associations worth 0.00") : "",
+    under_floor ? `${many(under_floor, "row", "rows")} under the floor of ${context?.min_weight}` : ""].filter(Boolean));
+  if (!said) return "";
+  return `${context?.withheld_of ? "" : "At least "}${said} ${unconfirmed + at_zero + under_floor === 1 ? "was" : "were"} left out.${untold(kept)}`;
+}
+
+/** Why a question was given nothing though memory held something on it, or "" where the record counts nothing. Under a floor what
+ *  was left out can be something stated, and an older record's search can have cut it: then it is not said that none matched. */
+export function withheldSaid(kept: Kept): string {
+  const leftOut = kept.injected.length === 0 ? leftOutSaid(kept) : "";
+  if (!leftOut) return "";
+  const nothingStated = kept.context?.withheld_of && !kept.context.withheld?.under_floor;
+  return `${nothingStated ? "Nothing you or an outside source stated matched." : "Nothing that matched was given."} ${leftOut}`;
+}
+
 /** Why a record has no source to list. */
-export function noSource({ disposed, record_scope }: Kept): string {
-  if (disposed) return "The record names no source.";
-  return record_scope === EXCHANGE ? "This instance added no source to this request." : "No source was found in memory for this question.";
+export function noSource(kept: Kept): string {
+  if (kept.disposed) return "The record names no source.";
+  if (kept.record_scope === EXCHANGE) return "This instance added no source to this request.";
+  return withheldSaid(kept) || `No source was found in memory for this question.${untold(kept)}`;
 }

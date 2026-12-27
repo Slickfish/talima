@@ -66,15 +66,23 @@ simulated UAT (`scripts/uat_simulate.py`), and on Windows by the maintainer. On 
 bundle, the verifier and the interceptor and starts each of them; the whole suite is run there only when CI is started
 by hand, and no release waits for it.
 
-**What is built.** In the console you ask at `/`, and at `/trace` you open any record and read what the model was
-shown: the request as it was kept, checked against the hash the record sealed, or the reason none was kept; what each
+**What is built.** In the console you ask at `/`, and there you can state a fact yourself, in plain words, and see the
+row that will be kept before you keep it. At `/trace` you open any record and read what the model was shown: the request as it was kept, checked against the hash the record sealed, or the reason none was kept; what each
 source is now; and the record's evidence, to hand to someone else. Beside it: recall of every answer that rested on a
 claim; the store as of an instant; the freeze switch, with the learning state on every record; protective markings that
 the caller declares, sealed into the record, with one level to a view; learned components beside a frozen model, each
 off by default; replay capture (the seed, the model digest, the options and the exact request kept beside each record);
 the desktop bundle; the container image and compose profiles; the Postgres store backend; the hosted profile with
-identity from a proxy; backup with restore verification; and a reference gateway for search results, built switched off
-(`docs/REFERENCE_GATEWAY.md`; W5).
+identity from a proxy; backup with restore verification; a web search with the words you confirm, once you have set up an
+engine of your own (`docs/SEARCH_SETUP.md`); facts from Wikidata that you tick one by one; and a reference gateway that judges
+search results before the model is given them (`docs/REFERENCE_GATEWAY.md`; an older `.env` can hold the line that switches
+it off).
+
+**What an answer is drawn from.** What you stated, what an outside source stated, and what you confirmed. NEXUS also
+reads claims out of its own answers and keeps them, but gives none of them to a question until you have confirmed it.
+Associations, which it writes itself, hold a fifth of the places at most, and none when worth nothing. When all
+that was found was left out, the page says so and how many. Each rule has the line that switches it off in `.env`:
+`NEXUS_SELF_EXTRACTION_RENDER=claim`, `NEXUS_ASSOCIATIONS_AT_ZERO=show`, `NEXUS_ASKED_WORDS=uncapped`.
 
 The recorder fails closed (W6): the console releases an answer only after its record is written, so the answer
 appears whole, not as the model writes it, and a record that cannot be written ends the turn with a declared

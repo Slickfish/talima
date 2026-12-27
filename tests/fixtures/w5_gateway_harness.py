@@ -214,7 +214,7 @@ def _seed(store: TripleStore, spec: dict, case: Case) -> None:
 
         async def get(self, url, **kw):
             if "api.php" in url:
-                return _Resp({"search": [{"id": "Q1"}]})
+                return _Resp({"search": [{"id": "Q1", "label": subject}]})
             if "sparql" in url:
                 return _Resp({"results": {"bindings": [
                     {"propLabel": {"value": prop}, "valueLabel": {"value": v}} for v in case.wikidata]}})

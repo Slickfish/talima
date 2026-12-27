@@ -119,20 +119,22 @@ NOTHING = "I have nothing recorded on that."
 
 class Stub:
     """The model: on a turn's first call the answer for the question, on its second the extraction of that
-    answer (the loop's two calls a turn). It records the requests it was sent."""
+    answer (the loop's two calls a turn). It records the requests it was sent. `answers` is the table it answers
+    from: this rig's own, or another rig's."""
 
-    def __init__(self):
+    def __init__(self, answers=None):
         self.calls, self.requests, self.extraction_requests = 0, [], []
+        self.answers = ANSWERS if answers is None else answers
 
     async def stream_chat(self, model, messages, num_ctx):
         self.calls += 1
         if self.calls % 2 == 1:
             self.requests.append([dict(m) for m in messages])
-            yield ANSWERS.get(messages[-1]["content"].strip().lower(), (NOTHING, []))[0]
+            yield self.answers.get(messages[-1]["content"].strip().lower(), (NOTHING, []))[0]
             return
         self.extraction_requests.append([dict(m) for m in messages])
         prompt = messages[-1]["content"]
-        for answer, claims in ANSWERS.values():
+        for answer, claims in self.answers.values():
             if answer in prompt:
                 yield json.dumps([{"subject": s, "relation": r, "object": o, "confidence": 0.9} for s, r, o in claims])
                 return
@@ -215,14 +217,15 @@ class Session:
 
 
 @contextlib.contextmanager
-def session(root: Path, *, stub=None, base: float = RIG_CLOCK_BASE, fresh: bool = True):
+def session(root: Path, *, stub=None, base: float = RIG_CLOCK_BASE, fresh: bool = True, seeder=None):
     """The seeded store at `root`, an empty folder of the caller's, served by the real app under the rig's clock
     for the block. Everything a caller does inside (turns, confirmed acts) reads that clock. `fresh=False` is a
-    restart: the store at `root` as an earlier block left it, nothing seeded (`seeded` is 0)."""
+    restart: the store at `root` as an earlier block left it, nothing seeded (`seeded` is 0). `seeder` writes another
+    rig's store in place of this one's."""
     from fastapi.testclient import TestClient
 
     from backend.server import create_app, create_services
-    seeded = seed(root / "kb.db", base) if fresh else 0
+    seeded = (seeder or seed)(root / "kb.db", base) if fresh else 0
     with RigClock(base=base).installed():
         svc = create_services(kb_db_path=root / "kb.db", chroma_dir=root / "chroma", eval_log_path=root / "m.jsonl",
                               archive_db_path=root / "archive.db", snapshots_dir=root / "snapshots",
@@ -233,10 +236,10 @@ def session(root: Path, *, stub=None, base: float = RIG_CLOCK_BASE, fresh: bool 
                       bearer={"Authorization": f"Bearer {os.environ['NEXUS_API_TOKEN']}"}, seeded=seeded)
 
 
-def turn(live: Session, n: int, question: str) -> tuple:
-    """One turn through `POST /chat`: (the `Turn`, the turn's lineage id)."""
+def turn(live: Session, n: int, question: str, **more) -> tuple:
+    """One turn through `POST /chat`, with `more` in its body: (the `Turn`, the turn's lineage id)."""
     from backend.kb.tiered_store import classify
-    resp = live.client.post("/chat", headers=live.bearer, json={"message": question})
+    resp = live.client.post("/chat", headers=live.bearer, json={"message": question, **more})
     assert resp.status_code == 200, resp.text
     frames = _frames(resp)
     done = [data for event, data in frames if event == "done"][-1]

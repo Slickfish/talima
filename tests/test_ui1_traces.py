@@ -445,7 +445,8 @@ def _spread(live) -> list:
     replaced = claim(live, "quillon lamp")
     records = [write(live, claims=c, **more) for c, more in (
         ([(own, 0.0, False)], {}), ([(zero, 0.0, False), (told, 0.9, True)], {}), ([(told, 0.9, True)], {}),
-        ([(replaced, 0.4, True), (own, 0.0, False)], {"reference_gateway": VERDICT}), ([], {}))]
+        ([(replaced, 0.4, True), (own, 0.0, False)], {"reference_gateway": VERDICT}), ([], {}),
+        ([], {"context": {"render": "r", "withheld": {"under_floor": 0, "at_zero": 1, "unconfirmed": 3}, "withheld_of": "matches"}}))]
     act(live, references={"belief_ids": [replaced]}, decision="replaced", direction="contradicting",
         notes="superseded_by: another")
     return records
@@ -807,7 +808,7 @@ def test_q6_the_route_is_gated_and_is_not_taken_for_a_records_id(live):
     row = search(live).json()["records"][0]
     assert set(row) == {"lineage_id", "ts", "question", "question_chars", "question_missing", "model_id", "record_scope", "scope",
                         "work_unit_id", "sealed", "sources", "cited", "web_search", "disposed", "flags", "review"}
-    assert row["lineage_id"] == record.lineage_id and search(live).json()["contract_version"] == traces.CONTRACT_VERSION == 2
+    assert row["lineage_id"] == record.lineage_id and search(live).json()["contract_version"] == traces.CONTRACT_VERSION == 4
 
 
 # ---------------------------------------------------------------- Q7
@@ -820,7 +821,7 @@ def test_q7_a_review_is_the_latest_accepted_act_on_the_record(live):
         row = next(r for r in search(live, limit=100).json()["records"] if r["lineage_id"] == rec.lineage_id)
         assert row["review"] == shown(live, rec)["review"], "the list and the record say the same"
         return row["review"]
-    assert review(record) == {"state": "none", "n": 0, "at": None}
+    assert review(record) == {"state": "none", "n": 0, "at": None, "about": None}
     live.client.post("/outcome/confirm", headers=live.bearer, json={
         "event_type": "review", "decision": "wrong", "direction": "contradicting", "references": {"lineage_id": record.lineage_id},
         "confirmed": False})
@@ -833,6 +834,7 @@ def test_q7_a_review_is_the_latest_accepted_act_on_the_record(live):
     act(live, record, "right", "confirming")
     act(live, record, "wrong", "contradicting")
     assert (review(record)["state"], review(record)["n"]) == ("wrong", 2) and review(record)["at"] > record.ts
+    assert review(record)["about"] == "answer and claims", "what such a review judged before CM-4 it still does"
     act(live, record, "not_sure", "neutral")
     assert review(record)["state"] == "not_sure" and review(untouched)["state"] == "none"
 

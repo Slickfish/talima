@@ -612,7 +612,7 @@ def test_h1b_the_init_script_makes_non_superuser_owners_and_a_read_only_backup_r
     store = TripleStore(StoreTarget.postgres(_url(a, pw[a], a)))
     try:
         store.add(subject="callisto", relation="orbits", object="jupiter", weight=0.6, tier=1,
-                  granularity=Granularity.TOPIC, source="asserted")
+                  granularity=Granularity.TOPIC, source="human_assertion")
     finally:
         store.close()
     db = open_read_only_postgres(_url(n["backup"], n["backup_password"], a))

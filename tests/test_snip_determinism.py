@@ -66,6 +66,9 @@ from backend.memory.hippocampus import Hippocampus
 from backend.cortex.edges import SynapticEdge
 from tests.fixtures.ce_rig import RIG_CLOCK_BASE, CERig, RigClock
 
+# CM-2 — the order is held on the rig's own claims, which are given as 1.4.0 gave them; the order as it ships is tests/test_cm1_pool.py's.
+pytestmark = pytest.mark.memory_as_of("1.4.0")
+
 ROOT = Path(__file__).resolve().parent.parent
 CHILD = ROOT / "tests" / "_snip_rows.py"
 SEEDS = ("0", "1", "2")
@@ -372,6 +375,27 @@ def test_the_rig_clock_restores_and_its_run_stays_inside_the_first_step(tmp_path
     span = rig.clock.reads * rig.clock.step
     print(f"\nSNIP-DET-7 ({sys.platform}) 12 turns: {rig.clock.reads} clock reads, virtual span {span * 1e3:.3f} ms")
     assert span < 1.329e-3, "the rig's own clock now spans a thousandth of the first rounding step"
+
+
+def test_equal_likeness_is_taken_by_the_claims_id(tmp_path):
+    """The semantic channel's order, the fifth of these (CM). Rows that are equally like the question score the same but for the last
+    bits of a float, which are the processor's and numpy's word: sorted by those, which rows were given was another on Windows. Here
+    one direction in many lengths, whose cosines are equal and whose floats are not, written in an order that is not the ids'."""
+    from backend.kb.semantic_index import SemanticIndex
+    from backend.kb.tiered_store import TripleStore
+    store = TripleStore(tmp_path / "kb.db")
+    try:
+        ids = [store.add(subject=f"row {n:03}", relation="is", object="alike", weight=0.5, tier=2, granularity=Granularity.TOPIC, source="human_assertion")
+               for n in range(120)]
+        index = SemanticIndex(store)
+        near, far = [0.3, 0.7, 0.11, 0.53] + [0.0] * (index.dim - 4), [0.0] * (index.dim - 1) + [1.0]
+        for n in sorted(range(120), key=lambda n: (n * 77) % 120):
+            index.upsert(ids[n], f"row {n:03}", far if n % 10 == 9 else [v * (0.37 + 0.0713 * n) for v in near], model="m")
+        got = index.search([0.31, 0.51, 0.12, 0.5] + [0.0] * (index.dim - 4), k=20, min_similarity=0.35)      # 0.989322001: no step of the rounding is near
+        assert len({score for _claim, score in got}) > 1, "non-vacuity: their floats are not equal"
+        assert [claim for claim, _score in got] == [claim for n, claim in enumerate(ids) if n % 10 != 9][:20]
+    finally:
+        store.close()
 
 
 def test_the_suite_still_runs_with_the_real_clock():

@@ -20,6 +20,7 @@ import contextlib
 import uuid
 from pathlib import Path
 
+from tests import _as_of
 from tests.fixtures import cl_rig
 
 ASSERTED = "nexus was written for one operator"
@@ -64,7 +65,8 @@ def acts(root: Path):
         for triple in store.all():                                   # the seed's assertions: the row is the act
             if triple.source == HUMAN_SOURCE:
                 expected.add((triple.id, "confirmed", "assertion", "claim", f"assertion:{triple.id}"))
-        turns = [cl_rig.turn(live, n, question) for n, question in enumerate(cl_rig.QUESTIONS[:4], 1)]
+        with _as_of.held("1.4.0"):                                    # each is given answers of its own, for a review to fan out to
+            turns = [cl_rig.turn(live, n, question) for n, question in enumerate(cl_rig.QUESTIONS[:4], 1)]
 
         body = outcome("confirming", {"lineage_id": turns[0][1]})
         expected |= {(claim, "confirmed", "outcome", "record", body["event_id"]) for claim in resolved(body)}

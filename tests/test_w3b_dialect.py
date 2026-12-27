@@ -453,7 +453,7 @@ def test_g_companion_a_planted_statement_the_dialect_cannot_carry_is_named():
 def _ids_through_the_three_scenarios(store, Granularity) -> list:
     out = []
     add = lambda o, w=0.5: store.add(subject="interval training", relation="improves", object=o, weight=w,
-                                     tier=1, granularity=Granularity.TOPIC, source="asserted")
+                                     tier=1, granularity=Granularity.TOPIC, source="human_assertion")
     out.append([add(f"o{i}") for i in range(3)])            # 1, 2, 3
     out.append(add("o0", 0.9))                               # the hit: id 1, a value consumed
     out.append(add("new after hit"))                         # 5
@@ -487,7 +487,7 @@ def test_p6_an_explicit_id_moves_the_sequence_on_both(pg, tmp_path):
                        "'topic', 'asserted', 0, 1.0, 1.0)")
         s.conn.commit()
         nxt[label] = s.add(subject="interval training", relation="improves", object="a later claim", weight=0.5,
-                           tier=1, granularity=Granularity.TOPIC, source="asserted")
+                           tier=1, granularity=Granularity.TOPIC, source="human_assertion")
     assert nxt == {"postgres": 101, "sqlite": 101}
 
 
@@ -750,7 +750,13 @@ def test_s_the_pinned_counts_are_deliberate_numbers():
     # wrote; the ledger itself runs on both stores there, and the script's read of a URL is tests/test_w3b_secrets.py's.
     # UF-3: (41, 136) -> (42, 137), tests/test_uf3_uses.py's older table, made with its own DDL in a SQLite file.
     # UF-4: (42, 137) -> (43, 144), tests/test_uf4_hygiene.py's seven tests of scripts/store_hygiene_report.py, as UF-2's.
-    assert (len(marked), sum(marked.values())) == (43, 144), marked
+    # CM-2: (43, 144) -> (44, 145), tests/test_cm2_default.py's one test of the two unfreeze scripts on the file its turns wrote,
+    # as UF-3's own; what they count by is the rule, which runs on both stores there.
+    # CM-4: (44, 145) -> (45, 146), tests/test_cm4_review.py's one test of scripts/cl_label_count.py on the file it wrote; the
+    # verdicts themselves are recorded and verified on both stores there.
+    # CM-5: (45, 146) -> (46, 147), tests/test_cm5_trial_policy.py's one test of scripts/unfreeze_decision.py on the file that the
+    # confirmed acts were written to.
+    assert (len(marked), sum(marked.values())) == (46, 147), marked
 
 
 def test_s_companion_a_a_module_touching_no_sqlite_name_is_named(tmp_path):

@@ -1,78 +1,9 @@
-// Beside a record (UI-1): what a person says of the answer, and the evidence someone else can check.
+// Beside a record (UI-1), under what a person says of it: the evidence someone else can check.
 import { useEffect, useState } from "preact/hooks";
-import { type Words, unread } from "./answer";
-import { type Failed, act, read, save } from "./api";
-import { REVIEWED, UNDECLARED, brief, many, short } from "./format";
+import { type Failed, read, save } from "./api";
+import { UNDECLARED, many, short } from "./format";
 import type { Kept } from "./record";
-import { noAnswer, usedOf } from "./said";
 import { Given, Shown } from "./text";
-
-type Verdict = "right" | "wrong" | "not_sure";
-const DIRECTION: Record<Verdict, string> = { right: "confirming", wrong: "contradicting", not_sure: "neutral" };
-const WORDS: Array<[Verdict, string]> = [["right", "Right"], ["wrong", "Wrong"], ["not_sure", "Not sure"]];
-
-/** What a review of this answer counts for, or why none can be recorded. */
-function counts(kept: Kept, counted: number): string {
-  if (counted === 0) {
-    const why = noAnswer(kept) ? "There was no answer"
-      : kept.injected.length === 0 ? "This answer had no source from memory"
-      : kept.use_tested === false ? "Whether the answer used its sources was not tested"
-      : kept.use_tested === null ? "The record does not say whether the answer used its sources"
-      : "The answer was not found to use any of its sources";
-    return `${why}, so there is no claim for a review to count for, and none can be recorded.`;
-  }
-  const last = " “Not sure” is recorded and counts for nothing. A review is sealed like every record: a later one is added, and none is taken back.";
-  if (usedOf(kept) === null) {
-    return `The record does not say which claims the answer used, so it counts for ${counted === 1 ? "the one it may have used"
-      : `each of the ${counted} it may have used, shared equally among them`}.${last}`;
-  }
-  if (counted === 1) return `It counts for the one claim the answer used.${last}`;
-  return `It counts for each of the ${counted} claims the answer used, shared equally among them.${last}`;
-}
-
-/** `next` leads on to the next answer that waits, for a person who came to this one through those. */
-export function ReviewBox({ kept, words, reviewed, next }: { kept: Kept; words: Words; reviewed: () => void; next?: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<Verdict | null>(null);
-  const [failure, setFailure] = useState<Failed | null>(null);
-  const counted = kept.injected.filter((source) => source.cited !== false).length;          // as the instance counts them
-  async function say(verdict: Verdict) {
-    setBusy(true);
-    const got = await act("/outcome/confirm", {
-      event_type: "review", decision: verdict, direction: DIRECTION[verdict], references: { lineage_id: kept.lineage_id },
-      magnitude: 0.0, confirmed: true,
-    });
-    setBusy(false);
-    setFailure(got.ok ? null : got);
-    setDone(got.ok ? verdict : null);
-    if (got.ok) reviewed();
-  }
-  const state = kept.review.state;
-  return (
-    <section class="box" aria-labelledby="review">
-      <h2 id="review">Was this answer right?</h2>
-      {state !== "none" && kept.review.at !== null && (
-        <p class={state === "wrong" ? "reviewed wrong" : "reviewed"}>
-          {REVIEWED[state]
-            ? `Reviewed ${REVIEWED[state]}, ${brief(kept.review.at)}${kept.review.n > 1 ? `; ${many(kept.review.n, "review")} in all, and the latest counts here` : ""}.`
-            : <>Reviewed {brief(kept.review.at)}{kept.review.n > 1 && ` (the latest of ${many(kept.review.n, "review")})`} as <Given text={state} /></>}
-        </p>
-      )}
-      {counted > 0 && unread(words) && <p class="warn">{unread(words)}</p>}
-      <div class="verdicts">
-        {WORDS.map(([verdict, words]) => (
-          <button type="button" class={`verdict ${verdict}`} disabled={busy || counted === 0} onClick={() => void say(verdict)}>{words}</button>
-        ))}
-      </div>
-      <p class="meta">{counts(kept, counted)}</p>
-      <div aria-live="polite">
-        {done && <p class="said good">Recorded: {REVIEWED[done]}.</p>}
-        {done && next && <button type="button" class="primary" onClick={next}>Go to the next one</button>}
-        {failure && <p class="failure" role="alert">Not recorded. <Shown text={failure.say} /></p>}
-      </div>
-    </section>
-  );
-}
 
 type Evidence = {
   commitments: Record<string, string>; proof: { block?: { index: number } };

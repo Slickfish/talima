@@ -43,7 +43,7 @@ def _store(tmp_path: Path) -> TripleStore:
 
 
 def _add(store, subject, *, tier=1, weight=0.9, relation="r", object="oo",
-         source="x"):
+         source="extraction"):
     return store.add(subject=subject, relation=relation, object=object,
                      weight=weight, tier=tier,
                      granularity=Granularity.TOPIC, source=source)
@@ -64,10 +64,9 @@ def test_tier4_row_cannot_disable_rebalance(tmp_path, caplog):
     """One unreadable row must not stop every other row from moving."""
     s = _store(tmp_path)
     # Q.2 — `source="wikidata"` is now load-bearing for the fixture's INTENT,
-    # which is "rows that move". The default `source="x"` is unregistered, so
-    # classify() reads it as `extraction` and the arrival discount holds it at
-    # tier 1: correct behaviour, but it leaves nothing to promote and the test
-    # would pass vacuously while asserting 0 == 0.
+    # which is "rows that move". The default is `extraction`, and the arrival
+    # discount holds it at tier 1: correct behaviour, but it leaves nothing to
+    # promote and the test would pass vacuously while asserting 0 == 0.
     movers = [_add(s, f"s{i}", source="wikidata") for i in range(5)]
     bad = _add(s, "poisoned", tier=3, weight=0.3)
     _poison(s, bad)
@@ -145,6 +144,7 @@ def test_failed_rebalance_does_not_leak_a_partial_pass(tmp_path):
 # The retrieval path — the same row also broke the chat turn
 # ---------------------------------------------------------------------------
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_unreadable_tier_does_not_break_retrieval(tmp_path):
     s = _store(tmp_path)
     good = _add(s, "python", relation="is_a", object="language", weight=0.8, tier=2)

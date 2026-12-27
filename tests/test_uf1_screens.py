@@ -29,7 +29,7 @@ PROVEN = "This browser computed the sha256 of these words, and it is the one the
 JUDGED = "so this page cannot show you what you would judge."
 UNKEPT = f"The answer's words were not kept, {JUDGED}"
 UNREAD = f"The answer's words could not be read, {JUDGED}"
-COUNTS = "What you say is recorded all the same, and counts for the same claims."
+COUNTS = "What you say is recorded all the same."
 
 
 def _told(console, lid: str, **asked) -> "tuple[str, str]":                                           # noqa: F811
@@ -90,7 +90,7 @@ def _made(console, kind: str, monkeypatch, tmp_path) -> str:                    
     if kind == "a first build's, with no answer":
         return write(console, response_text="", injected=[{"belief_id": held, "weight_at_injection": 0.9, "tier_at_injection": 2}]).lineage_id
     if kind == "an exchange":
-        return console.relayed({"messages": [{"role": "user", "content": "where?"}]}, injected=[{"belief_id": held, "weight_at_injection": 0.9,
+        return console.relayed({"messages": [{"role": "user", "content": "where?"}]}, response_bytes=b'{"type": "message"}', injected=[{"belief_id": held, "weight_at_injection": 0.9,
                                                                                                 "tier_at_injection": 2, "cited": True}])
     lid = console.ask()
     if kind == "in a later request":
@@ -117,9 +117,9 @@ def _made(console, kind: str, monkeypatch, tmp_path) -> str:                    
     ("too long", ("The answer", "Its words were not kept.", "longer than 1,800 characters"), (UNKEPT, COUNTS)),
     ("a copy that cannot be read", ("The answer", "Its words could not be read.", "does not decompress"), (UNREAD, COUNTS)),
     ("a read that fails", ("The answer", "Its words could not be read.", "HTTP 500"), (UNREAD, COUNTS)),
-    ("a first build's, with no answer", None, ("No answer came, so there is nothing here to judge.", COUNTS)),
+    ("a first build's, with no answer", None, ("No answer came, so there is nothing here to judge.",)),
     ("an exchange", None, (f"What came back is told by its hash alone, {JUDGED}", COUNTS)),
-    ("disposed", None, ("The record was disposed of, so there is nothing left here to judge.", COUNTS)),
+    ("disposed", None, ("The record was disposed of, so there is nothing left here to judge.",)),
 ])
 def test_v0_each_kind_of_record_says_what_is_so_of_its_answer(console, monkeypatch, tmp_path, kind, box, panel):     # noqa: F811
     """`box`: its heading and each thing it must say. No sentence that is another kind's stands beside them."""
@@ -162,7 +162,7 @@ def test_v1_an_answer_a_later_request_carries_is_shown_and_proven_by_this_browse
     box, review = _told(console, first)
     assert SAID in box and PROVEN in box and "They were found in a later request of its conversation." in box
     assert hashlib.sha256(SAID.encode()).hexdigest() == console.record(first)["answer_hash"], "and it is, worked out here too"
-    assert "not kept" not in review and "It counts for the one claim the answer used." in review
+    assert "not kept" not in review and "This is about the answer as a whole, and says nothing of any claim." in review
     box, review = _told(console, last)
     assert "Its words were not kept." in box and PROVEN not in box and SAID not in box
     assert UNKEPT in review
@@ -264,16 +264,20 @@ def test_v2_the_panel_says_that_the_words_were_not_kept_before_it_offers_a_verdi
     _first, last = _two(console)
     _box, review = _told(console, last)
     assert f"{UNKEPT} {COUNTS}" in review
-    assert review.index(UNKEPT) < review.index("Right Wrong Not sure") < review.index("It counts for the one claim"), review
+    assert review.index(UNKEPT) < review.index("Right Wrong Not sure") < review.index("This is about the answer as a whole"), review
     console.page.get_by_role("button", name="Wrong", exact=True).click()
     console.sees("Recorded: wrong.")
     assert console.record(last)["review"]["state"] == "wrong", "and it does count"
 
 
-def test_v2_where_no_review_could_be_recorded_nothing_is_said_of_judging(console):                           # noqa: F811
+def test_v2_an_answer_that_used_no_claim_can_be_judged_and_is_warned_of_alike(console):                      # noqa: F811
+    """Until CM-4 no review of it could be recorded, so nothing was said of judging it."""
     lid = console.ask("what is the weather today?")
     _box, review = _told(console, lid)
-    assert "none can be recorded" in review and "what you would judge" not in review
+    assert f"{UNKEPT} {COUNTS}" in review
+    console.page.get_by_role("button", name="Right", exact=True).click()
+    console.sees("Recorded: right.")
+    assert console.record(lid)["review"]["state"] == "right"
 
 
 # V3 -------------------------------------------------------------------------------------------------------------

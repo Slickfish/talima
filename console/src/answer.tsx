@@ -37,7 +37,12 @@ export async function wordsOf(got: Got<Answer>, kept: Kept, checked: Got<Checked
   const none = { text: "", heldIn: "", digest: "", reason: "" };
   if (!got.ok) return { state: "unread", ...none, why: got.say };
   const { words, verified, why, held_in, reason, detail } = got.data;
-  if (words === null) return got.data.kept ? { state: "unread", ...none, why } : { state: "absent", ...none, why: detail ?? why, reason: reason ?? "" };
+  if (words === null) {
+    if (got.data.kept) return { state: "unread", ...none, why };
+    // That no answer came is this page's to say where it can: the record holds the hash of nothing, or of an error it checked.
+    const unproven = reason === "no_answer" && answerHash(kept) !== NOTHING && !kept.server_error;
+    return { state: "absent", ...none, why: unproven ? "" : detail ?? why, reason: unproven ? "" : reason ?? "" };
+  }
   const digest = await sha256Of(new TextEncoder().encode(words));
   const same = digest === null ? verified === true : digest === answerHash(kept);
   const state = !same ? (cannotSay(checked) ? "neither" : "other") : !stands(checked) ? "unproven" : digest === null ? "unchecked" : "proven";
@@ -45,16 +50,11 @@ export async function wordsOf(got: Got<Answer>, kept: Kept, checked: Got<Checked
 }
 
 const CANNOT = "so this page cannot show you what you would judge.";
-const NOTHING_TO_JUDGE: Record<string, string> = {
-  no_answer: "No answer came, so there is nothing here to judge.",
-  disposed: "The record was disposed of, so there is nothing left here to judge.",
-  exchange: `What came back is told by its hash alone, ${CANNOT}`,
-};
 
 /** What a person who would review the answer is told first, where they cannot be shown what they would judge. */
 export function unread({ state, reason }: Words): string {
-  const all = "What you say is recorded all the same, and counts for the same claims.";
-  if (state === "absent") return `${NOTHING_TO_JUDGE[reason] ?? `The answer's words were not kept, ${CANNOT}`} ${all}`;
+  const all = "What you say is recorded all the same.";
+  if (state === "absent") return `${reason === "exchange" ? "What came back is told by its hash alone" : "The answer's words were not kept"}, ${CANNOT} ${all}`;
   if (state === "unread") return `The answer's words could not be read, ${CANNOT} ${all}`;
   if (state === "other") return `What is kept of the answer is not what was answered, ${CANNOT} ${all}`;
   if (state === "neither") return `What is kept of the answer does not match the record. Nothing here shows what was answered, ${CANNOT} ${all}`;
@@ -63,7 +63,7 @@ export function unread({ state, reason }: Words): string {
 }
 
 export function AnswerBox({ kept, checked, words }: { kept: Kept; checked: Got<Checked>; words: Words }) {
-  if (kept.record_scope === EXCHANGE || answerHash(kept) === NOTHING) return null;                // told where what it did is
+  if (kept.record_scope === EXCHANGE || answerHash(kept) === NOTHING || kept.server_error) return null;      // told where what it did is
   const { state, text, heldIn, digest } = words;
   const none = state === "absent" || state === "unread", altered = state === "other" || state === "neither";
   return (

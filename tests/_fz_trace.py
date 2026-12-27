@@ -286,6 +286,9 @@ ROUTE_EXEMPTIONS: dict[tuple[str, str], str] = {
     ("POST", "/kb/seed/conceptnet"): "needs the network (ConceptNet)",
     ("POST", "/kb/seed/wikidata"):   "needs the network (Wikidata SPARQL)",
     ("POST", "/search/execute"):     "needs the network (SearXNG)",
+    ("POST", "/search/engine"):      "needs the network (SearXNG)",
+    ("POST", "/kb/outside/find"):    "needs the network (Wikidata)",
+    ("POST", "/kb/outside/statements"): "needs the network (Wikidata)",
 }
 
 
@@ -297,8 +300,14 @@ def fixture_payloads(fx) -> dict[tuple[str, str], dict]:
         ("POST", "/chat"):                       {"json": {"message": "what does the isolation step require?"}},
         ("POST", "/kairos/cycle"):               {"query": "force_snapshot=false"},
         # UI-0 — a marked statement, so the marks' one writer is driven on a route.
+        # CM-6 — and from a page, so the one writer of where a claim came from is driven too.
         ("POST", "/kb/assert/confirm"):          {"json": {"sentence": "The dose was 600mg.", "confirmed": True,
-                                                           "classification": "OFFICIAL", "reliability": "B2"}},
+                                                           "classification": "OFFICIAL", "reliability": "B2",
+                                                           "page": {"address": "https://example.org/dose", "name": "The dose"}}},
+        # CM-6 — as a table gives it, a look nobody holds: refused by name, nothing written. The freeze's own driver
+        # puts one there first: PREPARED, below.
+        ("POST", "/kb/outside/keep"):            {"json": {"look": "none", "keep": [0], "confirmed": True}},
+        ("POST", "/kb/assert/shape"):            {"json": {"sentence": "The dose was 600mg."}},
         ("POST", "/commit"):                     {"json": {"content": "a note to hold", "confirmed": True}},
         ("POST", "/kb/index/confirm"):           {"json": {"confirmed": True, "limit": 5}},
         ("POST", "/kb/trails/backfill/confirm"): {"query": "confirmed=true"},
@@ -332,6 +341,17 @@ def fixture_payloads(fx) -> dict[tuple[str, str], dict]:
     }
 
 
+def _a_fact_looked_up(client, fx, headers: dict) -> dict:
+    """CM-6 — a kept fact needs statements this process was itself sent, which only the network gives: a look with one is
+    put where the routes that ask the network leave theirs."""
+    import time
+    from backend.kb import outside
+    item = outside.Match("Q1", "universe", "")
+    client.app.state.services.looks.put(outside.Look("fz-look", time.time(), "universe", (item,), item,
+                                                     (outside.Statement("instance of", "world"),), None))
+    return {"json": {"look": "fz-look", "keep": [0], "confirmed": True}}
+
+
 def _a_confirmed_revocation(client, fx, headers: dict) -> dict:
     """W16 part 5b — a confirmed revocation needs a key the instance no longer signs with, which no fixture
     holds: the key the cycles' seals announced is taken away, as an operator replaces one, so the next use makes
@@ -347,7 +367,8 @@ def _a_confirmed_revocation(client, fx, headers: dict) -> dict:
 
 
 # A payload only the rig's state at that moment can give, made by the driver as it reaches the route.
-PREPARED = {("POST", "/governance/revocations/confirm"): _a_confirmed_revocation}
+PREPARED = {("POST", "/governance/revocations/confirm"): _a_confirmed_revocation,
+            ("POST", "/kb/outside/keep"): _a_fact_looked_up}
 
 
 def drive_routes(client, fx, headers: dict) -> dict:
@@ -496,9 +517,13 @@ def drive_boundary_turns(client, headers: dict) -> list[dict]:
     return out
 
 
-def drive_marked_turn(client, headers: dict) -> dict:
+def drive_marked_turn(client, headers: dict, about: str) -> dict:
     """UI-0 — a turn that declares its marking: the claims read out of its answer take it, and the guards that read
-    the database see that write only if a turn makes it."""
+    the database see that write only if a turn makes it. The records that were shown such a claim are raised with it. One
+    was, by a turn of 1.4.0's that asked `about` it: as it ships a turn is shown none that nobody confirmed (CM-2)."""
+    from tests import _as_of
+    with _as_of.held("1.4.0"):
+        assert client.post("/chat", json={"message": about}, headers=headers).status_code == 200
     r = client.post("/chat", json={"message": "what does interval training improve?", "classification": "OFFICIAL"},
                     headers=headers)
     assert r.status_code == 200, r.text

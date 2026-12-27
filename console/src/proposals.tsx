@@ -5,14 +5,19 @@
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { type Body, act } from "./api";
+import { EMPTY, type Fact, FactForm, Refused, Row, whole } from "./fact";
 import { UNDECLARED, many } from "./format";
+import { NOTHING_CAME, SETUP, WordsToSend, mayLeave } from "./search";
 import { Given, Shown } from "./text";
 
 /** What the question that brought a proposal was asked with. */
 export type AskedWith = { message: string; classification: string; work_unit: string; accountable: string; scope: string };
 export type Proposal = Body & { type?: string };
 /** `level` is the one the turn's record is at; null while there is no record to read it from. */
-type Offer = { proposal: Proposal; asked: AskedWith; level: string | null; gone: () => void; again: () => void };
+type Offer = {
+  proposal: Proposal; asked: AskedWith; level: string | null; busy: boolean; gone: () => void;
+  again: (search: string) => boolean;                                            // asks it again; whether a turn was begun
+};
 
 type Work = { state: "offered" | "sending" | "done" | "failed"; say: ComponentChildren };
 
@@ -43,26 +48,59 @@ function useAct(): Work & { send: (path: string, body: Body, done: (data: Body) 
   };
 }
 
+const partsOf = ({ subject, relation, object }: Fact): Fact => ({ subject, relation, object });
+
+/** A sentence that was noticed (CM-3): the row the instance makes of it, to keep or to change; or the three boxes, with what was
+ *  read of it filled in, which is a guess until the person has looked. */
 function Statement({ proposal, asked, level, gone }: Offer & { level: string }) {
   const work = useAct();
-  const claims = Array.isArray(proposal.triples) ? (proposal.triples as Body[]) : [];
+  const claims = Array.isArray(proposal.triples) ? (proposal.triples as Array<Fact & { as_parsed?: Fact }>) : [];
+  const first = claims[0] && partsOf(claims[0].as_parsed ?? claims[0]);                 // as it was written, for the boxes
   const sentence = String(proposal.sentence ?? "");
-  const shaped = Boolean(proposal.shaped);
+  const shorter = proposal.shorter as Fact | undefined;
+  const [changing, setChanging] = useState<Fact | null>(first ? null : { ...EMPTY, ...(proposal.form as Fact | undefined) });
   const marked = level === UNDECLARED ? "" : level;
+  const more = { classification: marked, work_unit: asked.work_unit };
+  const words = <blockquote class="words"><Shown text={sentence} /></blockquote>;
+  const mark = marked && <p class="meta">As this answer's record is, it would be marked <Shown text={marked} /></p>;
+  if (changing) {
+    return (
+      <Card title="Keep this as something you stated?" gone={gone}>
+        {words}
+        <FactForm start={changing} more={more} first={!!first} shorter={first ? undefined : shorter}>
+          {!first && (
+            <p class="meta">
+              {whole(changing) ? "This is how it was read, and that may be wrong. Change what is, and see what would be kept."
+                : "No whole statement could be read of it. Say it in three parts, and see what would be kept."}
+            </p>
+          )}
+          {mark}
+        </FactForm>
+      </Card>
+    );
+  }
+  const keep = (body: Body) => void work.send("/kb/assert/confirm", { ...body, ...more, confirmed: true },
+    (data) => (Number(data.stored) > 0 ? `Kept, as ${many(Number(data.stored), "claim")}.` : <>Nothing was kept. <Refused said={data} /></>));
+  const sending = work.state === "sending";
   return (
-    <Card title={shaped ? "Keep this as something you stated?" : "Stated, and it cannot be kept"} gone={gone} work={work}
-      acts={shaped && work.state !== "done" && (
-        <button type="button" class="primary" disabled={work.state === "sending"} onClick={() => void work.send("/kb/assert/confirm", {
-          sentence, confirmed: true, classification: marked, work_unit: asked.work_unit,
-        }, (data) => (Number(data.stored) > 0 ? `Kept, as ${many(Number(data.stored), "claim")}.` : <>Nothing was kept. <Shown text={String(data.detection_reason ?? "")} /></>))}>
-          Keep it
-        </button>
+    <Card title="Keep this as something you stated?" gone={gone} work={work}
+      acts={work.state !== "done" && (
+        <>
+          <button type="button" class="primary" disabled={sending} onClick={() => keep({ sentence })}>Keep it</button>
+          <button type="button" class="quiet" disabled={sending} onClick={() => setChanging(first ?? EMPTY)}>Change it</button>
+        </>
       )}>
-      <blockquote class="words"><Shown text={sentence} /></blockquote>
-      {shaped
-        ? <ul class="claims">{claims.map((c) => <li><Shown text={`${c.subject} ${c.relation} ${c.object}`} /></li>)}</ul>
-        : <p class="meta">No subject, verb and object could be made of it. State it again as one plain sentence.</p>}
-      {shaped && marked && <p class="meta">As this answer's record is, it would be marked <Shown text={marked} /></p>}
+      {words}
+      <ul class="words claims">{claims.map((claim) => <li><Row of={claim} /></li>)}</ul>
+      {shorter && work.state !== "done" && (
+        <p class="meta">
+          It says two things, and one long fact is seldom found again. To put the first alone in the boxes:{" "}
+          <button type="button" class="link" disabled={sending} onClick={() => setChanging({ ...first, object: shorter.object } as Fact)}>
+            <Row of={shorter} />
+          </button>
+        </p>
+      )}
+      {mark}
     </Card>
   );
 }
@@ -83,9 +121,8 @@ export function Judge({ proposal, gone }: Pick<Offer, "proposal" | "gone">) {
   );
 }
 
-function Search({ asked, level, gone, again }: Offer & { level: string }) {
-  const work = useAct();
-  if (level !== UNDECLARED && level !== "UNOFFICIAL") {
+function Search({ asked, level, busy, gone, again }: Offer & { level: string }) {
+  if (!mayLeave(level)) {
     return (
       <Card title="A web search could help" gone={gone}>
         <p class="meta">It would send the question outside this instance, so this page does not offer it for a record at <Shown text={level} /></p>
@@ -93,18 +130,13 @@ function Search({ asked, level, gone, again }: Offer & { level: string }) {
     );
   }
   return (
-    <Card title="Search the web for this?" gone={gone} work={work}
-      acts={work.state !== "done" && (
-        <button type="button" class="primary" disabled={work.state === "sending"} onClick={async () => {
-          if (await work.send("/search/confirm", { query: asked.message, confirmed: true }, () => "Allowed, once.")) again();
-        }}>
-          Search and ask again
-        </button>
-      )}>
-      <p class="meta">
-        The question leaves this instance for the search engine, once, exactly as you wrote it. It is then asked again,
-        with what the search finds.
-      </p>
+    <Card title="Search the web for this?" gone={gone}>
+      <p class="meta">The question is then asked again, with what the search finds.</p>
+      <WordsToSend start={asked.message} act="Search and ask again" busy={busy} send={(words) => {
+        const went = again(words);
+        if (went) gone();
+        return went;
+      }} />
     </Card>
   );
 }
@@ -112,7 +144,16 @@ function Search({ asked, level, gone, again }: Offer & { level: string }) {
 function Notice({ proposal, gone }: Offer) {
   const { type } = proposal;
   if (type === "web_search") {
-    return <Card title="The web search gave this answer nothing" gone={gone}><p class="meta"><Shown text={String(proposal.detail ?? "")} /></p></Card>;
+    const why = String(proposal.why ?? "");
+    const silent = Array.isArray(proposal.silent) ? proposal.silent.map(String) : [];
+    return (
+      <Card title={proposal.action === "not_confirmed" ? "No web search was made" : "The web search gave this answer nothing"} gone={gone}>
+        <p class="meta">
+          <Shown text={NOTHING_CAME[why] ?? String(proposal.detail ?? "")} />{silent.length > 0 && <> <Shown text={silent.join("; ")} /></>}
+          {["unreachable", "refused_json", "not_understood"].includes(why) && <> <a href={SETUP}>How to set one up</a></>}
+        </p>
+      </Card>
+    );
   }
   if (type === "semantic_duplicates") {
     return <Card title="Some claims look like duplicates" gone={gone}><p class="meta">{many(Number(proposal.count) || 0, "pair")} wait for a review.</p></Card>;
@@ -133,7 +174,7 @@ function Notice({ proposal, gone }: Offer) {
 
 export function ProposalCard(offer: Offer) {
   const { proposal: { type, action }, level } = offer;
-  const search = type === "web_search" && action !== "not_recorded";
+  const search = type === "web_search" && action === "proposed";
   if (type === "assertion" || search) {
     if (level === null) return null;
     return search ? <Search {...offer} level={level} /> : <Statement {...offer} level={level} />;

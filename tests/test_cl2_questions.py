@@ -48,7 +48,7 @@ def scene(live) -> dict:
         "c": live.claim("calm candle", "requires", "trimmed wick"),                # 6 records, confirmed twice
         "d": live.claim("dusty delta", "requires", "dredging"),                    # 3 records, never checked
         "e": live.claim("eager engine", "requires", "warm up"),                    # 9 records, archived
-        "f": live.claim("faint feather", "co_activated", "glossy garden", source="hebbian"),   # 9, substrate
+        "f": live.claim("faint feather", "co_activated", "glossy garden", source="hippocampus_consolidation"),   # 9, substrate
         "g": live.claim("hollow harbor", "requires", "breakwater"),                # no record
         "h": live.claim("ivory island", "requires", "ferry", source="human_assertion"),        # 2, asserted
     }

@@ -243,6 +243,7 @@ def test_b5_an_exchange_names_no_unit_and_is_no_record_from_before_them(live):
 
 # ---------------------------------------------------------------- B6
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_b6_on_the_rig_each_counter_is_the_ledgers_uses_on_the_records_not_marked_frozen(tmp_path, monkeypatch):
     """CE's 50 turns, 30 live, 10 frozen, 10 live, the first 25 under one unit and the rest under another."""
     from backend.kb.work_units import WorkUnitStore

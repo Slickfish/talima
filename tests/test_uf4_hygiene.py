@@ -29,6 +29,7 @@ import pytest
 from backend.kb.tiered_store import Granularity
 from backend.store import as_database
 from scripts import archive_pregate, store_hygiene_report as shr
+from tests import _as_of
 from tests import _proc
 from tests._tracked import REPO
 from tests.test_server_error_claims import READ_OUT, before  # noqa: F401 — the store as turns before 1.3.0 left it
@@ -46,7 +47,9 @@ def saying(subject, relation, object, message, answer="It is so.") -> dict:  # n
 
 @pytest.fixture
 def planted(before, monkeypatch):  # noqa: F811
-    """The store, and the ids as each row was made."""
+    """The store, and the ids as each row was made, by turns that were given what 1.4.0 gave: own answers among it."""
+    for name, value in _as_of.rollbacks("1.4.0").items():
+        monkeypatch.setenv(name, value)
     live, made = before.live, {}
 
     def newest() -> int:

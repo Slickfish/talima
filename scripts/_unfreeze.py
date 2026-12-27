@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import datetime
 import json
+from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 from scripts._console import to_whoever_reads
 from scripts._readonly import _redact_text, is_url, store_exists, store_line, store_target
@@ -67,6 +69,20 @@ def one_level(conn, classification: "str | None", *, hosted: bool):
     except BaseException:
         conn.close()
         raise
+
+
+def policy(conn) -> tuple:
+    """CM-5 — (the policy in force, whether a person installed it, {claim: what it has moved it by}, in how many acts), over
+    every level."""
+    from backend.kb.recalibration import DEFAULT_ENVELOPE
+    row = conn.execute("SELECT policy_json FROM envelope_versions ORDER BY ts DESC LIMIT 1").fetchone() if conn.has_table("envelope_versions") else None
+    here = json.loads(row["policy_json"]) if row else DEFAULT_ENVELOPE.to_dict()
+    acts = conn.execute("SELECT belief_id, delta FROM recalibration_events WHERE applied = 1 AND envelope_version = ?",
+                        (here["version"],)).fetchall() if conn.has_table("recalibration_events") else []
+    moved: dict = {}
+    for act in acts:
+        moved[act["belief_id"]] = moved.get(act["belief_id"], 0.0) + act["delta"]
+    return here, row is not None, moved, len(acts)
 
 
 def turns(conn) -> dict:
@@ -149,13 +165,51 @@ def used_by_the_record(conn) -> dict:
 
 
 def level_with_another(conn) -> tuple:
-    """(live claims that stand level with another in the order a search reads them, live claims): C-48, on this store. An
-    association claims nothing and is not one."""
+    """(live claims that stand level with another in the order a search reads them, the live claims a question may be given, what that
+    order goes by after the tier, every live claim): C-48, on this store and under the settings in force. An association claims nothing
+    and is not one."""
+    from backend.kb import injection
+    from backend.kb.recalibration import RecalibrationStore
+    from backend.kb.retriever import RANK_PRECISION
     from backend.kb.schema import SUBSTRATE_RELATIONS
-    groups = [r["n"] for r in conn.execute(
-        f"SELECT COUNT(*) AS n FROM triples WHERE archived = 0 AND relation NOT IN ({', '.join('?' * len(SUBSTRATE_RELATIONS))}) "
-        "GROUP BY tier, weight", SUBSTRATE_RELATIONS)]
-    return sum(n for n in groups if n > 1), sum(groups)
+    from backend.kb.tiered_store import Match
+    rule = injection.rule(SimpleNamespace(conn=conn))
+    claims = [Match(r["id"], r["tier"], r["weight"], r["last_fired"], r["source"], r["relation"]) for r in conn.execute(
+        "SELECT id, tier, weight, last_fired, source, relation FROM triples WHERE archived = 0") if r["relation"] not in SUBSTRATE_RELATIONS]
+    held = len(claims)
+    if rule is not None:
+        moved = RecalibrationStore.adjustments(SimpleNamespace(conn=conn))
+        claims = [c for c in claims if rule.why(c) is None]
+    stands = Counter((c.tier, c.weight if rule is None else round(rule.standing(c, moved.get(c.id, 0.0)), RANK_PRECISION)) for c in claims)
+    return sum(n for n in stands.values() if n > 1), len(claims), "stored weight" if rule is None else "prominence", held
+
+
+def of_the_claims(level: tuple) -> tuple:
+    """(what the second number of `level_with_another` counts, what is said after it): where a setting leaves claims out, the
+    store holds more than a question may be given."""
+    return (f"{level[1]} live claims", "") if level[2] == "stored weight" else (
+        f"{level[1]} live claims that a question may be given", f" This store holds {level[3]}.")
+
+
+def drawn(conn, since: "float | None", until: "float | None") -> dict:
+    """{how: turns}: in which ways the turns of a window, over every level, were given claims read out of the model's own answers, and
+    under which floor, by what each record says. One that names no render was given them as claims, as every turn was before 1.5.0.
+    A record that an interceptor made, or that says nothing of its context, is not counted. What was shown and used compares only
+    between turns that were given it in one way."""
+    from backend.memory.lineage import INTERCEPTED
+    found: Counter = Counter()
+    for row in conn.execute("SELECT ts, context_json FROM lineage_records WHERE context_json IS NOT NULL AND (record_scope IS NULL OR record_scope <> ?)",
+                            (INTERCEPTED,)):
+        if (since is None or row["ts"] >= since) and (until is None or row["ts"] < until):
+            context = json.loads(row["context_json"])
+            floor = context.get("min_weight")
+            found[context.get("self_extraction", "claim") + (f" with a floor of {floor:g}" if floor else "")] += 1
+    return dict(sorted(found.items()))
+
+
+def ways(found: dict) -> str:
+    """Said of `drawn`."""
+    return " and ".join(f"{n} turn(s) under {how}" for how, n in found.items())
 
 
 def of_a_side(totals: dict) -> dict:
@@ -220,5 +274,5 @@ def _run(name: str, args, body) -> int:
 
 
 __all__ = ["DAYS", "ENOUGH", "GO_BACK", "LEARNED", "NO", "OK", "PROCEDURE", "Refused", "SERVING", "UNREADABLE", "_when",
-           "associations", "between_episodes", "by_settings", "cannot_open", "counted", "day", "edges", "gate", "level_with_another", "not_all", "of_a_side", "one_level",
-           "run", "told", "turns", "used_by_the_record"]
+           "associations", "between_episodes", "by_settings", "cannot_open", "counted", "day", "drawn", "edges", "gate", "level_with_another", "not_all", "of_a_side", "of_the_claims",
+           "one_level", "run", "told", "turns", "used_by_the_record", "ways"]

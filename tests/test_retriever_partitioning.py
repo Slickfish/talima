@@ -27,7 +27,7 @@ def _add_grounded(store, n: int, term: str = "alpha") -> None:
     for i in range(n):
         store.add(
             subject=f"{term}_fact_{i}", relation="is_a", object=f"thing_{i}",
-            weight=0.6, tier=2, granularity=Granularity.TOPIC, source="extraction",
+            weight=0.6, tier=2, granularity=Granularity.TOPIC, source="wikidata",
         )
 
 

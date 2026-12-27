@@ -17,9 +17,11 @@ recognised by its 2xx and must record nothing.
 
 Which routes need the model-derived body, and why (the operator asked for
 this named rather than assumed): /kb/seed/conceptnet, /kb/seed/wikidata,
-/kb/assert/confirm, /search/execute and W9's /commit publish no template because nothing
-PULLS them (a commitment is the person's own note, typed where they choose) — seeds are UI controls, the assertion offer and the search
-proposal arrive on the SSE stream naming only the endpoint. /kb/seed/offline
+/search/execute and W9's /commit publish no template because nothing
+PULLS them (a commitment is the person's own note, typed where they choose) — seeds are UI controls, and the search
+proposal arrives on the SSE stream naming only the endpoint. /kb/assert/confirm's template is on /kb/assert/shape,
+which says what it would keep (CM-3). CM-6's /kb/outside/find, /statements and /keep take a word, the match
+picked and the numbers ticked, which only the person at the page can say. /kb/seed/offline
 and /kb/trails/backfill/confirm take `confirmed` as a query parameter and
 need no body. No route's body is written by hand here.
 
@@ -136,6 +138,9 @@ def _published_templates(client, lineage_id) -> dict[str, dict]:
                 templates[block["endpoint"]] = dict(block["body"])
     view = client.get(f"/lineage/{lineage_id}", headers=H).json()
     templates[view["confirm_outcome"]["endpoint"]] = dict(view["confirm_outcome"]["body"])
+    # CM-3 — a statement is a sentence or three parts, which the model alone cannot say; what would be kept says how to keep it.
+    shown = client.post("/kb/assert/shape", headers=H, json={"sentence": "The mast is at grid twelve."}).json()
+    templates[shown["confirm"]["endpoint"]] = dict(shown["confirm"]["body"])
     return templates
 
 
@@ -192,8 +197,8 @@ def test_every_gated_route_records_its_law3_refusal_or_accepts_false_as_an_act(r
     # The routes whose bodies had to come from the model, named — see the
     # module docstring for why each publishes no template.
     assert {p for p, v in outcomes.items() if v[1] == "model"} == {
-        "/kb/seed/conceptnet", "/kb/seed/wikidata", "/kb/assert/confirm",
-        "/search/execute", "/commit"}
+        "/kb/seed/conceptnet", "/kb/seed/wikidata", "/search/execute", "/commit",
+        "/kb/outside/find", "/kb/outside/statements", "/kb/outside/keep"}
 
 
 def _probe_all(client, svc, lid) -> dict[str, tuple[int, dict, list]]:

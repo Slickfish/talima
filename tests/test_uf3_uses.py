@@ -252,6 +252,7 @@ def test_d4_an_edge_that_compaction_makes_carries_no_use():
 
 # ---------------------------------------------------------------- D6 and D7, on the real app
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_d5_and_d6_the_status_says_since_when_it_counts_and_a_freeze_keeps_none(tmp_path, monkeypatch):
     def counting(live):
         return live.client.get("/kairos/status", headers=live.bearer).json()["counting"]
@@ -281,6 +282,7 @@ def test_d5_and_d6_the_status_says_since_when_it_counts_and_a_freeze_keeps_none(
         assert counting(live)["since"] == said["since"] and counting(live)["pairs_used"] == said["pairs_used"], "kept through a restart"
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_d7_a_row_that_is_retrieved_is_not_used_by_that(tmp_path, monkeypatch):
     """B-18: the search finds `training` by `train`, so the row comes back turn after turn, and crosses its own edge."""
     monkeypatch.setenv("NEXUS_LEARNING", "live")
@@ -296,6 +298,7 @@ def test_d7_a_row_that_is_retrieved_is_not_used_by_that(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- S3, the rig's days
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_s3_the_rigs_days_are_the_ones_registered_before_the_fix(tmp_path, monkeypatch):
     model, seen = uf_rig.Model(), {}
 
@@ -321,6 +324,7 @@ def test_s3_the_rigs_days_are_the_ones_registered_before_the_fix(tmp_path, monke
     assert len(two) > 5 and all(seen["product"][pair][0] >= n for pair, n in two.items()), "every use the record tells of is counted"
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_witness_a_gate_that_counts_crossings_is_named_by_the_rigs_table(tmp_path, monkeypatch):
     from backend.memory import neocortex
     monkeypatch.setattr(neocortex, "clears", lambda edge, uses, episodes: edge.fire_count >= uses and edge.recurrence_count >= episodes)
@@ -443,6 +447,7 @@ MAY_MOVE_IT = {
     ("backend/memory/graph_store.py", "_migrate", "quoted"): (4, "an older table's new columns, at 0 (`test_d4…older_table`)"),
     ("backend/memory/graph_store.py", "_migrate", "set"): (1, "the statement that adds them"),
     ("backend/intercept/protocols.py", "_facts", "handed"): (1, "no edge: the tool uses of an application's answer, under the same word"),
+    ("backend/kb/assertion.py", "_PLAIN_VERBS", "quoted"): (1, "no edge: the verb of a statement, as in \"NEXUS uses Ollama\" (CM-3)"),
 }
 
 
@@ -645,6 +650,7 @@ def test_witness_what_else_moves_them_is_seen_by_what_it_leaves(tmp_path, monkey
 
 # ---------------------------------------------------------------- C-48
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("claims, hours", [(40, 0), (100, 6)], ids=["of one age", "six hours apart"])
 def test_c48_a_search_takes_the_oldest_of_the_level_ones_and_a_live_cycle_moves_which_those_are(tmp_path, monkeypatch, claims, hours):
     """CE's rig: more claims of one weight than there are places, a question a day that matches them all, and the cycle's

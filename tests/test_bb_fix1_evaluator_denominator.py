@@ -92,7 +92,7 @@ def test_no_denominator_is_not_computed_and_a_denominator_still_divides(tmp_path
     assert context_precision_score([], {"python"}) is None
     store = TripleStore(tmp_path / "kb.db")
     store.add(subject="python", relation="is_a", object="language", weight=0.9, tier=1,
-              granularity=Granularity.TOPIC, source="t")
+              granularity=Granularity.TOPIC, source="wikidata")
     hits = TripleRetriever(store).retrieve("python language")
     assert hits
     assert faithfulness_score("python is a programming language", hits) == 1.0

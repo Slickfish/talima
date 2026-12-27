@@ -314,7 +314,7 @@ def test_r6_mcp_a_failed_record_is_a_named_failure_and_a_counted_gap(tmp_path, m
     assert (counted[cov.RECORD_FAILED], counted[cov.RECORDED]) == (1, 0), counted
     assert rt.services.lineage.recent(limit=5) == []
     assert call("nexus_status")["handles_open"] == 1, "the retrieval stays open"
-    assert "could not write" in counted["sentence"] and MCP_CONTRACT_VERSION == 6   # W9: 3 -> 4; W10b: 4 -> 5; UI-0: 5 -> 6
+    assert "could not write" in counted["sentence"] and MCP_CONTRACT_VERSION == 7   # W9: 3 -> 4; W10b: 4 -> 5; UI-0: 5 -> 6; CM-6: 6 -> 7
     # the same retrieval records on a second attempt, once the recorder works
     monkeypatch.setattr(rt.services.lineage, "record_turn", real)
     rec = call("nexus_record", retrieval_id=retrieved["retrieval_id"], answer="Python is a programming language.")

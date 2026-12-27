@@ -32,7 +32,7 @@ from backend.loop.reference_gateway import WEB_HEADER
 from backend.memory.capture_settings import KEEP_SETTING
 from backend.memory.lineage import IDENTITY_MECHANISMS, INTERCEPTED, MCP_BLOCK
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2                    # 2: `record_scope` and `identity_mechanism` null on a disposed record (CM-0)
 
 #: The declaration a surface that names a person makes on its payload.
 PER_PERSON = {
@@ -208,7 +208,7 @@ def _question(row: dict, body: "bytes | None") -> "tuple[str | None, str | None]
         return None, NO_BODY
     try:
         raw = zlib.decompress(body)
-    except zlib.error:
+    except (zlib.error, TypeError):
         return None, "not_verified"
     if row["record_scope"] == INTERCEPTED:
         if _sha(raw) != row["request_hash"]:
@@ -269,9 +269,10 @@ def view(lineage, rec) -> dict:
     """One record's kept request: the exact bytes, whether they are the ones it sealed, what they cover and their
     parts. Read-only, and made anew on every call."""
     out = {
-        "lineage_id": rec.lineage_id, "record_scope": rec.record_scope or "full_turn",
+        "lineage_id": rec.lineage_id, "record_scope": None if rec.disposed else rec.record_scope or "full_turn",
         "classification": rec.classification or NOT_DECLARED,
-        "accountable": rec.accountable_identity, "identity_mechanism": rec.identity_mechanism or "asserted",
+        "accountable": rec.accountable_identity,
+        "identity_mechanism": None if rec.disposed else rec.identity_mechanism or "asserted",
         "request_hash": rec.request_hash, "question": None, "question_missing": None,
         "kept": False, "reason": None, "detail": None,
         "verified": None, "why": "", "complete": None, "leaves_out": [],
@@ -295,7 +296,7 @@ def view(lineage, rec) -> dict:
         out["leaves_out"] = [ADDED_LEAVES_OUT]
     try:
         raw = zlib.decompress(kept["body"])
-    except zlib.error:
+    except (zlib.error, TypeError):
         return {**out, "verified": False, "why": "the kept copy cannot be read: it does not decompress"}
     out.update(bytes=len(raw), verified=_sha(raw) == rec.request_hash)
     if out["verified"]:

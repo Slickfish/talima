@@ -52,11 +52,11 @@ def _seed_pair(store: TripleStore, *, subject_a, subject_b, weight_a, weight_b):
     near-duplicates."""
     store.add(
         subject=subject_a, relation="is_a", object="programming_language",
-        weight=weight_a, tier=2, granularity=Granularity.TOPIC, source="t",
+        weight=weight_a, tier=2, granularity=Granularity.TOPIC, source="extraction",
     )
     store.add(
         subject=subject_b, relation="is_a", object="programming_language",
-        weight=weight_b, tier=2, granularity=Granularity.TOPIC, source="t",
+        weight=weight_b, tier=2, granularity=Granularity.TOPIC, source="extraction",
     )
 
 
@@ -117,7 +117,7 @@ def test_scan_respects_max_candidates_per_cycle(tmp_path: Path):
     for i in range(n):
         store.add(
             subject=f"concept_{i}", relation="is_a", object="thing",
-            weight=0.5, tier=2, granularity=Granularity.TOPIC, source="t",
+            weight=0.5, tier=2, granularity=Granularity.TOPIC, source="extraction",
         )
         surfaces.append(f"concept_{i} is_a thing")
     matches = {s: [{"score": 0.95, "doc": surfaces[(i + 1) % n]}]
@@ -159,11 +159,11 @@ def app_services(tmp_path: Path):
     # Seed a dedup candidate manually so endpoint tests don't need a vector run
     services.store.add(
         subject="kept", relation="is_a", object="thing",
-        weight=0.9, tier=2, granularity=Granularity.TOPIC, source="t",
+        weight=0.9, tier=2, granularity=Granularity.TOPIC, source="extraction",
     )
     services.store.add(
         subject="loser", relation="is_a", object="thing",
-        weight=0.1, tier=2, granularity=Granularity.TOPIC, source="t",
+        weight=0.1, tier=2, granularity=Granularity.TOPIC, source="extraction",
     )
     a = services.store.get_relevant(top_k=10)
     a_dict = next(t for t in a if t["subject"] == "kept")

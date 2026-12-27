@@ -114,11 +114,8 @@ which is the class of defect this whole packet exists to end.
 """
 from __future__ import annotations
 
-import socket
 import sqlite3
 import tempfile
-import threading
-import time
 from pathlib import Path
 
 import httpx
@@ -126,6 +123,7 @@ import pytest
 
 from backend.kb.granularity import Granularity
 from backend.server import create_app, create_services
+from tests._served import Served
 
 TOKEN = "stream-truncation-token"
 
@@ -140,12 +138,6 @@ class _Answering:
     async def health(self): return False
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def _turn(monkeypatch, tmp_path, *, break_post_token: bool):
     """Run one real turn over a real socket. Returns (frames, lineage_rows).
 
@@ -154,7 +146,6 @@ def _turn(monkeypatch, tmp_path, *, break_post_token: bool):
     so it would report zero frames for both arms and prove nothing. The
     truncation is a property of the wire.
     """
-    import uvicorn
     monkeypatch.setenv("NEXUS_API_TOKEN", TOKEN)
     svc = create_services(
         kb_db_path=tmp_path / "kb.db", chroma_dir=tmp_path / "chroma",
@@ -175,22 +166,14 @@ def _turn(monkeypatch, tmp_path, *, break_post_token: bool):
             raise sqlite3.OperationalError("database is locked")
         svc.evaluator.evaluate = _locked
 
-    port = _free_port()
-    server = uvicorn.Server(uvicorn.Config(
-        create_app(svc), host="127.0.0.1", port=port, log_level="critical"))
-    threading.Thread(target=server.run, daemon=True).start()
-    for _ in range(200):
-        if server.started:
-            break
-        time.sleep(0.05)
-    assert server.started, "the test server never came up"
+    server = Served(create_app(svc), log_level="critical")
 
     events: list[str] = []
     status = None
     try:
         with httpx.Client(timeout=30) as client:
             with client.stream(
-                "POST", f"http://127.0.0.1:{port}/chat",
+                "POST", f"{server.url}/chat",
                 json={"message": "what was the QTc change at 600mg?"},
                 headers={"Authorization": f"Bearer {TOKEN}"},
             ) as r:
@@ -206,7 +189,7 @@ def _turn(monkeypatch, tmp_path, *, break_post_token: bool):
         # The truncation itself. Recorded, not raised: it is the symptom.
         pass
     finally:
-        server.should_exit = True
+        server.stop()
 
     rows = svc.store.conn.execute(
         "SELECT COUNT(*) n FROM lineage_records").fetchone()["n"]

@@ -25,7 +25,7 @@ def store(tmp_path: Path):
 
 def _seed(store, subject, *, weight=0.6, tier=2, relation="is_a", obj="thing"):
     store.add(subject=subject, relation=relation, object=obj,
-              weight=weight, tier=tier, granularity=Granularity.TOPIC, source="t")
+              weight=weight, tier=tier, granularity=Granularity.TOPIC, source="extraction")
 
 
 def test_generic_term_cannot_saturate_pool(store):

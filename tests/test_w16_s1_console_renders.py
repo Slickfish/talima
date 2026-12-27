@@ -30,14 +30,13 @@ WHAT IS NOT HELD
 from __future__ import annotations
 
 import html.parser
-import socket
 import sys
-import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from tests._served import Served
 from tests._tracked import REPO, tracked_frontends
 
 TOKEN = "w16-s1-console-token"
@@ -115,32 +114,6 @@ def title_of(text: str) -> "str | None":
     parser = _Title()
     parser.feed(text)
     return parser.title
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class Served:
-    """An ASGI app served by uvicorn on a free loopback port, in a thread, until `stop`."""
-
-    def __init__(self, app):
-        import uvicorn
-        self.port = _free_port()
-        self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-        self.thread.start()
-        deadline = time.monotonic() + 30
-        while not self.server.started and time.monotonic() < deadline and self.thread.is_alive():
-            time.sleep(0.05)
-        assert self.server.started, "the test server never came up"
-        self.url = f"http://127.0.0.1:{self.port}"
-
-    def stop(self):
-        self.server.should_exit = True
-        self.thread.join(timeout=30)
 
 
 def policies_of(response) -> list:

@@ -263,6 +263,7 @@ def test_a_repeat_admission_in_the_same_unit_is_a_no_op(tmp_path, monkeypatch):
 # acceptance 3 — byte-identical without attribution
 # ---------------------------------------------------------------------------
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_the_request_hash_of_every_fixture_turn_equals_the_pre_change_capture(tmp_path, monkeypatch):
     """The prompt did not change. `tests/_p1_request_hashes.json` was
     captured on the tree BEFORE Phase 1 (85c0b54) by the same fixture;

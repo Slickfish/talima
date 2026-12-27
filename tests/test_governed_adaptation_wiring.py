@@ -109,6 +109,7 @@ def test_a_recalibration_moves_effective_weight_and_not_the_record(tmp_path, rec
     assert services.store.get_by_id(bid).weight == pytest.approx(before_stored)
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_recalibration_changes_retrieval_order(tmp_path, recalibration_on):
     """S.0.8 named this as the interaction that matters: a governance record
     nothing ranks by is a record of a decision that had no effect.

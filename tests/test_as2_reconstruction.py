@@ -39,6 +39,9 @@ from backend.kb import tiered_store as TS
 from tests._tracked import tracked_backend
 from tests.fixtures.ce_rig import CERig
 
+# CM-2 — what is reconstructed is the counter of claims that turns cited, and this rig's are the model's own.
+pytestmark = pytest.mark.memory_as_of("1.4.0")
+
 ROOT = Path(__file__).resolve().parent.parent
 LIVE_A, FROZEN, LIVE_B = 30, 10, 10
 
@@ -206,12 +209,13 @@ def test_t2c_a_planted_second_caller_not_driven_by_the_cited_set_is_named():
 def projection_inputs() -> dict[str, set[str]]:
     """The names each projection function reads: attributes of its triple
     argument (`self` / `triple`), its parameters, and the functions it calls.
-    Derived from the source of `Triple.current_weight` and
-    `effective_prominence`, so a new input fails the pin."""
+    Derived from the source of `Triple.current_weight` and `effective_prominence`,
+    and of the two functions they hand their arithmetic to since CM-1
+    (`weight_now`, `standing`), so a new input fails the pin."""
     tree = ast.parse(Path(TS.__file__).read_text(encoding="utf-8"))
     out: dict[str, set[str]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name in ("current_weight", "effective_prominence"):
+        if isinstance(node, ast.FunctionDef) and node.name in ("current_weight", "weight_now", "effective_prominence", "standing"):
             params = {a.arg for a in node.args.args}
             attrs = {f"{n.value.id}.{n.attr}" for n in ast.walk(node)
                      if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id in ("self", "triple")}
@@ -232,6 +236,13 @@ PROJECTION_INPUTS = {
         "self.source":                "immutable: part of the row key",
         "time.time":                  "the wall clock",
         "decay_rate_for_source":      "a constant per evidence class, env-overridable at call time; versioned by code, not by the store",
+        "weight_now":                 "the fading itself, below: it was written here until CM-1",
+    },
+    "weight_now": {
+        "weight":                     "what the row's weight column holds",
+        "last_fired":                 "what the row's last_fired column holds",
+        "a_day":                      "what decay_rate_for_source gave",
+        "now":                        "as handed to current_weight",
         "max":                        "builtin",
     },
     "effective_prominence": {
@@ -241,6 +252,12 @@ PROJECTION_INPUTS = {
         "triple.current_weight":      "the projection above",
         "triple.source":              "immutable: part of the row key",
         "arrival_scale":              "a constant per evidence class, env-overridable at call time",
+        "standing":                   "the product and clamp, below: they were written here until CM-1",
+    },
+    "standing": {
+        "worth":                      "what current_weight gave",
+        "scale":                      "what arrival_scale gave",
+        "adjustment":                 "as handed to effective_prominence",
         "min":                        "builtin",
         "max":                        "builtin",
     },
@@ -254,9 +271,9 @@ def test_t3_the_projections_inputs_are_the_answered_for_list():
     assert set(got) == set(PROJECTION_INPUTS)
     for fn, inputs in got.items():
         assert inputs == set(PROJECTION_INPUTS[fn]), (fn, inputs ^ set(PROJECTION_INPUTS[fn]))
-    assert "self.fire_count" not in got["current_weight"] and "triple.fire_count" not in got["effective_prominence"], \
+    assert not {name for inputs in got.values() for name in inputs if "fire_count" in name}, \
         "the projection does not read fire_count at all"
-    assert "self.tier" not in got["current_weight"] and "triple.tier" not in got["effective_prominence"], \
+    assert not {name for inputs in got.values() for name in inputs if "tier" in name}, \
         "tier is not an input of prominence (it orders retrieval, by rebalance's band)"
     for name in NOT_TIMED:
         assert "NOT TIMED" in PROJECTION_INPUTS["current_weight"][name] or "WALL TIME" in PROJECTION_INPUTS["current_weight"][name]

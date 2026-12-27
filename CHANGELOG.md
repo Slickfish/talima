@@ -1,5 +1,101 @@
 # CHANGELOG
 
+## 1.5.0
+
+- **A question is answered from what you or an outside source stated, or you confirmed.** NEXUS reads claims out of its own
+  answers and keeps them. Until now it gave them back to later questions as if somebody had said them. The default of
+  `NEXUS_SELF_EXTRACTION_RENDER` is `omit` now, on a new install and an upgraded one: such a claim is given no place until
+  you have confirmed it. **On an upgraded store answers draw on fewer sources, or on none**, because most of what an instance
+  holds is what it read out of its own answers. Nothing is deleted. Where everything found was left out, Ask and Traces say
+  so and how many, which an empty memory does not. An association whose prominence is 0.00 is given no place either, and the
+  words of questions asked before come under the associations' share, a fifth of the places for the two together. The three
+  lines that put 1.4.0's answers back: `NEXUS_SELF_EXTRACTION_RENDER=claim`, `NEXUS_ASSOCIATIONS_AT_ZERO=show`,
+  `NEXUS_ASKED_WORDS=uncapped`.
+- **A row that will not be shown takes no place in the search.** With `NEXUS_SELF_EXTRACTION_RENDER=omit` or a floor
+  set, the rows a setting leaves out were taken out after the search had been cut to its places, so a hundred of the
+  model's own earlier answers hid the one thing a person had stated about the same word. They are left out before the
+  cut now, by the question's words, by the semantic index and by a relation trail. The places are then dealt by turns
+  among the words of the question, each word's best rows first, so a word that few stated facts hold is not crowded out
+  by one that many do, and of eighty facts about one subject the newest are given and not the oldest. An answer of the
+  model's own that nobody confirmed has no turn, however much it repeats the question. The record's `withheld` counts
+  every row that holds one of the words searched by, and says so (`withheld_of`), but for a claim marked above the
+  level that the turn carried with its sources, which it then names (`withheld_up_to`); it is null where the question holds none.
+- **A person can state a fact in plain words.** Ask has a form, "State a fact": who or what, what about it, and the
+  rest. It shows the row that will be kept, or which rule refuses it, before anything is kept. The offer under an answer
+  notices more sentences than those built on "is" ("runs on", "uses", "lives in", "stores", "takes", "has been" and the
+  relations extraction is offered), and opens the form with what it read of them: a guess, for you to look at. Sentences
+  built on "is" are offered with their row, as before. A number that begins with a point keeps it: ".5 mg" was kept as
+  "5 mg". Where a sentence says two things the first alone is suggested, and nothing is rewritten unless you take it. No model is
+  asked, the rules of the ingest gate are the same, and nothing is kept until you say so.
+- **A review says what it judges.** "Was this answer right?" is about the answer as a whole, and moves and labels no
+  claim. "Are the claims it used right?" lists each claim the answer used, in words, with its own "This is right" and
+  "This is wrong": that is what NEXUS learns from. Until now one word stood for both, so an answer that was wrong beside
+  a claim that was true could not be told as that. Both stand beside a record on Traces and, now, under each answer in
+  Ask, and an answer that used no claim can be judged too. The act is the one there was (`POST /outcome/confirm`, with
+  `about: "answer"` for the first); every review made before says what it said, and its hash is what it was.
+  `scripts/cl_label_count.py` counts the claims' labels, and the verdicts on answers on a line of their own. The record
+  search is contract version 4 (`review.about`).
+- **Search the web with your own words, and keep a fact from a page.** Beside Ask, **Search the web** shows the words that
+  will leave, lets you change them, and sends them once you press the button: one press is one search. What came back is
+  listed under the answer, with what the reference gateway kept from the model and why; a search that brought nothing
+  says why, and that nothing was sent only where nothing was. **Keep a fact from this** opens empty boxes: the fact is yours, and the page's address
+  is kept beside it. It needs a search engine of your own, which one command starts: `docs/SEARCH_SETUP.md`, and the page
+  `/search-setup` says whether one answers. **Until now the compose file's `search` profile never gave NEXUS a result**: the
+  engine's shipped settings refuse JSON, which is how NEXUS asks.
+- **Bring in facts from Wikidata, and tick the ones to keep.** A word with several meanings asks which. Each statement is
+  shown as the row it would be, with those the ingest gate refuses and those already held; nothing is ticked for you. A
+  record and a claim's provenance say where such a claim came from, and when it was last brought in (`brought_in`; a new
+  table, `claim_origins`). `POST /kb/seed/wikidata` no longer guesses which item a word means: it stores where exactly one
+  of the fifty items that Wikidata names first bears the word, as a name or another name of it, and otherwise stores nothing
+  and names what it found. ConceptNet is
+  not offered in the console: whether its public service still answers could not be established. `GET /actions` lists the
+  requests that are on no record, thirty-six gated reads in all.
+- **A fact that is held and archived is no longer said to be kept.** Stating one again, or bringing it in again, leaves it
+  archived and given to no question, and the answer and the page say so (`archived` on a belief of `/kb/assert/confirm`,
+  and of MCP's `nexus_assert_confirm`, which no longer count it in `stored`; among the `refusals` of the seed routes, which
+  no longer count it in `seeded`). Where it is marked above the level the request carries, that is not told, and the answer
+  reads as for one that is not archived. MCP's contract is version 7 for it.
+- **The older seed routes say when an answer was none.** A page, an empty answer or an error that Wikidata sends as an answer
+  is a warning for that word, and the words before and after it are seeded and counted. Until now the first two were an HTTP
+  500, and the last read as no match.
+- **A confirmed search waits ten minutes for its turn, and no longer.** The leave that `POST /search/confirm` gives had no
+  end. With `with_search` it is for a turn that names the words in `search`, and a question that only asks them does not
+  spend it: the console asks for it so. No word of a search is in a log line, in what `/search/execute` says went wrong, or
+  in an action's address: a ConceptNet request's row held its word there until now.
+- **The reference gateway is on by default** (`NEXUS_REFERENCE_GATEWAY`; `off` is the rollback, and any other value is on).
+  Each search result is judged before the model is given it, and what is given says which site it is from; the previous
+  console's search, which `POST /search/execute` answers, hands out what the gateway admits. **An `.env` copied from an
+  earlier release's example holds the line `NEXUS_REFERENCE_GATEWAY=off`, and such an instance stays off after the upgrade: take
+  the line out to have it on.** It reduces and does not make safe: whoever knows its rule got 10 of 12 planted instructions past it, most with one polite word, and it
+  withholds harmless results that open with one of its words (20 of 20 in the test set). Under it a source of stored facts
+  that no policy names is refused.
+- **Not seen against the real services**: they could not be reached from where this was built. `python
+  scripts/outside_check.py` asks your search engine, Wikidata and ConceptNet from your own computer, each after a yes.
+- **A trial policy is told as one, and is not left switched on.** `scripts/acceptance_governed_adaptation.py` installs a
+  policy that lets claims move, to prove that one can be. It says at its end that this policy is in force, what it permits
+  and what was there before, also where the instance has stopped answering, and puts that back where you type yes, then or
+  later (`--put-back`), unless somebody installed another meanwhile. `/cortex/stats` and
+  `GET /governance/envelope` name the policy in force and say when it is a trial's, and `scripts/unfreeze_decision.py`
+  says what it permits and how many claims it has moved.
+- **The semantic channel takes equal rows in one order on every machine** (off as shipped: `NEXUS_SEMANTIC_SLOTS=0`). Two
+  statements that are equally like the question were taken in the order of a float's last bits, which are the processor's
+  and numpy's word, so another machine could be given another of them. Now it goes by likeness to six decimals, then by
+  the claim's id.
+- **Traces says when no answer came.** Before 1.3.0 an error of Ollama's was taken for the answer. Such a record now
+  says that no answer came and which error it was: the error's text is made again from its status and the model's
+  name, and your browser checks that it has the hash the record holds, and tells nothing of it where it has not. (A
+  browser that can work out no hash says that it goes by the instance's word.) It waits for no review.
+- **The review queue.** A question about a claim that somebody answered while its card waited is not put again in Ask,
+  and a record whose claims the store no longer holds does not wait for a review that would be refused.
+- **What a disposed record no longer says is not said for it**: `record_scope`, `identity_mechanism`, an answer's
+  `hash_of`, and the `identity_label` of its row in a claim's recall are `null` there, where they read as an ordinary
+  turn's, and it is in no list narrowed to one `record_scope`. The record search, the request view, the answer view
+  and the recall are at contract versions 3, 2, 2 and 4.
+- **langgraph, langgraph-sdk and langsmith are pinned together.** An older environment is brought level by `pip
+  install -r requirements.txt`; until now it kept releases that require orjson, and the test suite refused them.
+- **Every page has NEXUS's icon**, at `/favicon.ico`.
+- **The llama-index wrapper is gone.** Nothing called it.
+
 ## 1.4.0
 
 - **README describes the code beside it.** Its status still said version 1.0.0, because a test held that whole section

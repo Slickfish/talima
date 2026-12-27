@@ -415,7 +415,7 @@ def _plant_a_claim_after_the_dump(hosted, monkeypatch, *, outside_the_snapshot: 
         writer = TripleStore(StoreTarget.postgres(hosted["su"]))
         try:
             writer.add(subject="callisto", relation="orbits", object="jupiter", weight=0.6, tier=1,
-                       granularity=Granularity.TOPIC, source="asserted")
+                       granularity=Granularity.TOPIC, source="human_assertion")
         finally:
             writer.close()
         if not outside_the_snapshot:

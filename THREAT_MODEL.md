@@ -13,8 +13,11 @@ Studio) or an API model (OpenAI-compatible or Anthropic), in which case the
 prompt, with the claims put into it, and the API key leave the machine for
 that API; embeddings go to the same backend or to `NEXUS_EMBED_URL`. Every
 outbound request it makes for a person is recorded before it leaves: the
-seeds from Wikidata and ConceptNet and the web search through SearXNG
-(`SEARXNG_URL`), each confirmed (Law 3). One more outbound path is off by
+look-ups in Wikidata, the seeds from Wikidata and ConceptNet and the web
+search through SearXNG (`SEARXNG_URL`), each confirmed (Law 3). The look for
+a search engine is recorded too and asks for no confirmation: it names no
+words and goes only to this machine or its own network. A search's words
+reach the public engines that SearXNG asks. One more outbound path is off by
 default: anchoring to an RFC 3161 authority. Signing the seed and search
 requests under RFC 9421 (also off by default) adds headers to them and opens
 no path of its own. Identity is
@@ -50,7 +53,7 @@ server over stdio, with the client's own model.
 user/browser ─(token, or an identity proxy in front)─ NEXUS API (127.0.0.1:8000 by default)
    NEXUS API ↔ the model: Ollama / LM Studio (local), or an API (prompt and key leave the machine)
              ↔ the store: SQLite on local disk, or Postgres (the hosted profile)
-             ↘ seed sources (Wikidata/ConceptNet) and SearXNG: confirmed, each request recorded first
+             ↘ Wikidata, ConceptNet and SearXNG: confirmed, each request recorded first
              ↘ an RFC 3161 authority (NEXUS_ANCHOR=rfc3161, off by default): each signed block's hash
 MCP client (Claude Desktop) ─stdio─ the bundle's NEXUS (no network listener)
 ```
@@ -135,7 +138,7 @@ table after the list follows it, row for row.
   returns store content (`/events/recent`, `/graph/snapshot`,
   `/memory/column`, `/curiosity/recent`, `/kb/index/pending`,
   `/kb/dedup/pending`, `/search/pending`, `/kb/trails`, `/cortex/stats`,
-  `/kairos/status`, `/chain/status`, `/outcome/questions`; W16, UF-1), thirty-five gated reads (A-2, W4, W6,
+  `/kairos/status`, `/chain/status`, `/outcome/questions`; W16, UF-1), thirty-six gated reads (A-2, W4, W6,
   W8's proof, W9's credential and commitment receipt, W10b's action receipt,
   W16's eleven and its key revocations, the learned components, UI-1's kept request
   and record search, UF-1's answer and open questions, and UF-2's ledger); every other GET (`/kb/stats` and `/state/summary`, which
@@ -370,7 +373,7 @@ around it. `docs/SECURITY_MAPPING.md` sets the same work beside the strategies o
 
 | Limitation | Status | What is built, or the answer | Its tests |
 |---|---|---|---|
-| Open reads in token mode | reduced | Every read that returns belief or store content needs the token or the console's session: thirty-five gated reads, listed in `SECURITY.md` and derived from the router, twelve of them the reads that return store content outside the evidence routes (W16 part 4b, UF-1), which the console reads with its session cookie. In proxy mode every path but `/health` and `/healthz` needs the proxy's identity | `tests/test_auth_coverage.py`, `tests/test_w16_store_content_reads.py` |
+| Open reads in token mode | reduced | Every read that returns belief or store content needs the token or the console's session: thirty-six gated reads, listed in `SECURITY.md` and derived from the router, twelve of them the reads that return store content outside the evidence routes (W16 part 4b, UF-1), which the console reads with its session cookie. In proxy mode every path but `/health` and `/healthz` needs the proxy's identity | `tests/test_auth_coverage.py`, `tests/test_w16_store_content_reads.py` |
 | No TLS of its own | reduced | The bind rule (W16 part 3b): in token mode a bind that is not loopback is refused at start on a host, stating the rule; the image's own scope is the one exception, behind Caddy or an identity proxy. Under the hosted profile the identity proxy terminates HTTPS; under the `stub`, `ollama` and `api` profiles Caddy serves it (`docs/DEPLOY.md`) | `tests/test_w16_bind_rule.py`, `tests/test_w16_s5_containers_still_bind.py` |
 | One shared operator token, no per-user identity | reduced | One narrower role, the optional read-only token (W16 part 4c), refused on every route that could change state. One owner a process under proxy mode | `tests/test_w16_read_token.py`, `tests/test_w16_s4_no_right_lost.py` |
 | No logins and no second factor of its own | declared | Proxy mode behind an identity provider that enforces multi-factor authentication. Built around it: an owner declared in token mode is refused at start (W16 part 7d), and the shipped hosted profile is held to proxy mode with an owner each | `tests/test_w16_mfa.py`, `tests/test_w4_hosted.py` |

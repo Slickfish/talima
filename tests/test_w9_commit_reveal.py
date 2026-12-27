@@ -128,4 +128,4 @@ def test_cr5_nexus_commit_refuses_unconfirmed_and_status_carries_the_identity(tm
     made = _call(srv, "nexus_commit", content=NOTE, confirmed=True)
     assert made["commitment"] == cm.commitment(bytes.fromhex(made["salt"]), NOTE).hex()
     status = _call(srv, "nexus_status")
-    assert status["contract_version"] == 6 and status["identity"]["keys"], status["identity"]   # W10b: 5; UI-0: 6
+    assert status["contract_version"] == 7 and status["identity"]["keys"], status["identity"]   # W10b: 5; UI-0: 6; CM-6: 7

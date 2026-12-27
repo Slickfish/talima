@@ -37,10 +37,7 @@ SKIPPED BY DEFAULT, DELIBERATELY
 from __future__ import annotations
 
 import os
-import socket
 import tempfile
-import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -52,6 +49,7 @@ pytest.importorskip(
 
 from backend.kb.granularity import Granularity          # noqa: E402
 from backend.server import create_app, create_services  # noqa: E402
+from tests._served import Served                       # noqa: E402
 
 TOKEN = "browser-provenance-token"
 ANSWER = "The QTc change at 600mg was 11.4ms."
@@ -80,15 +78,8 @@ class _Answering:
     async def health(self): return False
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 @pytest.fixture(scope="module")
 def live_server():
-    import uvicorn
     os.environ["NEXUS_API_TOKEN"] = TOKEN
     tmp = Path(tempfile.mkdtemp())
     svc = create_services(
@@ -99,17 +90,8 @@ def live_server():
                   relation="was", object="11.4ms", weight=0.8, tier=1,
                   granularity=Granularity.TOPIC, source="human_assertion")
 
-    port = _free_port()
-    server = uvicorn.Server(uvicorn.Config(
-        create_app(svc), host="127.0.0.1", port=port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True).start()
-    for _ in range(200):
-        if server.started:
-            break
-        time.sleep(0.05)
-    assert server.started, "the test server never came up"
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
+    with Served(create_app(svc)) as server:
+        yield server.url
 
 
 @pytest.fixture(scope="module")

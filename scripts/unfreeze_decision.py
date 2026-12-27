@@ -3,7 +3,8 @@
     python scripts/unfreeze_decision.py --db data/kb.db [--days 30] [--classification OFFICIAL]
 
 It says what learning is now, what consolidation would add and why, what the first live cycle writes, what the order of a
-search is left to, and the ledger of the last days of the record, which `unfreeze_after.py` holds the time after against.
+search is left to, the ledger of the last days of the record, which `unfreeze_after.py` holds the time after against, and the
+policy in force for what a review of an answer moves, with what it has moved.
 Then it answers: nothing here says not to, or DO NOT UNFREEZE with each reason. The procedure, and what each number means, is
 in docs/OPERATOR_RUNBOOK.md, "The unfreeze decision". It unfreezes nothing.
 
@@ -32,8 +33,8 @@ from scripts._console import force_utf8_stdio                                   
 from scripts._env import load_env                                                 # noqa: E402
 from scripts._readonly import is_url, open_read_only                              # noqa: E402
 from scripts._unfreeze import (DAYS, ENOUGH, NO, OK, PROCEDURE, UNREADABLE, Refused, _when, associations,  # noqa: E402
-                               between_episodes, by_settings, cannot_open, day, edges, gate, level_with_another, not_all, one_level, run, told, turns,
-                               used_by_the_record)
+                               between_episodes, by_settings, cannot_open, day, drawn, edges, gate, level_with_another, not_all, of_the_claims,
+                               one_level, policy, run, told, turns, used_by_the_record, ways)
 
 
 @contextlib.contextmanager
@@ -113,9 +114,18 @@ def _points(found: list, one: str) -> str:
     return "; ".join(f"{n} pair(s) at {a} {one}(s) over {b} episode(s)" for a, b, n in found) or "none"
 
 
+def _moved(moved: dict, acts: int) -> str:
+    if not acts:
+        return "it has moved nothing"
+    up, down = [by for by in moved.values() if by > 0], [-by for by in moved.values() if by < 0]
+    return (f"it has moved {len(moved)} claim(s) in {acts} act(s): {len(up)} up by {round(sum(up), 4):g}, {len(down)} down by {round(sum(down), 4):g}")
+
+
 def body(args) -> int:
     from backend import ledger
+    from backend.kb.recalibration import is_trial, permits
     from backend.store import as_database
+    from backend.kb.injection import RENDER_SETTING
     from backend.learning import LIVE, learning_declaration
     conn = as_database(open_read_only(args.db, url_ok=True))
     view = one_level(conn, args.classification, hosted=is_url(args.db))
@@ -123,7 +133,8 @@ def body(args) -> int:
         need, apart = gate()
         now, seen, graph, used, level = learning_declaration(), turns(conn), edges(conn), used_by_the_record(conn), level_with_another(conn)
         since = None if seen["last"] is None else seen["last"] - args.days * 86400.0
-        said, clear = ledger.read(conn, view, since=since), would_add(conn) if is_url(args.db) else 0
+        said, clear, given = ledger.read(conn, view, since=since), would_add(conn) if is_url(args.db) else 0, drawn(conn, since, None)
+        in_force, installed, moved, acts = policy(conn)
     finally:
         conn.close()
     cycle = None if is_url(args.db) else first_live_cycle(args.db)
@@ -153,12 +164,17 @@ def body(args) -> int:
         print(f"   trails laid between relations: {cycle['trail_events']} event(s), of {cycle['trail_records']} turn(s) that the freeze held back")
         print(f"   pairs of the graph saved: {cycle['edges']}, and again after every turn")
     print("\n4. WHAT THE ORDER OF A SEARCH IS LEFT TO (C-48)")
-    print(f"   {level[0]} of {level[1]} live claims stand level with another in tier and stored weight, which is the order a search reads them in.")
+    claims, held = of_the_claims(level)
+    print(f"   {level[0]} of {claims} stand level with another in tier and {level[2]}, which is the order a search reads them in.{held}")
     print("   Among those the one written first is taken first. While learning is frozen a claim moves up only where an answer, a person or a seed")
     print("   run says it again. Once it is live every cycle sets the tiers by how far each claim has faded: one read out of an answer falls within days of its")
     print("   last use, one from an outside source within months, and a person's in most of a year. So younger claims come forward, and used ones stay")
     print(f"\n5. THE BASELINE: the last {args.days:g} day(s) of the record, at the level {view.level}. unfreeze_after.py holds the time after against it")
     print("\n".join(told("ALL", said)))
+    print("\n6. THE POLICY IN FORCE, for what a review of an answer moves. An unfreeze does not change it")
+    print(f"   {in_force['version']}" + (", the compiled default" if not installed else ", which is a trial's name: it stays in force until another is "
+          "installed, and\n   python scripts/acceptance_governed_adaptation.py --put-back puts back the one before it" if is_trial(in_force["version"]) else ""))
+    print(f"   it {permits(in_force)}; {_moved(moved, acts)}")
     why = []
     if now["state"] == LIVE:
         why.append("your settings say that learning is live already: there is nothing to decide. scripts/unfreeze_after.py says what it did")
@@ -167,6 +183,9 @@ def body(args) -> int:
     if not_all(seen, True, since, None):
         why.append(f"the baseline is not of frozen days alone: {not_all(seen, True, since, None)} are not marked frozen, so what learning does may be in it "
                    "already. Name fewer --days, or use it frozen for longer")
+    if len(given) > 1:
+        why.append(f"the baseline was not drawn from memory in one way: {ways(given)} ({RENDER_SETTING}; 1.5.0 changed its default). What "
+                   "was shown under one does not compare with what was shown under the other. Name fewer --days, or use it as it is for longer")
     if said["totals"]["records_judged"] < ENOUGH:
         why.append(f"there is nothing to compare with later: {said['totals']['records_judged']} record(s) of the window were shown a source whose use was "
                    f"judged, and {ENOUGH} are needed. Use it frozen a while longer, or name more --days")

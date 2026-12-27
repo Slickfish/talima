@@ -114,6 +114,7 @@ def test_g2b_the_chain_and_the_sealed_records_on_copies_of_the_stores_are_the_ba
         chain.close()
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_g3_the_ce_rigs_requests_are_the_bases_byte_for_byte(tmp_path):
     golden = json.loads((GOLDEN / "ce_rig_requests.json").read_text(encoding="utf-8"))
     rig = CERig(tmp_path / "rig", **golden["rig"])

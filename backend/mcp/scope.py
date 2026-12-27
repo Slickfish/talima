@@ -96,6 +96,15 @@ COVERAGE_INTERCEPTED = ("complete for every exchange that passed through the end
                         "is not visible; tools are recorded as requested and as reported, not as executed")
 
 
+def declaration_of(record) -> dict:
+    """One record's declaration, with every way it contradicts it. A disposed record's door went with the rest: none is
+    declared, and nothing was looked at."""
+    if record.disposed:
+        return {"record_scope": None, "violations": None,
+                "note": "the record was disposed of, and the door it came in by went with what it held"}
+    return {**declaration(record.record_scope), "violations": verify_scope(record)}
+
+
 def declaration(record_scope: str | None) -> dict:
     """The declaration a reader of `/lineage/{id}` or the resource gets."""
     scope = record_scope or FULL_TURN

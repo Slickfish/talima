@@ -328,9 +328,12 @@ curl localhost:8000/lineage/verify -H "Authorization: Bearer $NEXUS_API_TOKEN"
 
 ## 13. Seed the store (optional)
 
+The easy way is on the page where you ask: **Bring in facts** looks a word up in Wikidata, asks which meaning you mean, shows
+what Wikidata says of it, and keeps what you tick. The routes below store what they find without showing it first.
+
 Seeding fetches claims from ConceptNet or Wikidata and writes them, so it needs `"confirmed": true` (Law 3);
 without it the route refuses, says why, and records the refusal. A fetch that fails is a warning in the response,
-with nothing seeded. Each request a seed sends is a recorded action (W10b): its row is written before the request
+with nothing seeded for that word. Each request a seed sends is a recorded action (W10b): its row is written before the request
 leaves, and a request whose row cannot be written is not sent (the route answers `503 action_not_recorded`);
 `/cortex/stats` counts the actions and `docs/OPERATOR_RUNBOOK.md` says how to read one. Run here: the routes
 answered, the refusal without `confirmed` was returned and recorded, and both fetches failed because this sandbox's
@@ -343,6 +346,9 @@ curl -X POST localhost:8000/kb/seed/conceptnet -H "Authorization: Bearer $NEXUS_
 ```bash
 curl -X POST localhost:8000/kb/seed/wikidata -H "Authorization: Bearer $NEXUS_API_TOKEN" -H "Content-Type: application/json" -d '{"concepts":["software"],"confirmed":true}'
 ```
+
+The second stores nothing for a word that several items bear, and names them (`warnings`). **Bring in facts**, on the page where you
+ask, asks which one you mean.
 
 ## 14. Run the tests
 

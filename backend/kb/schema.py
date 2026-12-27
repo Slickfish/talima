@@ -1,4 +1,4 @@
-"""SQLite schema for the tiered triple store + LlamaIndex chunk metadata.
+"""SQLite schema for the tiered triple store.
 
 Tier semantics per arch §10.2:
   0 core | 1 active | 2 warm | 3 cold
@@ -29,7 +29,7 @@ from pathlib import Path
 # `backend/memory/record_schema.py`, so that a recorder with no memory engine opens a lineage store without
 # loading this module; the names here are the same objects.
 from backend.memory.record_schema import (ACTION_RECORDS_DDL, HELD_COMMITMENTS_DDL, RECORD_TOMBSTONES_DDL,
-                                          RECORDS_RAISED_DDL, SOURCE_MARKS_DDL, canonical_hash, raise_records,
+                                          CLAIM_ORIGINS_DDL, RECORDS_RAISED_DDL, SOURCE_MARKS_DDL, canonical_hash, raise_records,
                                           record_tombstone_body, record_tombstone_hash)
 from backend.store import Database, StoreTarget, as_database, connect as store_connect
 
@@ -378,6 +378,7 @@ def connect(db_path: "Path | str | StoreTarget" = DEFAULT_DB) -> Database:
     conn.executescript(SCHEMA_SQL)
     conn.executescript(ARCHIVAL_EVENTS_DDL)      # AL — additive, re-runnable
     conn.executescript(SOURCE_MARKS_DDL)         # UI-0 — additive, re-runnable
+    conn.executescript(CLAIM_ORIGINS_DDL)        # CM-6 — additive, re-runnable
     conn.executescript(TURN_LEVELS_DDL)          # UI-0 B4 — additive, re-runnable
     conn.executescript(RECORDS_RAISED_DDL)       # UI-0 B4 — additive, re-runnable
     migrate(conn)

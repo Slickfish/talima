@@ -25,6 +25,7 @@ import json
 import logging
 import os
 
+from backend.classification import NOT_DECLARED
 from backend.data_root import paths_under
 from backend.intercept import protocols
 from backend.intercept.config import ConfigRefused, INJECT_SETTING
@@ -82,6 +83,22 @@ def with_block(protocol: str, doc: dict, block: str) -> dict:
     return out
 
 
+def nothing_added(handle) -> str:
+    """Why no block was added: memory holds nothing on the question, or a setting left out all it holds (CM-2). The two are
+    not one: an operator who reads the first looks for what was never said."""
+    told = (handle.injection if handle is not None else None) or {}
+    left_out, up_to = told.get("withheld") or {}, told.get("withheld_up_to")
+    untold = "" if up_to is None else "; whether a claim " + (
+        "that carries a classification" if up_to == NOT_DECLARED else f"marked above {up_to}") + " was left out is not told"
+    said = [f"{n} {one if n == 1 else many}" for n, one, many in (
+        (left_out.get("unconfirmed", 0), "unconfirmed statement from an earlier answer", "unconfirmed statements from earlier answers"),
+        (left_out.get("at_zero", 0), "association worth 0.00", "associations worth 0.00"),
+        (left_out.get("under_floor", 0), "row under the floor", "rows under the floor")) if n]
+    if not said:
+        return "injection: retrieval found nothing; nothing was added" + untold
+    return "injection: nothing was added; what memory holds on this was left out: " + ", ".join(said) + untold
+
+
 class Injector:
     def __init__(self, config):
         # NEXUS's services over the interceptor's own root. The lock is this process's already (W2: one process may
@@ -118,17 +135,18 @@ class Injector:
                     handle = payload
             block = (handle.dynamic_block if handle is not None else "") or ""
             if not block.strip():
-                return body, None, [], None, "injection: retrieval found nothing; nothing was added"
+                return body, None, [], None, nothing_added(handle)
             forwarded = json.dumps(with_block(protocol, doc, OPEN + "\n" + block + "\n" + CLOSE), ensure_ascii=False,
                                    separators=(",", ":")).encode("utf-8")
             injected = [{"belief_id": rt.triple.id, "weight_at_injection": round(rt.score, 6),
                          "tier_at_injection": rt.triple.tier, "cited": False,
                          # UI-0 — the source's marking and grade as the model is given them, as on the console
                          **((handle.source_marks or {}).get(rt.triple.id) or {})} for rt in handle.hits]
-            left_out = (handle.injection or {}).get("associations_withheld")             # UI-0 B4, as on the console
             context = {"render": render_version(), "hash": context_hash(block),
                        "activation": [list(r) for r in handle.rendered_activation],
-                       **({"associations_withheld": left_out} if left_out else {})}
+                       # the settings in force and what they left out, as on the console (CM-2); an exchange has a forecast at no
+                       # level, so it does not say why this one has none
+                       **{key: said for key, said in (handle.injection or {}).items() if key != "forecast_withheld"}}
             return forwarded, context, injected, handle.concept_marking, (
                 f"injection: a retrieval block of {len(injected)} claim(s) was added to the request as a system "
                 "block; request_hash is the harness's bytes, the exchange row's is what was sent; `cited` is not "

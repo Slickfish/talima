@@ -40,3 +40,18 @@ def test_the_record_says_what_the_spec_registered():
 def test_the_rig_reproduces_the_record(monkeypatch):
     monkeypatch.delenv("NEXUS_API_TOKEN", raising=False)
     assert _rig().run() == association.MEASURED
+
+
+def test_the_record_does_not_depend_on_how_fast_the_host_is(monkeypatch):
+    """A signal does not cross an edge that fired within the last half second. On the host's own clock the rig's turns came
+    closer together than that, but for a host that was busy: there four more edges were traced, and the record did not hold."""
+    import time
+    monkeypatch.delenv("NEXUS_API_TOKEN", raising=False)
+    rig = _rig()
+    turn = rig.turn
+
+    def on_a_busy_host(client, question):
+        time.sleep(0.6)
+        return turn(client, question)
+    monkeypatch.setattr(rig, "turn", on_a_busy_host)
+    assert rig.figure_d() == association.MEASURED["d"]

@@ -18,10 +18,7 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import tempfile
-import threading
-import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -36,6 +33,7 @@ from backend.kb.granularity import Granularity          # noqa: E402
 from backend.learn import labels as ledger              # noqa: E402
 from backend.learn import questions                     # noqa: E402
 from backend.server import create_app, create_services  # noqa: E402
+from tests._served import Served                       # noqa: E402
 
 TOKEN = "browser-question-token"
 CLAIMS = (("amber anchor", "weekly inspection", 4), ("brisk bridge", "load testing", 3),
@@ -59,15 +57,8 @@ class _Answering:
     async def health(self): return False
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 @pytest.fixture(scope="module")
 def served():
-    import uvicorn
     saved = {name: os.environ.get(name) for name in ("NEXUS_API_TOKEN", questions.SETTING)}
     os.environ["NEXUS_API_TOKEN"] = TOKEN
     os.environ[questions.SETTING] = "on"
@@ -83,18 +74,11 @@ def served():
                                     response_text="an answer", prompt_prefix="p",
                                     injected=[{"belief_id": ids[subject], "weight_at_injection": 0.6,
                                                "tier_at_injection": 2, "cited": True}])
-    port = _free_port()
-    server = uvicorn.Server(uvicorn.Config(create_app(svc), host="127.0.0.1", port=port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True).start()
-    for _ in range(200):
-        if server.started:
-            break
-        time.sleep(0.05)
-    assert server.started, "the test server never came up"
+    server = Served(create_app(svc))
     try:
-        yield {"url": f"http://127.0.0.1:{port}", "svc": svc, "ids": ids}
+        yield {"url": server.url, "svc": svc, "ids": ids}
     finally:
-        server.should_exit = True
+        server.stop()
         for name, value in saved.items():
             if value is None:
                 os.environ.pop(name, None)

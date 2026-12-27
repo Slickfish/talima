@@ -4,7 +4,6 @@
   - retrieval returns >0 triples
   - granularity tagged (utterance/turn/session/topic)
   - triples persist across restart
-  - LlamaIndex chunks have source metadata
   - retrieval ranks by weight
   - Law 3: seeding refuses without explicit confirmation
 """
@@ -93,9 +92,9 @@ def test_retrieval_returns_triples(store):
 def test_retrieval_ranks_by_weight(store):
     # Insert two competing triples — same tier, different weights
     store.add(subject="alpha", relation="is_a", object="strong_match",
-              weight=0.95, tier=1, granularity=Granularity.TOPIC, source="t")
+              weight=0.95, tier=1, granularity=Granularity.TOPIC, source="wikidata")
     store.add(subject="alpha", relation="is_a", object="weak_match",
-              weight=0.10, tier=1, granularity=Granularity.TOPIC, source="t")
+              weight=0.10, tier=1, granularity=Granularity.TOPIC, source="wikidata")
     r = TripleRetriever(store)
     hits = r.retrieve("alpha")
     assert hits[0].triple.object == "strong_match", \
@@ -106,9 +105,9 @@ def test_retrieval_ranks_by_weight(store):
 def test_retrieval_prefers_lower_tier(store):
     # Tier 0 (core) must beat tier 2 even with lower weight
     store.add(subject="kafka", relation="is_a", object="core_answer",
-              weight=0.4, tier=0, granularity=Granularity.TOPIC, source="t")
+              weight=0.4, tier=0, granularity=Granularity.TOPIC, source="wikidata")
     store.add(subject="kafka", relation="is_a", object="warm_answer",
-              weight=0.9, tier=2, granularity=Granularity.TOPIC, source="t")
+              weight=0.9, tier=2, granularity=Granularity.TOPIC, source="wikidata")
     hits = TripleRetriever(store).retrieve("kafka")
     assert hits, "expected hits for 'kafka'"
     assert hits[0].triple.tier == 0
@@ -118,34 +117,6 @@ def test_retrieval_empty_when_no_match(store):
     seed_offline_fixture(store, confirmed=True)
     r = TripleRetriever(store)
     assert r.retrieve("zxqwertasdfgh") == []
-
-
-# ---------- LlamaIndex chunks have source metadata ----------
-
-def test_llama_index_chunks_carry_source_metadata(store):
-    pytest.importorskip("llama_index.core")
-    from backend.kb.llama_index_wrap import (
-        load_chunks, persist_chunks, split_with_metadata,
-    )
-    text = (
-        "NEXUS runs on a single RTX 3060 12GB. "
-        "It uses Ollama to host DeepSeek R1 14B. "
-        "The agentic loop is async and yields SSE events to the UI."
-    )
-    chunks = split_with_metadata(text, source="arch_doc",
-                                 extra_metadata={"section": "1"})
-    assert len(chunks) > 0
-    for c in chunks:
-        assert c.source == "arch_doc"
-        assert c.metadata["source"] == "arch_doc"
-        assert c.metadata.get("section") == "1"
-        assert c.granularity in Granularity.all()
-
-    # Persistence path
-    persist_chunks(store, chunks)
-    reloaded = load_chunks(store, source="arch_doc")
-    assert len(reloaded) == len(chunks)
-    assert reloaded[0].metadata["source"] == "arch_doc"
 
 
 # ---------- KB source registry ----------
@@ -213,7 +184,7 @@ def test_extract_terms_drops_stopwords():
 def test_current_weight_decays_without_mutating(store):
     tid = store.add(subject="aa", relation="r", object="bb",
                     weight=0.9, tier=2,
-                    granularity=Granularity.TOPIC, source="t")
+                    granularity=Granularity.TOPIC, source="extraction")
     t = store.all()[0]
     # Simulate 10 days elapsed
     decayed = t.current_weight(now=t.last_fired + 10 * 86400)

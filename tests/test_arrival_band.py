@@ -106,6 +106,7 @@ def _snapshot(store) -> dict:
 # Non-vacuity first — the fixture must actually pose the question
 # ---------------------------------------------------------------------------
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_the_fixture_really_contains_competing_classes(tmp_path):
     """Without this, every ordering assertion below could pass on a store
     where nothing competes, or where extraction simply happened to be weaker.
@@ -132,6 +133,7 @@ def test_the_fixture_really_contains_competing_classes(tmp_path):
 # FLIPPED BY Q.2 — was xfail(strict), failing `assert 3 < 0`:
 #   before  ['extraction', 'human_assertion', 'offline_fixture', 'wikidata']
 #   after   ['human_assertion', 'offline_fixture', 'wikidata', 'extraction']
+@pytest.mark.memory_as_of("1.4.0")
 def test_provenance_governs_arrival_prominence(tmp_path):
     """External evidence at a LOWER weight must not be out-ranked by a model's
     self-report at confidence 1.0.
@@ -208,6 +210,7 @@ def test_rebalance_is_still_idempotent(tmp_path):
 # because the scale is keyed on `source` and decomposition writes
 # `extraction`. No separate rule was needed, which is why the sentinel was
 # written before the change rather than after.
+@pytest.mark.memory_as_of("1.4.0")
 def test_a_decomposed_row_does_not_inherit_an_unearned_band(tmp_path):
     """The adjacent consumer, pinned before it can surprise anyone.
 
@@ -248,6 +251,7 @@ PRE_Q_ORDER = ["extraction", "human_assertion", "offline_fixture", "wikidata"]
 POST_Q_ORDER = ["human_assertion", "offline_fixture", "wikidata", "extraction"]
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_the_reducing_configuration_reproduces_the_measured_pre_q_ordering(
         tmp_path, monkeypatch):
     """ROLLBACK PROOF, and it is exact rather than approximate.
@@ -269,6 +273,7 @@ def test_the_reducing_configuration_reproduces_the_measured_pre_q_ordering(
         "the change has no exact rollback")
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_the_shipped_configuration_produces_the_intended_ordering(tmp_path):
     """The before/after in one assertion, on the retriever's own output."""
     store, _ids = _competing_store(tmp_path)

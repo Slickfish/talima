@@ -46,10 +46,10 @@ def add_competition(store: TripleStore, *, coactivations: int = 200,
             store.add(subject=a, relation="co_activated", object=b,
                       weight=0.95 - (n_coa % 10) * 0.01,
                       tier=0 if n_coa % 3 else 1,
-                      granularity=Granularity.TOPIC, source="consolidation")
+                      granularity=Granularity.TOPIC, source="hippocampus_consolidation")
             n_coa += 1
     for i in range(background):
         store.add(subject=f"finding {i}", relation="observed_in",
                   object=f"cohort {i % 12}", weight=0.7 - (i % 5) * 0.02,
-                  tier=2, granularity=Granularity.TOPIC, source="extraction")
+                  tier=2, granularity=Granularity.TOPIC, source="wikidata")        # stated: rows that may be given a place
     return {"co_activated": n_coa, "background": background}

@@ -96,6 +96,7 @@ def pin() -> dict:
     return json.loads(PIN.read_text(encoding="utf-8"))
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("state", STATES)
 def test_u1_the_eight_turns_give_the_base_capture(tmp_path, monkeypatch, state):
     """The literals were captured on the base by these functions, before any UI code; a pin of unchanged behaviour
@@ -115,6 +116,7 @@ def test_u2_the_console_is_served_as_on_the_base(tmp_path, monkeypatch):
     assert got == want
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_u1_witness_a_planted_system_line_moves_every_hash(tmp_path, monkeypatch):
     from backend.loop import agentic_loop
     monkeypatch.setattr(agentic_loop, "STABLE_SYSTEM_PREFIX",

@@ -804,7 +804,7 @@ def test_r6_lineage_route_carries_the_field_unversioned(tmp_path, monkeypatch):
 # R7 — recall, contract version 3 (2 when W4 wrote this; UI-0 binds the view to one level)
 # ---------------------------------------------------------------------------
 
-def test_r7_recall_rows_read_the_mechanism_at_contract_version_3(tmp_path, monkeypatch):
+def test_r7_recall_rows_read_the_mechanism_at_contract_version_4(tmp_path, monkeypatch):
     """R7. `GET /belief/{id}/recall` is contract version 3 and its per-person declaration says
     what each label means; a record written `proxy` gives a row labelled `proxy`, one written
     without gives `asserted` — the label reads the record (version 1 printed `asserted` on every
@@ -816,7 +816,7 @@ def test_r7_recall_rows_read_the_mechanism_at_contract_version_3(tmp_path, monke
                         granularity=Granularity.TOPIC, source="wikidata")
     empty = client.get(f"/belief/{bid}/recall", headers=H).json()
     print(f"\nR7 ({sys.platform}) route contract v{empty['contract_version']}; per_person {empty['per_person']}")
-    assert empty["contract_version"] == 3
+    assert empty["contract_version"] == 4
     decl = empty["per_person"]
     assert decl["declared"] is True and decl["field"] == "accountable"
     assert set(decl["labels"]) == {"asserted", "proxy"}
@@ -849,7 +849,7 @@ def test_r7_mcp_nexus_recall_is_the_same_contract(mcp_rt):
     route = TestClient(create_app(http)).get(f"/belief/{bid}/recall", headers=H).json()
     print(f"\nR7 ({sys.platform}) nexus_recall contract v{res['contract_version']}, route v{route['contract_version']}; "
           f"labels {[r['identity_label'] for r in res['records']]}")
-    assert res["contract_version"] == route["contract_version"] == 3
+    assert res["contract_version"] == route["contract_version"] == 4
     assert res["per_person"] == route["per_person"] and res["records"] == route["records"]
     assert [r["identity_label"] for r in res["records"]] == ["asserted"] and res["total"] == 1
 
@@ -860,8 +860,8 @@ def _section(text: str, start: str, end: str) -> str:
     return text[i:j if j != -1 else len(text)]
 
 
-def test_r7_the_documents_state_version_3_and_both_labels():
-    """R7. Where version 1 was stated, version 3 is: CLAUDE.md's advice-recall paragraph, the
+def test_r7_the_documents_state_version_4_and_both_labels():
+    """R7. Where version 1 was stated, version 4 is: CLAUDE.md's advice-recall paragraph, the
     integration reference's §4.3b (prose and example payload) in both its forms; each names
     `proxy` beside `asserted`, and none still says the label is always `asserted`. The ratchet's
     per-person classification of the route names both labels too.
@@ -875,14 +875,14 @@ def test_r7_the_documents_state_version_3_and_both_labels():
     html = (ROOT / "docs" / "INTEGRATION_REFERENCE.html").read_text(encoding="utf-8")
     html_recall = _section(html, '<span class="path">/belief/{belief_id}/recall</span>', '<div class="endpoint">')
     print(f"\nR7 ({sys.platform}) docs/CONTRACTS.md states version {m.group(1) if m else None}")
-    assert m and m.group(1) == "3"
+    assert m and m.group(1) == "4"
     advice = _section(claude, "**Advice recall", "**Classification and the just-culture line.**")
     culture = _section(claude, "**Classification and the just-culture line.**", "Two derived guards hold the line")
     assert "`proxy`" in culture and "`asserted`" in culture
     assert "contract version 1" not in advice
     for name, text in (("INTEGRATION_REFERENCE.md", md_recall), ("INTEGRATION_REFERENCE.html", html_recall)):
-        assert "contract_version: 3" in text and '"contract_version": 3' in text, name
-        assert not any(f"contract_version{q}: {v}" in text for q in ("", '"') for v in (1, 2)), name
+        assert "contract_version: 4" in text and '"contract_version": 4' in text, name
+        assert not any(f"contract_version{q}: {v}" in text for q in ("", '"') for v in (1, 2, 3)), name
         assert "proxy" in text and "always <code>asserted</code>" not in text and "always `asserted`" not in text, name
     assert "proxy" in PER_PERSON_ROWS["/belief/{belief_id}/recall"]
 

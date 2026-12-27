@@ -2,9 +2,11 @@
 
 What content from outside NEXUS may reach the model or the store, and under what label.
 
-It is switched off by default. `NEXUS_REFERENCE_GATEWAY=on` switches it on, and any other value is off. Off, NEXUS
-sends the same request, writes the same record and keeps the same store as before the gateway existed, byte for
-byte; a test pins that.
+It is on by default since 1.5.0, when the console got a search button and a way to bring in facts (CM-6).
+`NEXUS_REFERENCE_GATEWAY=off` switches it off, and any other value is on: a value nobody can read switches no policy
+off. Off, NEXUS sends the same request, writes the same record and keeps the same store as before the gateway existed,
+byte for byte; a test pins that. (Where a person searched for other words than the question's, which no release before 1.5.0
+let them do, the request names those words, with the gateway on or off.)
 
 The gateway **reduces** what content from outside can reach the model and **labels** what does. It does not make
 NEXUS safe against instructions hidden in that content, and nothing here says it does. The last section gives the
@@ -31,18 +33,26 @@ written to the store, and how its content may reach the prompt.
 Read as sentences:
 
 1. **Nothing from outside reaches the prompt as free text without being judged.** Search results are the one kind of
-   free text from outside, and with the gateway on they pass through it before the prompt is built.
+   free text from outside, and with the gateway on they pass through it before the prompt is built. The previous console
+   writes a search's results into the question itself: `POST /search/execute` hands it what the gateway admits, each with the
+   site's name for its address. There they stand as part of the question, with no label of the runtime's.
 2. **Everything else from outside reaches the prompt only as a stored row.** A row is written through the ingest
    gate, which judges its shape, and is rendered as one line.
 3. **A line the model reads from a stored row or from a search says where it came from.** `src=` is the class and
    `via=` is the source. The label is written by the runtime, and a search result that carries the label's own keys
-   is withheld. Two things carry less. A cortex line carries the class only: a concept is not a row and has no
+   is withheld. Three things carry less. A cortex line carries the class only: a concept is not a row and has no
    single source. And under `NEXUS_PROMPT_RENDER=legacy` the lines from stored rows carry no label at all; only
-   the search lines do.
+   the search lines do. A question that the previous console wrote a search's results into is the third.
 4. **A source the table does not name may not write to the store.** With the gateway on it is refused by name. Off,
    it is warned about and stored as the weakest class, as before.
-5. **Search results are never stored.** No code writes them to the store today. With the gateway on none can be
-   added without a line in the table.
+5. **Search results are never stored as facts.** No code writes them to the store's claims today; a record's kept request
+   holds what the model was given of them. With the gateway on none can be
+   added without a line in the table. A person can keep a fact from a result's page, in their own words and in boxes that
+   start empty: that is their statement, and the page's address is kept beside it.
+6. **On the console a fact from Wikidata is stored only when a person ticked it.** They see each one first as the row it would
+   be, with those the ingest gate refuses and the rule that does. The older routes, which the previous console calls, store on
+   one confirmation and unticked: `POST /kb/seed/wikidata` statements of the one item that bears the word, and
+   `POST /kb/seed/conceptnet` edges, twenty at most unless the request asks for more.
 
 No sentence in the prompt asks the model to ignore anything. The policy runs in the runtime, before the prompt
 exists.
@@ -99,7 +109,7 @@ listed there, and no proof against a list written some other way.
 - The `rag_injected` event gains `gateway` when the gateway is on: how many results were admitted, how many were
   withheld, by which rule, and at which rank. Its `results` are then the admitted ones.
 - `GET /cortex/stats` has `reference_gateway`: the state, the table above, and the counts since the process
-  started. A setting it does not recognise is named there and treated as off.
+  started. A setting it does not recognise is named there and treated as on.
 - Each record names the render that built its prompt. With the gateway on that name is `wg.1-narrow-src-via`, or
   `legacy+wg.1-web` under the legacy render, so a record says which prompt its hash covers. Under the first, the
   lines from the store can be rebuilt from the record.

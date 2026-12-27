@@ -148,9 +148,9 @@ def test_t1_a_turns_search_is_one_action_naming_the_turn_recorded_before_it_left
     seen_at_use = []
     real = loop.admit_results
 
-    def watched(results):
+    def watched(results, **more):
         seen_at_use.append([r["state"] for r in _rows(svc)])
-        return real(results)
+        return real(results, **more)
     monkeypatch.setattr(loop, "admit_results", watched)
     frames = _searching_turn(client, bearer)
     done = next(d for e, d in frames if e == "done")
@@ -239,7 +239,7 @@ def test_t3_a_seed_is_one_action_per_request_it_sends(console, monkeypatch):
 def test_t3b_a_wikidata_seed_records_both_requests_a_concept_takes(console, monkeypatch):
     svc, client, bearer, _searx = console
     from backend.kb.source_registry import default_registry
-    clients, sent = _seed_transport(monkeypatch, lambda url: {"search": [{"id": "Q1"}]} if "api.php" in url else {
+    clients, sent = _seed_transport(monkeypatch, lambda url: {"search": [{"id": "Q1", "label": "sleep"}]} if "api.php" in url else {
         "results": {"bindings": [{"propLabel": {"value": "instance of"}, "valueLabel": {"value": "habit"}}]}})
     resp = client.post("/kb/seed/wikidata", headers=bearer, json={"concepts": ["sleep"], "confirmed": True})
     assert resp.status_code == 200 and resp.json()["seeded"] == 1, resp.text
@@ -251,7 +251,7 @@ def test_t3b_a_wikidata_seed_records_both_requests_a_concept_takes(console, monk
     ], rows
     qid, sparql = sent
     assert (qid["params"], qid["headers"], qid["timeout"]) == ({"action": "wbsearchentities", "search": "sleep",
-                                                                "language": "en", "format": "json", "limit": 1},
+                                                                "language": "en", "format": "json", "limit": 50},
                                                                {}, 15.0), qid
     assert sparql["params"]["format"] == "json" and "wd:Q1 ?prop ?value" in sparql["params"]["query"], sparql
     assert (sparql["headers"], sparql["timeout"]) == ({"Accept": "application/sparql-results+json"}, 15.0), sparql
@@ -268,7 +268,7 @@ def test_t3c_a_seeds_failed_requests_are_its_warnings_and_failed_rows(console, m
             return httpx.ConnectError("refused")
         if last == "rest":
             return ({}, 500)
-        return {"search": [{"id": "Q1"}]} if "api.php" in url else httpx.ConnectError("refused")
+        return {"search": [{"id": "Q1", "label": "habit"}]} if "api.php" in url else httpx.ConnectError("refused")
     _seed_transport(monkeypatch, answer)
     cn = client.post("/kb/seed/conceptnet", headers=bearer, json={"concepts": ["sleep", "rest"], "confirmed": True})
     wd = client.post("/kb/seed/wikidata", headers=bearer, json={"concepts": ["habit"], "confirmed": True})
@@ -311,7 +311,9 @@ LOADERS = {"__import__", "importlib.import_module", "importlib.__import__"}
 # its uses counted per function: a use added anywhere is named, and so is a module that is not here.
 NOT_ACTIONS = {
     "backend/memory/actions.py": ("the recorder itself: the one place an action is sent",
-                                  {"_merged_headers": 1, "recorded_get": 7, "session": 2}),
+                                  {"_merged_headers": 1, "recorded_get": 7, "session": 2,
+                                   # CM-6 — a log filter, as the interceptor's: it reads a URL's type and sends nothing
+                                   "_NoQueryInTheRequestLine.filter": 1}),
     "backend/memory/anchor.py": ("anchoring: `block_anchors` is its record (D5)", {"anchor_pending": 1, "stamp": 5}),
     # W10c — the interceptor's forward to its upstream: a `model_exchange` action whose row is committed before
     # `send` is called (`Recorder.exchange_requested`) and whose outcome commits with the exchange's record. It is
@@ -351,11 +353,27 @@ DEAD = {"backend/router/swap_manager.py": "backend.router.swap_manager.SwapManag
 ACTION_SET = {
     "backend/tools/search.py": [
         "__future__.annotations", "backend.memory.actions", "backend.memory.actions.HTTPError",
-        "backend.memory.actions.recorded_get", "dataclasses.dataclass", "logging", "logging.getLogger", "os",
-        "os.getenv", "re", "re.compile", "typing.Iterable"],
+        "backend.memory.actions.HTTPStatusError", "backend.memory.actions.NOT_SENT", "backend.memory.actions.json_of",
+        "backend.memory.actions.recorded_get",
+        "backend.memory.actions.target_of", "builtins.getattr", "dataclasses.dataclass",
+        "ipaddress", "ipaddress.ip_address",          # CM-6: an address is read, and nothing is looked up
+        "logging", "logging.getLogger", "os", "os.getenv", "re", "re.compile",
+        "time", "time.monotonic",                                 # CM-6: a leave lapses
+        "typing.Iterable", "urllib.parse.urlsplit"],
+    # CM-6: a word and an item's id, each sent on a person's confirm; `origins` and the gate are read, for what is shown.
+    "backend/kb/outside.py": [
+        "__future__.annotations", "backend.kb.gate.inspect_triple", "backend.kb.origins.Origin",
+        "backend.kb.origins.WIKIDATA", "backend.kb.origins.latest", "backend.kb.source_registry.default_registry",
+        "backend.kb.source_registry.default_registry.get", "backend.kb.tiered_store.classify", "backend.memory.actions",
+        "backend.memory.actions.HTTPError", "backend.memory.actions.HTTPStatusError", "backend.memory.actions.NOT_SENT",
+        "backend.memory.actions.id_of", "backend.memory.actions.json_of",
+        "backend.memory.actions.session", "dataclasses.dataclass", "dataclasses.replace", "re", "re.compile", "time",
+        "time.time", "urllib.parse.urlsplit", "urllib.parse.urlunsplit", "uuid", "uuid.uuid4"],
     "backend/kb/seeder.py": [
         "__future__.annotations", "asyncio", "asyncio.run", "backend.kb.gate.BeliefRejected",
         "backend.kb.granularity.Granularity", "backend.kb.granularity.Granularity.TOPIC",
+        "backend.kb.outside", "backend.kb.outside.answer_of", "backend.kb.outside.items_in", "backend.kb.outside.listed",      # CM-6: an answer is read,
+        "backend.kb.outside.said_in", "backend.kb.outside.text_of", "backend.kb.outside.why_not",                             # and nothing is sent by these
         "backend.kb.source_registry.KBSource", "backend.kb.source_registry.default_registry",
         "backend.kb.source_registry.default_registry.get", "backend.kb.tiered_store.TripleStore",
         "backend.memory.actions", "backend.memory.actions.ActionNotRecorded", "backend.memory.actions.HTTPError",

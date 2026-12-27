@@ -222,7 +222,7 @@ def _found(surfaces: list[str], expect: list[str],
 
 
 def _diagnose(idx, qv, expect: list[str], *, slots: int, threshold: int,
-              n_rows: int, match: str = "any") -> dict:
+              n_rows: int, match: str = "any", left_out=None) -> dict:
     """WHY a question missed, and WHICH fragments the store does not hold.
 
     A threshold sweep can only move the tail of the candidate list. Three
@@ -233,6 +233,13 @@ def _diagnose(idx, qv, expect: list[str], *, slots: int, threshold: int,
         slots         it is not in the top-`slots` by cosine, so the budget is
                       spent before the walk reaches it
         rank          admitted, then cut by top_k / prominence
+
+    CM-2 — and one that is about the settings, as `left_out` (a row's id to
+    the reason, or None) tells it:
+
+        withheld      the claim is in the store, and a setting gives it no
+                      place: NEXUS read it out of its own answer and nobody
+                      has confirmed it, or its prominence is under the floor.
 
     W.4 — plus two that are about the EXPECTATION rather than retrieval:
 
@@ -255,16 +262,25 @@ def _diagnose(idx, qv, expect: list[str], *, slots: int, threshold: int,
     surfaces = {tid: (idx.surface_for(tid) or "") for tid, _s in ranked}
     corpus = " || ".join(surfaces.values()).lower()
     missing = [e for e in expect if e.lower() not in corpus]
+    held, before = None, 0               # `before`: the rows above it that may take a slot; what is withheld takes none
 
     for pos, (triple_id, sim) in enumerate(ranked, start=1):
+        withheld = left_out is not None and left_out(triple_id)
+        before += not withheld
         if not _found([surfaces[triple_id]], expect, match):
             continue
+        if withheld:
+            held = held or {"found_in_index": True, "cosine": sim, "rank": pos,
+                            "of": len(ranked), "binding": "withheld", "missing": missing}
+            continue                     # another row may hold it, and be given
         binding = ("threshold" if sim < threshold
-                   else "slots" if pos > slots
+                   else "slots" if before > slots
                    else "rank")
         return {"found_in_index": True, "cosine": sim, "rank": pos,
                 "of": len(ranked), "binding": binding, "missing": missing}
 
+    if held is not None:
+        return held
     binding = "not_indexed" if len(missing) == len(expect) else "unsatisfiable"
     return {"found_in_index": False, "cosine": None, "rank": None,
             "of": len(ranked), "binding": binding, "missing": missing}
@@ -274,6 +290,7 @@ async def main_async(args) -> int:
     import os
     import tempfile
 
+    from backend.kb import injection
     from backend.kb.retriever import TripleRetriever
     from backend.kb.semantic_index import (
         SemanticIndex, excluded_relations, surface_of)
@@ -294,6 +311,8 @@ async def main_async(args) -> int:
     print(f"store        : {args.db}  ({len(rows)} live belief(s))")
     print(f"pairs        : {args.pairs}  ({len(pairs)} question(s))")
     print(f"top_k        : {args.top_k}   slots: {args.slots}")
+    # CM-2 — what a question may be given at all, as the instance is set now
+    print("given        : " + "; ".join(f"{s['setting']}={s['in_force']}" for s in injection.declaration().values()))
     print(f"embed model  : {model}")
     print(f"task prefix  : query={embed_prefix(model, 'query')!r} "
           f"document={embed_prefix(model, 'document')!r}")
@@ -361,6 +380,8 @@ async def main_async(args) -> int:
         thresholds = [float(t) for t in args.thresholds.split(",") if t.strip()]
         lexical_only = TripleRetriever(store)
         union_arm = TripleRetriever(store, semantic=idx)
+        rule = injection.rule(store)
+        left_out = None if rule is None else lambda triple_id: rule.why(store.get_by_id(triple_id))
 
         for threshold in thresholds:
             os.environ["NEXUS_SEMANTIC_SLOTS"] = str(args.slots)
@@ -383,7 +404,7 @@ async def main_async(args) -> int:
                                 pair["expect"], pair["match"])
                 diag = _diagnose(idx, qv, pair["expect"], slots=args.slots,
                                  threshold=threshold, n_rows=max(indexable, 1),
-                                 match=pair["match"])
+                                 match=pair["match"], left_out=left_out)
 
                 cos = ("%.4f" % diag["cosine"]) if diag["cosine"] is not None else "--"
                 rank = str(diag["rank"]) if diag["rank"] else "--"
@@ -469,6 +490,14 @@ async def main_async(args) -> int:
                      "match='all' and no single surface holds every fragment, "
                      "though some fragments do exist. Also the pairs file: "
                      "either split the pair or set match='any'."),
+                    ("withheld",
+                     "the claim is in the store, and a setting gives it no "
+                     "place: it was read out of the model's own answer and "
+                     "nobody has confirmed it, or its prominence is under the "
+                     "floor. No threshold reaches it. With "
+                     f"{injection.RENDER_SETTING}=claim, {injection.ZERO_SETTING}"
+                     f"=show and {injection.ASKED_SETTING}=uncapped, and no floor, "
+                     "this measures what 1.4.0 gave."),
                 ):
                     if kinds.get(kind):
                         print(f"\n  {kinds[kind]} miss(es) bind on "

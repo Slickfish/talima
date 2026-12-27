@@ -90,7 +90,7 @@ def test_explicit_consent_and_revocation_still_work(client):
     c, svc = client
     assert c.post("/search/confirm", json={"query": "q", "confirmed": True},
                   headers=H).json()["status"] == "consent_granted"
-    assert svc.search_consents == {"q": True}
+    assert list(svc.search_consents) == ["q"]
     assert c.post("/search/confirm", json={"query": "q", "confirmed": False},
                   headers=H).json()["status"] == "consent_revoked"
     assert svc.search_consents == {}

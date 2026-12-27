@@ -62,7 +62,7 @@ def test_record_written_per_turn_with_injected_set(kb):
     store, lineage, _ = kb
     bid = store.add(subject="interval_training", relation="improves",
                     object="cardiovascular_health", weight=0.7, tier=2,
-                    granularity=Granularity.TOPIC, source="extraction")
+                    granularity=Granularity.TOPIC, source="wikidata")
 
     frames, _ = _drain(run_turn(
         NexusLoopState(), "tell me about interval training",
@@ -171,7 +171,7 @@ def test_lineage_endpoints_auth_and_resolution():
 
     bid = services.store.add(subject="alpha", relation="is_a", object="thing",
                              weight=0.6, tier=2, granularity=Granularity.TOPIC,
-                             source="t")
+                             source="extraction")
     rec = services.lineage.record_turn(
         query="q",
         injected=[{"belief_id": bid, "weight_at_injection": 0.6,

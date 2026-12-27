@@ -43,18 +43,11 @@ if str(ROOT) not in sys.path:
 
 from scripts._console import force_utf8_stdio                                      # noqa: E402
 from scripts._env import load_env                                                  # noqa: E402
+from backend.answer_view import ERROR_STATUSES as STATUSES, error_reply as reply_of  # noqa: E402  the one account of it
 from scripts._readonly import ReadOnlyRefused, column_names, open_read_only, store_line, table_exists  # noqa: E402
 
-STATUSES = range(400, 600)
 WORDS = ("not found in ollama", "ollama pull", "ollama error")       # the error's own, as an extraction can repeat them
 TEXT_MAX = 160
-
-
-def reply_of(status: int, model: str) -> str:
-    """What was taken for the answer: `backend/providers/ollama.py`'s text of an error status, as before 1.3.0."""
-    error = (f"Model not found in Ollama: '{model}'. Fix: ollama pull {model}" if status == 404
-             else f"Ollama error {status} for model '{model}'")
-    return json.dumps({"event": "done", "error": error, "full_response": error})
 
 
 def opened(path):

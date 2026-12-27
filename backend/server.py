@@ -70,9 +70,10 @@ from backend.eval.ragas import TurnEvaluator
 from backend.kb.deduplicator import DuplicateCandidate, SemanticDeduplicator
 from backend.kb.granularity import Granularity
 from backend.kb.recalibration import (
+    is_trial,
     ACTOR_ROLES, ACTOR_SOURCES, Actor, ComponentRefused, DIRECTION_SIGN, Envelope,
-    EnvelopeViolation, RecalibrationStore, apply_outcome, provenance_for,
-    recalibration_enabled)
+    EnvelopeViolation, RecalibrationStore, apply_outcome, is_supersede_reason,
+    provenance_for, recalibration_enabled)
 from backend.kb.retriever import TripleRetriever
 from backend.kb.trails import TrailStore, trail_slots, trails_enabled
 from backend.kb.semantic_index import (
@@ -114,7 +115,7 @@ from backend.providers.model_map import ROLES, answering_roles, resolve
 from backend.router.capabilities import can_answer
 from backend.router.model_kernel import ModelKernel
 from backend.router.model_registry import default_registry, matches_available
-from backend.tools.search import WebSearchTool
+from backend.tools.search import WebSearchTool, give_leave, where as _search_address
 from backend.vector.chroma import VectorStore, vector_status
 from backend.vector.embeddings import embedding_status
 
@@ -143,8 +144,9 @@ FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "nexus_ui.html"
 # from ASSET_TYPES and never from `mimetypes`, which on Windows reads the registry, while every response says
 # `nosniff`.
 APP_PAGE = Path(__file__).resolve().parent.parent / "frontend" / "app" / "index.html"
-APP_PATHS = ("/", "/trace", "/recalls")
+APP_PATHS = ("/", "/trace", "/recalls", "/search-setup")
 LEGACY_PATH = "/legacy"
+ICON = Path(__file__).resolve().parent / "mcp" / "bundle" / "icon.png"            # the one the desktop bundle carries
 ASSET_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 
 # Packet O.1 — `logging` was imported but no module logger was ever bound,
@@ -475,6 +477,7 @@ class NexusServices:
     # Per-query Law 3 consent. Set by POST /search/confirm; consumed (and
     # cleared) by run_turn when the matching turn fires the search trigger.
     search_consents: dict = field(default_factory=dict)
+    looks: "_outside.Looks" = field(default_factory=lambda: _outside.Looks())       # CM-6 — what was looked up, while a person decides
     # Pre-Phase-10c governance: queue of payloads emitted by KAIROS during
     # idle cycles. Drained by the agentic loop at turn-start and re-emitted
     # as kb_pressure_alert SSE frames over the live /chat connection.
@@ -791,6 +794,10 @@ class ChatRequest(BaseModel):
     # The record takes the highest of this, the injected sources' and the
     # history's.
     classification: str = ""
+    # CM-6 — the words of a web search that this turn is to make first, where a
+    # person asked for one: exactly those that `/search/confirm` was given leave
+    # for. Without that leave nothing is sent and the turn says so.
+    search: str = ""
 
 
 class SeedConceptNetRequest(BaseModel):
@@ -830,7 +837,9 @@ class SearchConfirmReq(BaseModel):
     """Phase 10b — user records consent for one specific query.
 
     The next /chat call carrying that exact query string will fire the search;
-    consent is single-use and clears once consumed.
+    consent is single-use, clears once consumed, and lapses after ten minutes.
+    CM-6 — with `with_search` it is for a turn that names the words in its own
+    `search`, and a question that only asks them does not spend it.
 
     AT.0 — `confirmed` has NO default. It defaulted to True since Phase 10b,
     so a body that omitted the field granted consent: a Law 3 gate defeated
@@ -839,6 +848,7 @@ class SearchConfirmReq(BaseModel):
     every `confirmed` field and parameter in this module to that shape."""
     query: str
     confirmed: bool
+    with_search: bool = False
 
 
 class SearchExecuteReq(BaseModel):
@@ -868,7 +878,7 @@ class OutcomeConfirmReq(BaseModel):
     event_type: str                 # review | qc | agency_response | manual
     decision: str                   # approved | rejected | query | ...
     direction: str                  # confirming | contradicting | neutral
-    references: dict                # {lineage_id: str} | {belief_ids: [int]}
+    references: dict                # {lineage_id: str} | {belief_ids: [int]} | {lineage_id: str, about: "answer"} (CM-4)
     magnitude: float = 0.0          # size of the move; sign comes from direction
     workflow_ref: str = ""
     notes: str = ""
@@ -922,20 +932,58 @@ class EnvelopeConfirmReq(BaseModel):
     confirmed: bool
 
 
-class AssertConfirmReq(BaseModel):
+class StatementReq(BaseModel):
+    """CM-3 — a person's statement: a SENTENCE, whose shape O.2b decides (a lenient evidence class gets no protection from
+    the gate: the operator's own sentence is ACCEPTED as a term under `external`), or the three parts a person wrote in the
+    form's boxes, which are the row. One or the other."""
+    sentence: str = ""
+    subject: str = ""
+    relation: str = ""
+    object: str = ""
+
+
+class PageReq(BaseModel):
+    """CM-6 — the page a fact was kept from, as the search showed it."""
+    address: str
+    name: str = ""
+
+
+class OutsideFindReq(BaseModel):
+    """CM-6 — a word to look up in Wikidata. It leaves this machine, so it takes a confirmation."""
+    word: str
+    confirmed: bool
+
+
+class OutsideStatementsReq(BaseModel):
+    """CM-6 — the match a person picked, whose id is sent, and what they would call it."""
+    look: str
+    item: str
+    name: str = ""
+    confirmed: bool
+
+
+class OutsideKeepReq(BaseModel):
+    """CM-6 — the statements a person ticked, by the numbers they were shown under."""
+    look: str
+    name: str = ""
+    keep: list[int]
+    confirmed: bool
+    work_unit: str = ""
+    classification: str = ""
+    reliability: str = ""
+
+
+class AssertConfirmReq(StatementReq):
     """O.2b — Law 3 confirmation gate for a human assertion.
 
     `confirmed` is an explicit boolean with no default, the same shape
-    DedupConfirmReq uses, so accidental True-coercion cannot happen. The
-    SENTENCE is sent, not a triple: O.2b decides the shape, because a lenient
-    evidence class gets no protection from the gate (measured in O.2a — the
-    operator's own sentence is ACCEPTED as a term under `external`).
+    DedupConfirmReq uses, so accidental True-coercion cannot happen.
     """
-    sentence: str
     confirmed: bool
     work_unit: str = ""     # v3.1 Phase 1b — see SeedConceptNetRequest
     classification: str = ""     # UI-0 — see SeedConceptNetRequest
     reliability: str = ""
+    page: "PageReq | None" = None       # CM-6 — kept with the claim: where the person read it
 
 
 class DedupConfirmReq(BaseModel):
@@ -1081,6 +1129,30 @@ def _resolve_outcome_references(services: "NexusServices",
     return out, f"lineage_id -> {len(out)} cited belief(s)"
 
 
+# CM-4 — on the outcome's template: what that body judges as it stands, and how to judge the one or the other.
+_WHAT_IT_JUDGES = (" As it stands this judges the answer and every claim it used, in one word: add \"about\": \"answer\", and no "
+                   "magnitude, to judge the answer alone; name a claim in belief_ids, beside the lineage_id, to judge that claim.")
+
+
+def _no_verdict(services, references: dict, magnitude: float, notes: str) -> "dict | None":
+    """CM-4 — why an outcome that says what it is about is no verdict on an answer, or None where it is one. Each of these
+    was never a valid request, so it is declared on the response and recorded nowhere (AT.1)."""
+    if not about_the_answer(references):
+        return {"error": "unknown_about", "about": references.get(ABOUT), "valid": [THE_ANSWER]}
+    if references.get("belief_ids") or is_supersede_reason(notes):
+        return {"error": "answer_names_no_claim",
+                "hint": "a verdict on an answer says nothing of a claim. A claim is judged, or replaced, by an act that names it in "
+                        "belief_ids, without about"}
+    if float(magnitude) != 0.0:
+        return {"error": "answer_has_no_magnitude", "hint": "a verdict on an answer moves nothing, so it has no size"}
+    record = services.lineage.get(str(references.get("lineage_id") or ""))
+    if record is None:
+        return {"error": "no_such_record", "lineage_id": references.get("lineage_id")}
+    if not _answer_view.came(services.lineage, record):
+        return {"error": "no_answer", "lineage_id": record.lineage_id, "hint": "no answer came, or its record was disposed of: there is nothing to judge"}
+    return None
+
+
 # ---------- T.1 — a read surface names the write route that answers it ----
 #
 # THE FINDING, measured against the router rather than remembered: the
@@ -1110,14 +1182,19 @@ from backend.kb.work_units import actor_fields   # v3.1 Phase 1b
 from backend.learning import learning_status     # FZ-2
 from backend.kb import as_of as _as_of            # AS-1 — as-of on transaction time
 from backend.kb import injection as _injection    # CL-0 — the two injection settings, as read now
+from backend.learn.labels import ABOUT, THE_ANSWER, about_the_answer   # CM-4 — what an outcome judges
 from backend.learn import evidence as _evidence   # CL-1 — what people have said of a claim, counted
 from backend.learn import labels as _ledger       # CL-0 — the label ledger, counted
 from backend.learn import questions as _questions # CL-2 — the label questions, as declared now
 from backend.learn import components as _components  # CL-3 — the learned components: install, in force, declared
 from backend.learn import fit as _fit             # CL-3 — an artefact's hash, for the idle fit's candidate
 from backend.kb import source_policy as _source_policy   # W5 — the reference policy
+from backend.kb import origins as _origins        # CM-6 — where a claim was brought in from
+from backend.kb import outside as _outside        # CM-6 — facts looked up in Wikidata
+from backend.loop import reference_gateway as _gateway     # CM-6 — what `/search/execute` hands out is judged too
 
 MAX_SCOPE_CHARS = 256
+MAX_SEARCH_CHARS = 400          # CM-6 — the words of one web search
 
 
 def _clean_scope(raw: str) -> str:
@@ -1635,6 +1712,11 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
     async def index(request: Request):
         return app_page(request, "/")
 
+    @app.get("/search-setup", include_in_schema=False)
+    async def app_search_setup(request: Request):
+        """CM-6 — how to set up a search engine, and whether one answers. The page holds nothing of the store's."""
+        return app_page(request, "/search-setup")
+
     @app.get("/trace", include_in_schema=False)
     async def trace_page(request: Request):
         return app_page(request, "/trace")
@@ -1648,6 +1730,12 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         """The Phase 8 console, as `/` served it until Amendment 14 (Ruling 1): kept until the new console reaches
         parity, and its retirement is a ruling of its own."""
         return page_file(request, FRONTEND, LEGACY_PATH)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon():
+        """NEXUS's own icon (CM-R3), where a browser asks for it unprompted: so every page has it, and `/legacy` and
+        `/memory` are the bytes they were."""
+        return Response(ICON.read_bytes(), media_type="image/png")
 
     @app.get("/app/assets/{asset}", include_in_schema=False)
     async def app_asset(asset: str):
@@ -1875,6 +1963,99 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "attribution": _admit_outside_turn(admitted, req.work_unit),
             **_marks_declared(marks, admitted),
         })
+
+    # ---- CM-6: facts from outside, looked up on a person's word and kept by a person's choice (backend/kb/outside.py) ----
+
+    def _by(route: str, identity) -> "object":
+        from backend.memory import actions as _actions
+        return _actions.Trigger(route=route, accountable_identity=_login_of(identity), identity_mechanism=_identity_mechanism_of(identity))
+
+    def _looked(look, why: "str | None", **more) -> JSONResponse:
+        return JSONResponse({"look": look.look, "service": "wikidata", "word": look.word, "matches": [m.__dict__ for m in look.matches],
+                             "failed": why, "action_id": look.action_id, **more, "contract_version": 1})
+
+    @app.post("/kb/outside/find", dependencies=[Depends(require_token)])
+    async def outside_find(req: OutsideFindReq, identity=Depends(established_identity)):
+        """What Wikidata calls by a word. The word leaves this machine: Law 3."""
+        from backend.memory import actions as _actions
+        word = " ".join(req.word.split())
+        if not word or len(word) > _outside.MAX_WORD:
+            return JSONResponse({"error": "no_word" if not word else "word_too_long", "max_chars": _outside.MAX_WORD}, status_code=422)
+        if not req.confirmed:
+            return _law3_refusal("/kb/outside/find", request=req.model_dump())
+        try:
+            look, why = await _outside.find(word, store=services.lineage, trigger=_by("/kb/outside/find", identity))
+        except _actions.ActionNotRecorded as e:
+            return _action_not_recorded(e)
+        return _looked(services.looks.put(look), why)
+
+    @app.post("/kb/outside/statements", dependencies=[Depends(require_token)])
+    async def outside_statements(req: OutsideStatementsReq, identity=Depends(established_identity)):
+        """What Wikidata says of the match a person picked, each statement as the row it would be. The item's id leaves
+        this machine, once: Law 3. Asked again under another name, nothing is sent. What is said of what the store holds is
+        said at one level, "not declared" (UI-0): a claim that carries a classification is not among it."""
+        from backend.memory import actions as _actions
+        if not req.confirmed:
+            return _law3_refusal("/kb/outside/statements", request=req.model_dump())
+        try:
+            look, why = await _outside.statements(services.looks.get(req.look), req.item, store=services.lineage,
+                                                  trigger=_by("/kb/outside/statements", identity))
+        except _outside.LookRefused as e:
+            return JSONResponse({"error": e.name, "detail": str(e)}, status_code=422)
+        except _actions.ActionNotRecorded as e:
+            return _action_not_recorded(e)
+        name = " ".join(req.name.split())[:MAX_SCOPE_CHARS] or look.item.label
+        return _looked(services.looks.put(look), why, item=look.item.__dict__, name=name,
+                       statements=_outside.rows(look, name, store=services.store))
+
+    @app.post("/kb/outside/keep", dependencies=[Depends(require_token)])
+    async def outside_keep(req: OutsideKeepReq):
+        """Store the statements a person ticked, and no other: those this instance was itself sent for the item. Nothing
+        leaves this machine. Each goes through the gate every claim does, and keeps the item's id and the request it came by."""
+        refuse = _attribution_refusal(req)
+        if refuse is not None:
+            return refuse
+        if not req.confirmed:
+            return _law3_refusal("/kb/outside/keep", request=req.model_dump())
+        try:
+            look = services.looks.get(req.look)
+        except _outside.LookRefused as e:
+            return JSONResponse({"error": e.name, "detail": str(e)}, status_code=422)
+        name = " ".join(req.name.split())[:MAX_SCOPE_CHARS] or (look.item.label if look.item else "")
+        marks = _marking.marks_of(req.classification, req.reliability, "/kb/outside/keep")
+        there = _outside.rows(look, name, store=services.store, level=marks.classification) if look.item else []
+        ticked = sorted(set(req.keep))
+        if not ticked or not all(0 <= n < len(there) for n in ticked):
+            return JSONResponse({"error": "nothing_ticked" if not ticked else "not_shown",
+                                 "detail": "tick at least one of the statements that were shown"}, status_code=422)
+        kept, refusals, origin = [], [], _outside.origin_of(look)
+        with services.store.admissions() as admitted:
+            for n in ticked:
+                row = {k: there[n][k] for k in ("subject", "relation", "object")}
+                if (there[n]["held"] or {}).get("archived"):         # adding it again would leave it archived, and given to nobody
+                    refusals.append({**row, "field": "claim", "reason": "archived"})
+                    continue
+                try:
+                    kept.append({"belief_id": services.store.add(**row, weight=_outside.WEIGHT, tier=_outside.TIER,
+                                                                 granularity=Granularity.TOPIC, source="wikidata", marks=marks, origin=origin), **row})
+                except BeliefRejected as e:
+                    refusals.append({**row, "field": e.field, "reason": e.reason})
+        return JSONResponse({"stored": len(kept), "beliefs": kept, "refusals": refusals, "source": "wikidata",
+                             "origin": {"ref": origin.ref, "name": origin.name, "action_id": origin.action_id},
+                             "attribution": _admit_outside_turn(admitted, req.work_unit), **_marks_declared(marks, admitted), "contract_version": 1})
+
+    @app.post("/search/engine", dependencies=[Depends(require_token)])
+    async def search_engine(identity=Depends(established_identity)):
+        """Whether a search engine is set up here. It asks the engine's own address for its search page and carries no words, so
+        it takes no confirmation; it is recorded like every request."""
+        from backend.memory import actions as _actions
+        if services.search_tool is None:
+            return JSONResponse({"state": "unreachable", "address": None, "contract_version": 1})
+        try:
+            state = await services.search_tool.engine_state(trigger=_by("/search/engine", identity))
+        except _actions.ActionNotRecorded as e:
+            return _action_not_recorded(e)
+        return JSONResponse({"state": state, "address": _search_address(services.search_tool.base_url), "contract_version": 1})
 
     def _embedder_block() -> dict:
         """W3 (H5) — the provider's declaration (`embedder_declaration`), the
@@ -2136,6 +2317,9 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "plausibility": _components.plausibility_declaration(
                 services.plausibility, services.recalibration,
                 getattr(services.kairos, "plausibility_fitter", None)),
+            # CM-5 / I-6 — the policy in force, by name, and whether the name is a trial's: an installed policy stays in
+            # force until another is, and nothing said that a trial's was one.
+            "policy": services.recalibration.policy_in_force(),
             # CL-4 / I-6 — outcome-steered association: the switch, the half-life and the counts of
             # traces and of applied and refused moves, read on every call.
             "association": (services.association.stats()
@@ -2516,7 +2700,10 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         # a confidence, or `never checked` and no number. It moves no weight
         # and no rank; the weights above are a different object.
         untold = _one_level.untold(services, [belief_id], _one_level.View(trace["classification"]))
-        return JSONResponse({**trace, "evidence": _evidence.evidence_for(
+        # CM-6 — where it was last brought in from: words of the claim, so not told of one that is marked to another level's view.
+        level = services.store.marks_in_force([belief_id]).get(belief_id, {}).get("classification")
+        came = _origins.latest(services.store.conn, [belief_id]).get(belief_id) if level in (None, trace["classification"]) else None
+        return JSONResponse({**trace, "brought_in": came, "evidence": _evidence.evidence_for(
             services.store.conn, [belief_id], untold)[belief_id].to_dict()})
 
     # ---- AR (advice recall): the backward read ----
@@ -2724,6 +2911,14 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             reason = str(e).split(":", 1)[0]
             return JSONResponse({"refused": reason, "detail": str(e)}, status_code=409)
 
+    @app.get("/actions", dependencies=[Depends(require_token)])
+    async def actions_of_no_turn(limit: int = 50):
+        """CM-6 (W11-B1) — the latest requests this instance sent that are on no record, newest first: a look-up, a seed's, a
+        check for a search engine, and those of a turn that left no record. A turn's own are on its record. Each has its receipt
+        at `/actions/{id}`. No row here names a person or a level, and none holds the words that were sent."""
+        found = services.lineage.actions_of_no_turn(max(1, min(int(limit), 200)))
+        return JSONResponse({"actions": found, "receipt": "/actions/{action_id}", "contract_version": 1})
+
     @app.get("/actions/{action_id}", dependencies=[Depends(require_token)])
     async def action_receipt(action_id: str):
         """W10b (run/specs/W10b.md D7) — a governed action's receipt, for a
@@ -2806,6 +3001,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         held = _traces.claims_now(services.store.conn, [item.get("belief_id") for item in rec.injected],
                                   _one_level.superseded(services, _one_level.View(at)))
         marks = services.store.marks_in_force(held)
+        came = _origins.latest(services.store.conn, held)        # CM-6 — where it was last brought in from, and when
         for item in rec.injected:
             bid = item.get("belief_id")
             t = services.store.get_by_id(bid) if bid is not None else None
@@ -2841,6 +3037,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                                                 else held[int(bid)].superseded_at > rec.ts),
                     "classification_now": marks.get(int(bid), {}).get("classification"),
                     "reliability_now":    marks.get(int(bid), {}).get("reliability"),
+                    "brought_in":         came.get(int(bid)),
                 })
                 # S.3 — learning provenance, where the belief is already
                 # shown. A COMPACT form: the numbers that changed and how many
@@ -2875,17 +3072,18 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         searches = services.lineage.searches_for([lineage_id]).get(lineage_id, [])
         payload["web_search"] = _traces.search_of(searches, rec.reference_gateway)
         payload["disposed"] = services.lineage.disposal_of(lineage_id)
+        payload["server_error"] = _answer_view.server_error(rec)                  # CM-0: an error taken for the answer
         payload["use_tested"] = _traces.use_tested(rec.record_scope, rec.injected, payload["disposed"] is not None)
-        payload["flags"] = _traces.flags_of(rec.injected, rec.ts, rec.reference_gateway, held, payload["web_search"])
+        payload["flags"] = _traces.flags_of(rec.injected, rec.ts, rec.reference_gateway, held, payload["web_search"], rec.context,
+                                           higher=bool(payload["higher_levels"]))
         payload["flag_meaning"] = _traces.FLAGS
         payload["review"] = _traces.reviews(services.store.conn).get(lineage_id, _traces.UNREVIEWED)
         payload["verify"] = services.lineage.verify_record(lineage_id)
         # MCP-2 — which scope the record has, and what that scope declares:
         # `full_turn` (the console) or `mcp_block` (a turn split across a
         # client's model), with the changed and undefined fields named.
-        from backend.mcp.scope import declaration as _scope_declaration, verify_scope as _verify_scope
-        payload["scope_declaration"] = _scope_declaration(rec.record_scope)
-        payload["scope_declaration"]["violations"] = _verify_scope(rec)
+        from backend.mcp.scope import declaration_of as _scope_declaration
+        payload["scope_declaration"] = _scope_declaration(rec)
         # W0b — what a later re-run of this answer would need, resolved: the
         # options and the environment the record's hashes key, and whether
         # the exact request is kept (its size, never its text — the text is
@@ -2934,7 +3132,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             "direction sets the sign; magnitude is bounded by the active "
             "envelope. Beliefs marked cited=false are excluded. "
             "references also accepts {\"belief_ids\": [...]}; claim_id is "
-            "refused because nothing in NEXUS can resolve one.")
+            "refused because nothing in NEXUS can resolve one." + _WHAT_IT_JUDGES)
         return JSONResponse(payload)
 
     # ---------- Fix A: dedup pending + confirm ----------
@@ -3186,6 +3384,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # compiled default's name is free, and a policy installed under it
             # read `is_default: true` here.
             "is_default": recal.installed_envelope_version() is None,
+            "trial": is_trial(recal.installed_envelope_version()),              # CM-5
             "per_person": GOVERNANCE_PER_PERSON,
             "confirm": _confirm_block(
                 "/governance/envelope/confirm",
@@ -3508,6 +3707,11 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                          "no claim registry (S.0.2); refusing rather than "
                          "silently ignoring the reference."},
                 status_code=422)
+        # CM-4 — the verdict on an answer, apart from what is said of a claim.
+        if ABOUT in (req.references or {}):
+            invalid = _no_verdict(services, req.references, req.magnitude, req.notes)
+            if invalid is not None:
+                return JSONResponse(invalid, status_code=422)
 
         if not req.confirmed:
             # Recorded even though refused — the attempt is part of the story.
@@ -3521,6 +3725,17 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 {"error": "Law 3 — confirmed=true required",
                  "hint": "explicit boolean, not implicit",
                  "event_id": ev.event_id, "recorded": True}, status_code=422)
+
+        if about_the_answer(req.references):
+            # CM-4 — one sealed act that judges the answer. It resolves no claim, so nothing below has anything to do: no
+            # recalibration row, which is what a label is read from, no edge moved and no stated confidence resolved.
+            ev = recal.record_outcome(
+                event_type=req.event_type, decision=req.decision, direction=req.direction, references=req.references,
+                actor=actor, workflow_ref=req.workflow_ref, notes=req.notes, scope=scope)
+            return JSONResponse({
+                "event_id": ev.event_id, "resolution": "the answer: no claim is labelled or moved",
+                "envelope": recal.active_envelope().to_dict(), "applied": [], "refused": [], "calibration_resolved": 0,
+                "calibration_note": "a verdict on an answer adjudicates no stated confidence; no calibration rows resolved"})
 
         belief_ids, resolution = _resolve_outcome_references(
             services, req.references)
@@ -3549,7 +3764,6 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         # record injected reports a measured 0, present, never absent.
         # Nothing else about the act changes: standing moves only as the
         # envelope already allows, and the recall itself is a read.
-        from backend.kb.recalibration import is_supersede_reason
         recall_count = recall_route = None
         if is_supersede_reason(req.notes):
             recall_count = services.lineage.records_resting_on(belief_ids)
@@ -3642,6 +3856,57 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             **({"association": association} if association is not None else {}),
         })
 
+    def _statement(req: StatementReq):
+        """CM-3 — (how it was stated, its words, the rows read of it, whether the rule notices it and why), or the refusal of a
+        request that is neither a sentence nor three parts."""
+        from backend.kb.assertion import AssertedTriple, assertion_triples, looks_like_assertion
+        sentence = (req.sentence or "").strip()
+        parts = [(p or "").strip() for p in (req.subject, req.relation, req.object)]
+        if sentence and any(parts):
+            return JSONResponse({"error": "two_statements", "hint": "send the sentence, or the subject, relation and object"},
+                                status_code=422)
+        if any(parts) and not all(parts):
+            return JSONResponse({"error": "incomplete_statement", "missing": [
+                name for name, part in zip(("subject", "relation", "object"), parts) if not part]}, status_code=422)
+        if any(parts):
+            return "parts", " ".join(parts), [AssertedTriple(*parts)], (True, "stated in three parts")
+        if not sentence:
+            return JSONResponse(
+                {"error": "empty_sentence",
+                 "hint": "send the sentence the user asserted"},
+                status_code=422)
+        return "sentence", sentence, assertion_triples(sentence), looks_like_assertion(sentence)
+
+    @app.post("/kb/assert/shape", dependencies=[Depends(require_token)])
+    async def assert_shape(req: StatementReq):
+        """CM-3 — the row that confirming this statement would keep, as `add()` would store it, or the gate's reason that it
+        would keep none, before anybody confirms anything. It writes nothing, asks no model and is no attempt at a governed
+        act, so nothing records it. `form` is what could be read of a sentence no row was made of, and `shorter` the first
+        fact alone where it states two. `confirm` is the request that would keep the row (T.1)."""
+        from backend.kb.assertion import HUMAN_SOURCE, as_read, one_fact, read_of
+        from backend.kb.gate import check_triple
+        from backend.kb.tiered_store import classify
+        said = _statement(req)
+        if isinstance(said, JSONResponse):
+            return said
+        stated_as, sentence, triples, _noticed = said
+        out = {"stated_as": stated_as, "row": None, "refused": None, "shorter": None, "form": None, "contract_version": 1}
+        named = lambda t: dict(zip(("subject", "relation", "object"),                                   # noqa: E731
+                                   TripleStore.stored_form(t.subject, t.relation, t.object)))
+        whole = triples[0] if triples else as_read(sentence)
+        first = None if whole is None else one_fact(whole)
+        if not triples:
+            return JSONResponse({**out, "form": read_of(sentence), "shorter": None if first is None else named(first)})
+        row = named(triples[0])
+        try:
+            check_triple(*row.values(), evidence_class=classify(HUMAN_SOURCE))               # the gate `add()` asks
+        except BeliefRejected as e:
+            return JSONResponse({**out, "refused": {"field": e.field, "reason": e.reason}})
+        stated = {"sentence": sentence} if stated_as == "sentence" else {n: getattr(req, n).strip() for n in ("subject", "relation", "object")}
+        return JSONResponse({**out, "row": row, "shorter": None if first is None else named(first),
+                             "confirm": _confirm_block("/kb/assert/confirm", {**stated, "classification": "", "reliability": "", "work_unit": "", "confirmed": True},
+                                                       "it keeps the row as something the person stated")})
+
     @app.post("/kb/assert/confirm", dependencies=[Depends(require_token)])
     async def assert_confirm(req: AssertConfirmReq):
         """O.2b — the operator's own statement becomes a belief, on confirm.
@@ -3658,15 +3923,16 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         refuse = _attribution_refusal(req)                  # v3.1 Phase 1b, scope's position
         if refuse is not None:
             return refuse
-        from backend.kb.assertion import (
-            HUMAN_SOURCE, assertion_triples, looks_like_assertion)
+        from backend.kb.assertion import HUMAN_SOURCE
 
-        sentence = (req.sentence or "").strip()
-        if not sentence:
-            return JSONResponse(
-                {"error": "empty_sentence",
-                 "hint": "send the sentence the user asserted"},
-                status_code=422)
+        said = _statement(req)                              # CM-3: a sentence, or three parts
+        if isinstance(said, JSONResponse):
+            return said
+        stated_as, sentence, triples, (candidate, why) = said
+        try:                                                # CM-6: the page it was read on, kept with the claim
+            origin = _origins.of_page(req.page.address, req.page.name) if req.page is not None else None
+        except _origins.OriginRefused as e:
+            return JSONResponse({"error": str(e).split(":", 1)[0], "detail": str(e)}, status_code=422)
         if not req.confirmed:
             # AT.2 — recorded. The sentence itself is not stored on the
             # ledger; the request digest identifies the attempt.
@@ -3675,14 +3941,12 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             body["sentence"] = sentence
             return JSONResponse(body, status_code=422)
 
-        candidate, why = looks_like_assertion(sentence)
-        triples = assertion_triples(sentence)
         if not triples:
             # Declared, not silent. A confirmed sentence that cannot be shaped
             # stores NOTHING — better than storing a triple nobody meant.
             return JSONResponse({
                 "sentence": sentence, "stored": 0, "beliefs": [],
-                "shaped": False,
+                "shaped": False, "stated_as": stated_as,
                 "detected_as_assertion": candidate,
                 "detection_reason": why,
                 "hint": "no subject-verb-object could be derived; rephrase "
@@ -3697,7 +3961,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 bid = services.store.add(
                     subject=t.subject, relation=t.relation, object=t.object,
                     weight=t.weight, tier=t.tier,
-                    granularity=Granularity.TOPIC, source=HUMAN_SOURCE, marks=marks)
+                    granularity=Granularity.TOPIC, source=HUMAN_SOURCE, marks=marks, origin=origin)
                 # AR.3 — the response reports what was STORED, read back
                 # from the row `add()` returned, not the parsed triple:
                 # `add()` normalises (K.3), so an integrator handed the
@@ -3706,6 +3970,8 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 row = services.store.get_by_id(bid)
                 stored.append({
                     "belief_id": bid,
+                    # CM-6 — stated again, an archived claim stays archived, and nothing was stored that an answer is given
+                    **({"archived": True} if services.store.left_archived([bid], marks.classification) else {}),
                     "subject": row.subject, "relation": row.relation,
                     "object": row.object,
                     "as_parsed": {"subject": t.subject,
@@ -3719,9 +3985,9 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         _admission_scope.__exit__(None, None, None)
         return JSONResponse({
             "sentence": sentence,
-            "stored": sum(1 for b in stored if "belief_id" in b),
+            "stored": sum(1 for b in stored if "belief_id" in b and "archived" not in b),
             "beliefs": stored,
-            "shaped": True,
+            "shaped": True, "stated_as": stated_as,
             "source": HUMAN_SOURCE,
             "attribution": _admit_outside_turn(admitted, req.work_unit),
             **_marks_declared(marks, admitted),
@@ -3743,7 +4009,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 status_code=422,
             )
         if req.confirmed:
-            services.search_consents[key] = True
+            give_leave(services.search_consents, key, with_search=req.with_search)
             recorded = "consent_granted"
         else:
             services.search_consents.pop(key, None)
@@ -3771,7 +4037,9 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
 
         Law 3: confirmed=True required. The click that posts here IS the
         confirmation event; no consent-key lookup. Returns results as JSON;
-        the frontend injects them into the next /chat message body.
+        the frontend injects them into the next /chat message body, so what
+        is handed out is what the reference gateway admits (CM-6): the
+        question the model is then asked holds nothing it kept back.
         """
         if not req.confirmed:
             # AT.2 — recorded, and the same named error every gate uses
@@ -3797,15 +4065,19 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # returned `count: 0` identically for "unreachable" and "no
             # results". `search_failed`/`error` are ADDITIVE: every existing
             # key keeps its meaning and both sentinels stay green.
-            failure = getattr(services.search_tool, "last_error", "")
+            failure = getattr(results, "error", "")
+            handed, verdict = _gateway.handed_out(results)
             payload = {
                 "query":   req.query,
-                "results": [r.to_dict() for r in results],
-                "count":   len(results),
+                "results": handed,
+                "count":   len(handed),
                 "search_failed": bool(failure),
+                **({} if verdict is None else {"gateway": verdict}),
             }
             if failure:
                 payload["error"] = failure
+            elif verdict is not None and verdict["withheld"] and not handed:
+                payload["error"] = "the reference gateway kept back what was found"
             return JSONResponse(payload)
         except _actions.ActionNotRecorded as e:
             return _action_not_recorded(e)                  # W10b (D2): never a silent count of 0
@@ -3814,7 +4086,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                 "query":   req.query,
                 "results": [],
                 "count":   0,
-                "error":   str(e),
+                "error":   type(e).__name__,         # its text can hold the words
             })
 
     @app.get("/router/preview")
@@ -4072,6 +4344,8 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
         if refuse is not None:
             return refuse
         identity_mechanism = _identity_mechanism_of(identity)
+        if len(req.search) > MAX_SEARCH_CHARS:              # CM-6
+            return JSONResponse({"error": "search_too_long", "max_chars": MAX_SEARCH_CHARS}, status_code=422)
 
         async def gen():
             working = services.state
@@ -4094,6 +4368,9 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
             # wake is a turn; unstamped, the next cycle would queue the day's
             # number again, or the same questions past their window. Nothing
             # is read or written when none waits (the default: none ever does).
+            # CM-0 — one that somebody answered while it waited, or whose claim
+            # was archived, is not put again.
+            _questions.leave_out_settled(services.store, services.pending_alerts, now=time.time())
             _shown = [p.get("belief_id") for p in services.pending_alerts
                       if isinstance(p, dict) and p.get("type") == "label_question"
                       and p.get("belief_id") is not None]
@@ -4115,6 +4392,7 @@ def create_app(services: NexusServices | None = None) -> FastAPI:
                     curiosity=services.curiosity,
                     search_tool=services.search_tool,
                     search_consents=services.search_consents,
+                    search=req.search.strip() or None,             # CM-6
                     pending_alerts=services.pending_alerts,
                     lineage=services.lineage,
                     scope=_clean_scope(req.scope),

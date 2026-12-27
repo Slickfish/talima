@@ -72,8 +72,10 @@ DELIBERATELY_OPEN = frozenset({
     "/",                    # ui shell
     "/memory",              # ui shell
     "/trace", "/recalls",   # ui shell: the enterprise console's page at its other two addresses (Amendment 14)
+    "/search-setup",        # ui shell: the same page, where it says how to set up a search engine (CM-6)
     "/legacy",              # ui shell: the Phase 8 console, as `/` served it before Amendment 14
     "/app/assets/{asset}",  # the console's built script and stylesheet, by name: nothing from the store
+    "/favicon.ico",         # NEXUS's own icon, a file of the build's (CM-0): nothing from the store
     "/healthz", "/health",  # status
     "/identity",            # W9 (D3): the instance's public key; a stranger checks a credential with it, no token
     "/identity/signed-action",  # W10b (D10, Ruling 8): its caller received a signed request and holds no token

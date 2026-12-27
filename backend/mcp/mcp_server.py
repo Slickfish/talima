@@ -40,7 +40,7 @@ from backend.mcp.coverage import (RECORD_FAILED, RECORDED, RECORDED_WITHOUT_RETR
                                   CoverageStore, counters as coverage_counters)
 from backend.mcp.handles import HandleTable, handle_timeout_seconds
 from backend.mcp.instructions import INSTRUCTIONS, INSTRUCTIONS_VERSION, instructions_hash
-from backend.mcp.scope import declaration as scope_declaration, verify_scope
+from backend.mcp.scope import declaration as scope_declaration, declaration_of
 # W4 — the recall contract's version and per-person declaration are defined
 # once, beside the rows (backend/memory/lineage.py), for `nexus_recall` and the
 # HTTP route alike.
@@ -58,8 +58,9 @@ SERVER_NAME = "nexus"
 # The `mcp` contract's version. 1 = MCP-2; 2 = W0b: `nexus_status` carries
 # `replay_capture` (the switches in force and the kept request bytes).
 # 3 = W6; 4 = W9 (nexus_commit, identity); 5 = W10b (nexus_record_action); 6 = UI-0 (`classification` on
-# nexus_retrieve; `classification` and `reliability` on nexus_assert_confirm, and the `marks` it wrote)
-MCP_CONTRACT_VERSION = 6
+# nexus_retrieve; `classification` and `reliability` on nexus_assert_confirm, and the `marks` it wrote);
+# 7 = CM-6 (`archived` on a belief of nexus_assert_confirm, which `stored` does not count)
+MCP_CONTRACT_VERSION = 7
 HOUSEKEEPING_INTERVAL_SECONDS = 300.0       # KAIROS's poll: the seal's own cadence
 DAEMON_FREE = ("no HTTP server runs in this process, no bearer token exists, and NEXUS "
                "calls no model: the client's model answers between nexus_retrieve and "
@@ -503,7 +504,9 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
         stored unless confirmed is true; a call without it is refused and
         recorded as a declined governed act. `classification` is the
         statement's protective marking and `reliability` the grade of its
-        source, each only as the user gave it.
+        source, each only as the user gave it. A statement that is held and
+        archived stays so: its entry says `archived`, and `stored` does not
+        count it.
         """
         s = runtime.services
         route = "mcp:nexus_assert_confirm"
@@ -542,8 +545,9 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
                     stored.append({"refused": str(e), "subject": t.subject})
                     continue
                 row = s.store.get_by_id(bid)
-                stored.append({"belief_id": bid, "subject": row.subject, "relation": row.relation,
-                               "object": row.object,
+                stored.append({"belief_id": bid,           # CM-6 — stated again, an archived claim stays archived: no question is given it
+                               **({"archived": True} if s.store.left_archived([bid], marks.classification) else {}),
+                               "subject": row.subject, "relation": row.relation, "object": row.object,
                                "as_parsed": {"subject": t.subject, "relation": t.relation, "object": t.object}})
         junction = 0
         if work_unit and getattr(s, "work_units", None) is not None and admitted:
@@ -551,7 +555,7 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
                 session_id=MCP_SESSION_ID, requested_id=work_unit, requested_type=None,
                 accountable=runtime.owner, actor=None, boundary=None)
             junction = s.work_units.admit(admitted, unit["work_unit_id"], turn=s.state.turn_count, lineage_id=None)
-        return AssertConfirmOut(sentence=text, stored=sum(1 for b in stored if "belief_id" in b),
+        return AssertConfirmOut(sentence=text, stored=sum(1 for b in stored if "belief_id" in b and "archived" not in b),
                                 refused=sum(1 for b in stored if "refused" in b),
                                 beliefs=stored, shaped=True, admitted_to_unit=junction,
                                 marks=marks.declared(len(set(admitted))) if marks else None)
@@ -626,8 +630,7 @@ def build_server(runtime: NexusRuntime, *, with_lifespan: bool = True):
             return json.dumps({"error": "unknown lineage_id", "lineage_id": lineage_id})
         payload = rec.to_dict()
         payload["verify"] = s.lineage.verify_record(lineage_id)
-        payload["scope_declaration"] = scope_declaration(rec.record_scope)
-        payload["scope_declaration"]["violations"] = verify_scope(rec)
+        payload["scope_declaration"] = declaration_of(rec)
         return json.dumps(payload, sort_keys=True)
 
     return server

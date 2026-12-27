@@ -156,6 +156,7 @@ def test_the_split_crossing_state_is_pinned():
     assert "learning_mode=learning_declaration()" in src
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_the_model_call_sits_between_the_cascade_and_extraction_on_the_rig(tmp_path, monkeypatch):
     """Item 1, traced: on CE's run-1 rig the first provider call is after the
     cascade and the request hash, and before extraction and the record. That
@@ -442,6 +443,7 @@ def test_the_evidence_classes_name_no_client_self_report():
 # 5. The history path has no object — the cascade over the block alone
 # ---------------------------------------------------------------------------
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_the_block_alone_never_reaches_tier_1(tmp_path, monkeypatch):
     """Item 5. Under MCP NEXUS's block is one message in a prompt it never
     sees: the estimate is over the prefix and the block, with no messages.

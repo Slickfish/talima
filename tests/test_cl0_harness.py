@@ -258,10 +258,10 @@ def test_m1_the_measurement_prints_the_figures_the_spec_states(tmp_path):
     assert (live["zero_other_subject"], live["other_subject"], live["other_subject_cited"]) == (16, 16, 0)
     assert "live against frozen: the requests differ at turns [4, 7]" in done.stdout
     renders = {one["name"]: one["totals"] for one in found["renders"]}
-    assert list(renders) == ["default", "association", "omit", "floor 0.05", "omit and floor 0.05"]
-    assert [(r["injected"], r["zero"], r["cited"]) for r in renders.values()] == [
+    said = ["as of 1.4.0", "association", "own answers out", "floor 0.05", "omit and floor 0.05"]       # CM-2 named them again
+    assert [(renders[one]["injected"], renders[one]["zero"], renders[one]["cited"]) for one in said] == [
         (67, 35, 17), (67, 35, 17), (16, 0, 5), (32, 0, 10), (16, 0, 5)]
-    assert renders["association"]["shown_unconfirmed"] == 51 and renders["omit"]["withheld_unconfirmed"] == 51
+    assert renders["association"]["shown_unconfirmed"] == 51 and renders["own answers out"]["withheld_unconfirmed"] == 51
     assert renders["floor 0.05"]["withheld_under_floor"] == 35
     assert done.stdout.splitlines()[0].startswith("store: a temporary fixture made here"), "law 15: the store first"
     if SPEC.exists():                                    # the spec is the run's, and not in the public tree

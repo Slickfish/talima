@@ -144,7 +144,7 @@ def pg_store(tmp_path):
         store = TripleStore(StoreTarget.postgres(PG_URL, schema=schema))
         for i in range(3):
             store.add(subject="ganymede", relation="orbits", object=f"jupiter {i}", weight=0.8, tier=1,
-                      granularity=Granularity.TOPIC, source="asserted")
+                      granularity=Granularity.TOPIC, source="human_assertion")
         LineageStore(StoreTarget.postgres(PG_URL, schema=schema)).close()
         store.close()
         with psycopg.connect(PG_URL, autocommit=True) as c:
@@ -914,7 +914,7 @@ def write_path(tmp_path):
         built.append((schema, roles))
         store = TripleStore(StoreTarget.postgres(PG_URL, schema=schema))
         store.add(subject="io", relation="orbits", object="jupiter", weight=0.5, tier=1,
-                  granularity=Granularity.TOPIC, source="asserted")
+                  granularity=Granularity.TOPIC, source="human_assertion")
         LineageStore(StoreTarget.postgres(PG_URL, schema=schema)).close()
         store.close()
         with psycopg.connect(PG_URL, autocommit=True) as c:

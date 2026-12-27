@@ -195,6 +195,7 @@ def test_a_semantically_retrieved_belief_says_so(tmp_path, monkeypatch):
 # SENTINEL 2 — provenance still governs the order
 # ---------------------------------------------------------------------------
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_similarity_cannot_lift_a_paraphrase_over_a_human_assertion(
         tmp_path, monkeypatch):
     """Packet Q's inversion, attempted through the new door.
@@ -226,6 +227,7 @@ def test_similarity_cannot_lift_a_paraphrase_over_a_human_assertion(
         "inversion is back: " + str([(h.triple.source, h.similarity) for h in hits]))
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_order_is_invariant_to_similarity(tmp_path, monkeypatch):
     """The strong form, and the one an AST guard cannot fake.
 
@@ -389,11 +391,12 @@ def test_archived_beliefs_are_not_semantically_retrievable(tmp_path, monkeypatch
     store = _corpus(tmp_path)
     idx = _index_everything(store)
     claim = [t for t in store.all() if t.source == HUMAN][0]
-    store.archive_ids([claim.id], reason="test")
 
     q = "what do we know about cardiac safety?"
-    hits = TripleRetriever(store, semantic=idx).retrieve(
-        q, top_k=20, query_embedding=toy_embed(q))
+    ask = lambda: TripleRetriever(store, semantic=idx).retrieve(q, top_k=20, query_embedding=toy_embed(q))   # noqa: E731
+    assert any(h.triple.id == claim.id for h in ask()), "non-vacuity: it is found before"
+    store.archive_ids([claim.id], reason="test")
+    hits = ask()
     assert not any(h.triple.id == claim.id for h in hits)
 
 
@@ -512,6 +515,9 @@ def test_the_claim_must_win_a_slot_against_a_realistic_store(
     assert len(store.all()) > 300, "the corpus is not large enough to bind"
     idx = _index_everything(store)
     q = "what do we know about cardiac safety?"
+    from backend.kb import injection
+    assert len(idx.search(toy_embed(q), k=10_000, min_similarity=-1.0, why=injection.rule(store).why)) > 100, (
+        "next to nothing competes for the slots: what a setting leaves out takes none")
     hits = TripleRetriever(store, semantic=idx).retrieve(
         q, top_k=20, query_embedding=toy_embed(q))
     assert any(h.triple.source == HUMAN for h in hits), (

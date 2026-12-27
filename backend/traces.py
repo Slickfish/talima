@@ -24,10 +24,13 @@ from backend import request_view
 from backend.kb import as_of as _as_of
 from backend.kb.schema import SUBSTRATE_RELATIONS
 from backend.kb.tiered_store import SOURCE_CLASS, UNKNOWN_CLASS
+from backend.learn.labels import about_the_answer
 from backend.memory.lineage import FULL_TURN, INTERCEPTED, RECORD_SCOPES
 
 ROUTE = "/lineage/search"
-CONTRACT_VERSION = 2                         # 2: `review=awaiting`, `order`, and `answer_readable` on a row of that queue
+CONTRACT_VERSION = 4                         # 2: `review=awaiting`, `order`, and `answer_readable` on a row of that queue
+#                                              3: `record_scope` null on a disposed record's row (CM-0); the flag `all_left_out` (CM-2)
+#                                              4: `review.about`, which says what the review judged (CM-4)
 
 #: What each flag says, on the payload too, so no reader has to guess.
 FLAGS = {
@@ -36,6 +39,8 @@ FLAGS = {
     "self_sourced": "every source from this instance's memory is something it made out of its own earlier turns, and "
                     "none of them came from a person or from outside; what else the turn was given is not looked at here",
     "prominence_zero": "this turn was given a source at prominence 0.00",
+    "all_left_out": "memory held something on the question and a setting gave none of it a place; `n` counts the rows by the "
+                    "record's `context.withheld`, and `at_least` is there on a record from before 1.5.0, which can have missed some",
     "gateway_withheld": "the reference gateway kept a web search result from the model",
 }
 #: Every class of source, on one side or the other (held by a test, so a new class is a decision).
@@ -105,8 +110,10 @@ def use_tested(record_scope: "str | None", injected, disposed: bool) -> "bool | 
     return record_scope != INTERCEPTED
 
 
-def flags_of(injected, ts: float, gateway: "dict | None", claims: "dict[int, Claim]", search: "dict | None") -> list:
-    """What stands out in what one record was shown, each with how many of how many."""
+def flags_of(injected, ts: float, gateway: "dict | None", claims: "dict[int, Claim]", search: "dict | None",
+             context: "dict | None" = None, *, higher: bool = False) -> list:
+    """What stands out in what one record was shown, each with how many of how many. `higher`: whether a turn or a claim here has
+    carried a level above the one this is told at, where a count that an earlier release made over every level is not told."""
     ids = [int(i["belief_id"]) for i in injected if i.get("belief_id") is not None]
     out = []
 
@@ -120,26 +127,33 @@ def flags_of(injected, ts: float, gateway: "dict | None", claims: "dict[int, Cla
         flag("self_sourced", ids)
     flag("prominence_zero", [int(i["belief_id"]) for i in injected if i.get("belief_id") is not None
                              and i.get("weight_at_injection") is not None and f"{i['weight_at_injection']:.2f}" == "0.00"])
+    left_out, whole = sum(((context or {}).get("withheld") or {}).values()), bool((context or {}).get("withheld_of"))
+    if left_out and not ids and (whole or not higher):
+        out.append({"flag": "all_left_out", "n": left_out, "of": left_out, **({} if whole else {"at_least": True})})
     if gateway and gateway.get("withheld"):
         out.append({"flag": "gateway_withheld", "n": gateway["withheld"], "of": gateway["admitted"] + gateway["withheld"],
                     "by_rule": gateway["by_rule"]})
     return out
 
 
+ANSWER_ALONE, ANSWER_AND_CLAIMS = "answer", "answer and claims"     # CM-4: what a review judged; the second is every review before it
+
+
 def reviews(conn) -> "dict[str, dict]":
-    """`{lineage_id: what the latest accepted act on that record says}`. An act on claims reviews no record, also when
-    it names the record they were shown in, and neither does a supersede, which says a claim was replaced."""
+    """`{lineage_id: what the latest accepted act on that record says}`, and what that act judged. An act on claims reviews no
+    record, also when it names the record they were shown in, and neither does a supersede, which says a claim was replaced."""
     acts: dict = {}
     for r in conn.execute("SELECT event_id, ts, direction, references_json FROM outcome_events "
                           "WHERE accepted = 1 AND recall_count IS NULL").fetchall():
         about = json.loads(r["references_json"] or "{}") or {}
         named = None if about.get("belief_ids") else about.get("lineage_id")
         if named and r["direction"] in SAYS:
-            acts.setdefault(str(named), []).append((float(r["ts"]), str(r["event_id"]), SAYS[r["direction"]]))
-    return {lid: {"state": max(said)[2], "n": len(said), "at": max(said)[0]} for lid, said in acts.items()}
+            acts.setdefault(str(named), []).append((float(r["ts"]), str(r["event_id"]), SAYS[r["direction"]],
+                                                    ANSWER_ALONE if about_the_answer(about) else ANSWER_AND_CLAIMS))
+    return {lid: {"state": max(said)[2], "n": len(said), "at": max(said)[0], "about": max(said)[3]} for lid, said in acts.items()}
 
 
-UNREVIEWED = {"state": "none", "n": 0, "at": None}
+UNREVIEWED = {"state": "none", "n": 0, "at": None, "about": None}
 
 
 # ---------- the list ----------
@@ -193,7 +207,7 @@ def asked(*, q: str, flag: str, review: str, record_scope: str, scope: str, work
 def page(services, view, want: Asked) -> dict:
     """The records `want` asks for at `view`'s level, in the order it asks for, as far as one request reads."""
     lineage, conn = services.lineage, services.store.conn
-    said, claims, disposed = reviews(conn), {}, lineage.tombstoned()
+    said, claims, disposed, higher = reviews(conn), {}, lineage.tombstoned(), bool(_one_level.higher_levels(services, view))
     superseded = _one_level.superseded(services, view)
     rows, read, weighed, last, more, full = [], 0, 0, want.before, True, False
     while more and not full and len(rows) < want.limit and read < READ_MAX:
@@ -215,9 +229,10 @@ def page(services, view, want: Asked) -> dict:
         for at, row in enumerate(batch, 1):
             last, read = (float(row["ts"]), row["lineage_id"]), read + 1
             row["search"] = search_of(searches.get(row["lineage_id"], []), row["gateway"])
-            row["flags"] = flags_of(row["injected"], float(row["ts"]), row["gateway"], claims, row["search"])
+            row["flags"] = flags_of(row["injected"], float(row["ts"]), row["gateway"], claims, row["search"],
+                                    json.loads(row["context_json"]) if row["context_json"] and not row["injected"] else None, higher=higher)
             row["review"] = said.get(row["lineage_id"], UNREVIEWED)
-            row["awaiting"] = awaits(row, row["lineage_id"] in disposed)
+            row["awaiting"] = awaits(row, row["lineage_id"] in disposed, claims)
             if _wanted(want, row, kept):
                 rows.append(row)
                 if len(rows) == want.limit:
@@ -252,12 +267,14 @@ def _kept_words(lineage, batch: list, claims: dict) -> dict:
         *(words.get(i.get("belief_id"), "") for i in row["injected"])]).lower() for row in batch}
 
 
-def awaits(row: dict, disposed: bool) -> bool:
+def awaits(row: dict, disposed: bool, held: dict) -> bool:
     """Whether nobody has reviewed this answer and a review of it would count: the outcome route counts one for each
-    claim the record injected and did not mark uncited. There must be an answer to judge: a disposed record's is gone,
-    and a turn that got none back has none."""
+    claim the record injected and did not mark uncited, of those the store holds (`held`: `claims_now`'s). There must be
+    an answer to judge: a disposed record's is gone, and a turn that got none back, or an error in its place, has none."""
     return (row["review"]["state"] == "none" and not disposed and row["said_hash"] != answer_view.NOTHING
-            and any(i.get("belief_id") is not None and i.get("cited") is not False for i in row["injected"]))
+            and answer_view.error_status(row["record_scope"], row["model_id"], row["said_hash"]) is None
+            and any(i.get("belief_id") is not None and int(i["belief_id"]) in held and i.get("cited") is not False
+                    for i in row["injected"]))
 
 
 def _readable(services, row: dict) -> dict:
@@ -279,10 +296,12 @@ def _wanted(want: Asked, row: dict, kept: "dict | None") -> bool:
 
 
 def _used(row: dict, disposed: bool) -> "int | None":
-    """How many of its sources the answer used; None where nobody looked, or the record does not say of each, as the
-    first builds' do not."""
+    """How many of its sources the answer used; None where nobody looked, where the record does not say of each, as the
+    first builds' do not, or where an error stood in the answer's place: what was looked through was the error's words."""
     said = [i.get("cited") for i in row["injected"]]
-    return None if None in said or not use_tested(row["record_scope"], row["injected"], disposed) else sum(map(bool, said))
+    if None in said or not use_tested(row["record_scope"], row["injected"], disposed):
+        return None
+    return None if answer_view.error_status(row["record_scope"], row["model_id"], row["said_hash"]) is not None else sum(map(bool, said))
 
 
 def _shown(row: dict, question: tuple, lineage, disposed) -> dict:
@@ -292,7 +311,7 @@ def _shown(row: dict, question: tuple, lineage, disposed) -> dict:
     return {
         "lineage_id": row["lineage_id"], "ts": row["ts"],
         "question": None if text is None else text[:QUESTION_SHOWN], "question_chars": None if text is None else len(text),
-        "question_missing": missing, "model_id": row["model_id"], "record_scope": row["record_scope"] or FULL_TURN,
+        "question_missing": missing, "model_id": row["model_id"], "record_scope": None if gone else row["record_scope"] or FULL_TURN,
         "scope": row["scope"], "work_unit_id": row["work_unit_id"], "sealed": row["sealed_block"] is not None,
         "sources": len(row["injected"]), "cited": _used(row, gone), "web_search": row["search"],
         "disposed": gone, "flags": row["flags"], "review": row["review"],

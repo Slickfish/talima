@@ -287,6 +287,8 @@ FROZEN_IDENTIFIERS = {
     'NEXUS_IDENTITY_HEADER': 'setting',
     'NEXUS_INFERENCE_SEED': 'setting',
     'NEXUS_INJECTION_MIN_WEIGHT': 'setting',    # CL-0: a row under this weight at injection fills no slot
+    'NEXUS_ASSOCIATIONS_AT_ZERO': 'setting',    # CM-2: an association worth 0.00 is given no slot
+    'NEXUS_ASKED_WORDS': 'setting',    # CM-2: the words of questions asked before are under the associations' share
     'NEXUS_INGEST_GATE': 'setting',
     # W10c — the interceptor's five settings (docs/CONTRACTS.md, docs/INTERCEPTOR.md).
     'NEXUS_INTERCEPT_DATA_ROOT': 'setting',
@@ -488,6 +490,7 @@ FROZEN_IDENTIFIERS = {
     'sha256:7d102a08454be766': 'message',    # is not on PATH: the hosted store's backup needs the PostgreSQL client 
     'sha256:7fb69c66c4853807': 'message',    # proxy mode: this process took the login from the identity header of a 
     'sha256:7fecbc03da30076a': 'message',    # per-person rows: governed acts are attributable to their actor by cons
+    'sha256:8026503189acbea5': 'message',    # per-person rows: each record names the identity that was answerable fo
     'sha256:84e4094b65bcdd83': 'message',    # owner not set: NEXUS_OWNER_IDENTITY is unset, so this process answers 
     'sha256:8f5ce54f70218fa1': 'message',    # PyInstaller's run-time hook for it (pyi_rth_pkgres) subclasses pkg_res
     'sha256:8f60a8024a23db15': 'message',    # import json, sys def emit(out): print(json.dumps(out), flush=True) sys
@@ -506,7 +509,6 @@ FROZEN_IDENTIFIERS = {
     'sha256:cd3093e54ca0298c': 'message',    # # verify_deploy's other-database probe (V10). import json, sys CONFIG 
     'sha256:d561406f5ba922ec': 'message',    # the tombstoned record's credential, issued in the other session, verif
     'sha256:e371c3fe645c8267': 'message',    # REFUSED: this is a hosted store's backup (its manifest names postgres)
-    'sha256:f0f005812f7682d9': 'message',    # per-person rows: each record names the identity that was answerable fo
     'sha256:f9ccd2636f95bf3d': 'message',    # NEXUS resolves lineage_id and belief_ids. There is no claim registry (
     'sha256:fbb82ffdd757b563': 'message',    # NEXUS: proxy mode with no owner (NEXUS_OWNER_IDENTITY is unset): every
     'sha256:febb4182ea30479d': 'pinned',    # Transaction time only: when NEXUS admitted, archived or superseded a c
@@ -705,6 +707,8 @@ FROZEN_SITES = {
     ),
     'backend/kb/injection.py': (
         'NEXUS_SELF_EXTRACTION_RENDER',
+        'NEXUS_ASSOCIATIONS_AT_ZERO',
+        'NEXUS_ASKED_WORDS',
         'NEXUS_INJECTION_MIN_WEIGHT',
     ),
     'backend/kb/learned_order.py': (
@@ -943,7 +947,7 @@ FROZEN_SITES = {
     'backend/memory/lineage.py': (
         'sha256:4f0eb895923f8d6f',
         'sha256:a88fad8aa706ddbd',
-        'sha256:f0f005812f7682d9',
+        'sha256:8026503189acbea5',
         'sha256:0801c63a1f9c7788',
     ),
     'backend/memory/neocortex.py': (
@@ -1134,8 +1138,6 @@ FROZEN_SITES = {
         'nexus-bundle-smoke-',
     ),
     'scripts/cl_loop_measure.py': (
-        'NEXUS_SELF_EXTRACTION_RENDER',
-        'NEXUS_INJECTION_MIN_WEIGHT',
         'NEXUS_',
         'NEXUS_LEARNING',
         'NEXUS_CALIBRATION_LOG',

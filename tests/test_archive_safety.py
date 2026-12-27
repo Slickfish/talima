@@ -458,22 +458,26 @@ def test_archived_rows_remain_on_every_record_surface(tmp_path, surface):
 # L.0.5 — what actually motivates this packet
 # ---------------------------------------------------------------------------
 
-def test_decay_alone_never_removes_a_belief_from_retrieval(tmp_path):
+FADED = {"a claim": dict(relation="is_a", object="session", source="wikidata"),
+         "an association": dict(relation="co_activated", object="session", source="hippocampus_consolidation")}
+
+
+@pytest.mark.parametrize("kind, release", [("a claim", None), pytest.param("an association", "1.4.0", marks=pytest.mark.memory_as_of("1.4.0"))])
+def test_decay_alone_never_removes_a_belief_from_retrieval(tmp_path, kind, release):
     """INVERTED SENTINEL — its passing is the finding, and it is the reason
     Packet L is not redundant work.
 
-    A consolidation row aged 400 days sits at the absorbing floor: tier 3,
-    current_weight 0.000. It is still returned by every retrieval path,
-    because `search_terms` and `get_relevant` order by the STORED weight — a
-    monotone record field — and no path applies a prominence floor.
+    A row aged 400 days sits at the absorbing floor: tier 3,
+    current_weight 0.000. It is still returned by every retrieval path: no
+    path applies a prominence floor to a claim unless the operator sets one.
 
-    Tier and decay govern RANK. Only `archived` governs PRESENCE.
+    Tier and decay govern RANK. Only `archived` governs PRESENCE — of a
+    claim. CM-2 changed it for an association, by the operator's ruling of 26
+    December: one worth 0.00 is given to no question. It is in the store and
+    in `search_terms`, and `NEXUS_ASSOCIATIONS_AT_ZERO=show` gives it again.
     """
     store = TripleStore(tmp_path / "kb.db")
-    tid = store.add(subject="quantum", relation="co_activated",
-                    object="session", weight=0.9, tier=1,
-                    granularity=Granularity.SESSION,
-                    source="hippocampus_consolidation")
+    tid = store.add(subject="quantum", weight=0.9, tier=1, granularity=Granularity.SESSION, **FADED[kind])
     old = time.time() - 400 * DAY_SECONDS
     store.conn.execute(
         "UPDATE triples SET last_fired = ?, created_at = ? WHERE id = ?",
@@ -493,13 +497,21 @@ def test_decay_alone_never_removes_a_belief_from_retrieval(tmp_path):
     assert any(x.id == tid for x in store.search_terms(["quantum"], limit=20))
 
 
+def test_an_association_that_has_faded_out_is_given_to_no_question(tmp_path):
+    """CM-2 — the exception, at what ships: in the store, and not in an answer."""
+    store = TripleStore(tmp_path / "kb.db")
+    tid = store.add(subject="quantum", weight=0.9, tier=1, granularity=Granularity.SESSION, **FADED["an association"])
+    old = time.time() - 400 * DAY_SECONDS
+    store.conn.execute("UPDATE triples SET last_fired = ?, created_at = ? WHERE id = ?", (old, old, tid))
+    store.conn.commit()
+    assert list(TripleRetriever(store).retrieve("tell me about quantum", top_k=10)) == []
+    assert store.get_by_id(tid).archived is False and any(x.id == tid for x in store.search_terms(["quantum"], limit=20))
+
+
 def test_only_archiving_removes_the_fully_decayed_belief(tmp_path):
     """The other half of the pair: archival does what decay does not."""
     store = TripleStore(tmp_path / "kb.db")
-    tid = store.add(subject="quantum", relation="co_activated",
-                    object="session", weight=0.9, tier=1,
-                    granularity=Granularity.SESSION,
-                    source="hippocampus_consolidation")
+    tid = store.add(subject="quantum", weight=0.9, tier=1, granularity=Granularity.SESSION, **FADED["a claim"])
     old = time.time() - 400 * DAY_SECONDS
     store.conn.execute(
         "UPDATE triples SET last_fired = ?, created_at = ? WHERE id = ?",
@@ -508,7 +520,7 @@ def test_only_archiving_removes_the_fully_decayed_belief(tmp_path):
     store.rebalance()
     assert TripleRetriever(store).retrieve("quantum", top_k=10), "non-vacuity"
 
-    store.archive("quantum", "co_activated", "session")
+    store.archive("quantum", "is_a", "session")
     assert TripleRetriever(store).retrieve("quantum", top_k=10) == []
     assert store.get_by_id(tid) is not None, "still on the record surface"
 

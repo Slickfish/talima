@@ -305,7 +305,8 @@ last error. The recipient checks the stamps with `--tsa-cert <the authority's ce
 ## Actions recorded beside the answers (W10b)
 
 **What is recorded.** Every request NEXUS sends for a person is an action: the web search (a turn the person
-consented to, or `POST /search/execute`) and each request the two online seeds send. Its row is written before the
+consented to, or `POST /search/execute`), the look for a search engine, each request to Wikidata that "Bring in facts"
+sends, and each request the two online seeds send. Its row is written before the
 request leaves, or the request is not sent; its outcome (status, and the SHA-256 of the body received) is written
 before the result is used, or the result is withheld. Either failure is named: `503 action_not_recorded` on a
 route (a seed says how much it admitted before it stopped, `seeded_before_the_stop`), and a
@@ -313,11 +314,9 @@ route (a seed says how much it admitted before it stopped, `seeded_before_the_st
 header is recorded by name and fingerprint, never its value. Model calls, probes and anchoring are not actions.
 
 **Reading them.** `/lineage/{id}` lists a turn's actions; `GET /actions/{id}` (token) is an action's receipt,
-naming who was accountable; `/cortex/stats.actions` counts them by class (runtime, client reported) and state. A
-route's actions (a seed's requests, `POST /search/execute`) are listed by no route yet: their ids are in the store,
-for example, with Python's own sqlite3 and the store opened read-only,
-`python -c "import sqlite3; c = sqlite3.connect('file:data/kb.db?mode=ro', uri=True); print(c.execute('SELECT action_id, kind, trigger_route, state FROM action_records').fetchall())"`
-(BACKLOG W11-B1).
+naming who was accountable; `/cortex/stats.actions` counts them by class (runtime, client reported) and state. The
+actions on no record (a look-up's, a seed's, `POST /search/execute`, and those of a turn that failed before its record was
+written) are listed by `GET /actions` (token), the newest first, with no person named and no word that was sent.
 After the next seal, `python nexus_verify.py --action action.json --identity identity.json` checks a receipt
 offline. An MCP client reports its own actions with `nexus_record_action`; those are `client_reported`, never
 counted as runtime: NEXUS did not see them happen.
@@ -387,17 +386,19 @@ serves.
   the first day and before anything is learned: read a few answers on Traces that day.
 - **trails laid between relations**: what the freeze put off. Nothing you are shown rests on it unless you switched
   `NEXUS_TRAIL_SLOTS` on.
-- **live claims stand level with another in tier and stored weight**: where more claims match a word than a search
-  takes, the one written first is taken first. While learning is frozen only a claim that an answer, you or a seed run
-  says again moves up, and the others are left out every time. Once it is live the tiers move, and younger claims come
-  forward.
+- **live claims that a question may be given stand level with another in tier and prominence**: where more claims match a
+  word than a search takes, the one written first of them is taken first. While learning is frozen only a claim that an
+  answer, you or a seed run says again moves up. Once it is live the tiers move, and younger claims come forward. (With the
+  three rollbacks of "What an answer is drawn from" set, the order goes by stored weight and not by prominence, as before
+  1.5.0, and many more stand level: the others are then left out every time.)
 - **THE BASELINE**: what the last 30 days of the record were shown and used. The script of step 5 reads the same days again
   and holds the time after against them, a turn.
 
 **What says do not unfreeze.** The last lines say `DO NOT UNFREEZE`, and why. Learning is live already: go to step 5.
 The baseline counted a second way is not the same, so it cannot be believed: run `scripts/unit_ledger.py`. Some of its
 turns are not marked frozen, so what learning does may be in it already: name fewer days with `--days`, or use it frozen
-for longer. Fewer than 30 turns to compare with: use it frozen for longer. Your settings ask a pair for more episodes
+for longer. It was not drawn from memory in one way, because 1.5.0 or you changed what a question is given: name fewer days,
+back to the change, or use it as it is for longer. Fewer than 30 turns to compare with: use it frozen for longer. Your settings ask a pair for more episodes
 than can happen in that time: `.env` still holds `NEXUS_RECURRENCE_THRESHOLD=999`, or another high figure, which is how
 consolidation was muted before there was a freeze switch. Take the line out and run the script again. The first cycle
 would add an association: do not go on until you know what counted those uses. "Nothing here says not to" is not advice
@@ -473,11 +474,17 @@ Every script that reads the instance opens it read-only and names the
 database on its first line (law 15). Run them on the instance's
 data root, or on a stopped copy of it.
 
-## Reviewing answers so that they count (UF-1)
+## Reviewing answers so that they count (UF-1, CM-4)
 
-What NEXUS learns from is what a person says of its answers, so the count of labels is what everything learned waits on.
-On `/trace`, **To review, oldest first** lists the answers nobody has reviewed whose review would count for a claim, and
-each says whether its answer can be read. Read it, say right, wrong or not sure, and go to the next.
+There are two questions, and they are apart. **Was this answer right?** is about the answer as a whole: right, wrong or not sure.
+It is recorded, sealed and counted, and it moves no claim. **Are the claims it used right?** lists each claim the answer
+used, in words, with "This is right" and "This is wrong": that is the label, and what NEXUS learns from, so the count of
+labels is what everything learned waits on. An answer that is wrong beside a claim that is true gets "Wrong" above and
+"This is right" below. The reviews you made before 1.5.0 said both in one word, and are read as that.
+
+You find both under each answer on Ask, under **Was this answer right?**, and beside a record on Traces. There
+**To review, oldest first** lists the answers nobody has judged that used a claim, and each says whether its answer can be
+read. Read it, answer both questions, and go to the next.
 
 A record holds the hash of its answer and none of its words. The page shows them where a copy exists and its hash is the
 record's, which this browser works out itself:
@@ -491,9 +498,44 @@ Disposing of a record deletes the copy beside it, and its request unless another
 delete the requests kept of later turns of the conversation: those can still carry the answer, and the question, for as
 long as they are kept. The file `NEXUS_CITATION_CAPTURE` writes keeps the answer's words as well, if it was on.
 
-Where the words were not kept the page says so above the buttons, and a review counts for the same claims all the same.
+Where the words were not kept the page says so above the buttons, and records what you say all the same.
 With `NEXUS_LABEL_QUESTIONS=on` the list also shows the questions about single claims that nobody has answered. `python
-scripts/cl_label_count.py --db data/kb.db` prints the labels you have; it only reads.
+scripts/cl_label_count.py --db data/kb.db` prints the labels you have, and the verdicts on answers apart; it only reads.
+
+## Stating a fact yourself (CM-3)
+
+What you state yourself is the surest thing the store can hold: it fades slowest, and it stands before what an outside
+source or the model itself said. On Ask, **State a fact** takes it in three boxes, who or what, what about it, and the rest: "The build
+server", "runs on", "Debian 12". **See what will be kept** shows the row as it will be stored, or which rule refuses it and
+for which box. **Keep it** stores that row, and is there only while the row is. Until then nothing is written.
+
+Say one thing at a time. "SQLite but will run on Postgres also" is kept as one long object, which an answer will hardly
+ever repeat, so nothing would show that it was used; the form suggests the first half alone. Write the thing's name and
+not "it" or "we": who reads the row next year does not know what you meant.
+
+A sentence that states something is also noticed when you type it as a question, and offered under the answer. For most
+sentences the form opens there, filled in with what NEXUS read: that is a guess by a list of words, so look at each box,
+then see what will be kept, then keep it. A sentence built on "is" or "was" is offered with its row, its three parts in
+boxes, as it always was: **Keep it** stores that row, right or wrong, and **Change it** opens the form.
+
+## A trial's policy, and putting back the one before it (CM-5)
+
+What a review of an answer may move is set by the policy in force, and as shipped it may move nothing. `python
+scripts/acceptance_governed_adaptation.py` proves on your own instance that a policy works: it installs a trial's, which
+permits 0.05 an act and 0.2 in all for one claim, and moves by it the claims its question's answer used that were read out of
+answers or brought in from outside; one that a person stated is not moved. **That policy stays in force until another is
+installed.** The script says so at its end and asks whether to put back the one that was there before; type `yes`. Anything
+else leaves the trial in force.
+
+To see which policy is in force now, stop NEXUS and run `python scripts/unfreeze_decision.py --db data/kb.db`: its last part
+names the policy, says whether it is a trial's, what it permits, and how many claims it has moved, up and down. While NEXUS
+runs, `GET /cortex/stats` says all but the last of these (`policy`). To put back the one before a trial that an earlier run
+left, with NEXUS running:
+
+    python scripts/acceptance_governed_adaptation.py --put-back
+
+It names both, asks the same question and changes nothing without `yes`. What the trial has moved stays moved: each move is
+an act on the record, and a claim's page of acts (`GET /belief/<id>/provenance`) lists them.
 
 ## The ledger per work unit (UF-2)
 
@@ -541,9 +583,27 @@ not zero. Then it says what `scripts/archive_pregate.py` would do, which judges 
 archive it, leave it because a sealed record used it (I-4), or not touch it.
 
 A class is no verdict on a row. Associations have a script of their own that archives them, `scripts/archive_consolidation.py`;
-the other two have none. What you can do about the second, and with it most of the first, is to keep those claims out of the
-prompt until a person has confirmed them: `NEXUS_SELF_EXTRACTION_RENDER=omit`, or `=association` to have them shown as
-unconfirmed. Neither changes the store.
+the other two have none. The second, and with it most of the first, is kept out of the prompt until a person has confirmed
+it, unless you set that aside (below). Nothing of that changes the store.
+
+## What an answer is drawn from (CM-2)
+
+Since 1.5.0 a question is given what you or an outside source stated and what you confirmed. What NEXUS read out of its own
+answers is kept, and is given no place until somebody has confirmed it. **On an instance with few stated facts an answer
+has fewer sources than before, or none**: that is the change at work, and not a loss. Where it leaves an answer with no source
+Ask says how many statements were left out, and Traces says it under the sources of every answer. To have more to answer from,
+state facts. A claim read out of an answer is confirmed by "This is right" on that claim, where a later answer used it: beside its
+record on Traces, or under the answer in Ask. As NEXUS ships, no page confirms one that no answer has used, so state it yourself.
+
+| To put back | In `.env`, then restart |
+|---|---|
+| claims from earlier answers, each shown as a claim | `NEXUS_SELF_EXTRACTION_RENDER=claim` (or `=association`: shown apart, as unconfirmed) |
+| associations whose prominence is 0.00 | `NEXUS_ASSOCIATIONS_AT_ZERO=show` |
+| the words of questions asked before, counted as claims and not as associations | `NEXUS_ASKED_WORDS=uncapped` |
+
+With all three, and no floor, a question is answered as 1.4.0 answered it. `GET /cortex/stats` says under `injection` what is in
+force, and each record says what was in force when it was written and how many rows were left out as unconfirmed, at 0.00 or
+under a floor. What the fifth of the places that associations have cuts is not counted.
 
 ## Deploying (W3)
 

@@ -274,6 +274,20 @@ def still_open(store, lineage, asker: "Asker | None", *, now: float) -> list:
     return [offer(Candidate(claim=row, rests_on=rests_on.get(row.id, 0), evidence=known[row.id]), order()) for row in rows]
 
 
+def leave_out_settled(store, waiting: list, *, now: float) -> None:
+    """CM-0 — take out of the queue, in place, the cards whose question somebody answered while they waited there, by the
+    rule `still_open` reads the open ones with, and those whose claim is archived or gone. Reads nothing when none waits."""
+    cards = [p for p in waiting if isinstance(p, dict) and p.get("type") == ALERT_TYPE and p.get("belief_id") is not None]
+    if not cards:
+        return
+    answered, settled = ledger.asked_since(store.conn, now - QUESTION_WINDOW_DAYS * DAY), []
+    for card in cards:
+        row = None if card["belief_id"] in answered else store.get_by_id(card["belief_id"])
+        if row is None or row.archived:
+            settled.append(card)
+    waiting[:] = [p for p in waiting if not any(p is card for card in settled)]
+
+
 def declaration(asker: "Asker | None", *, now: float) -> dict:
     """The switch, the cap, the window, the order in force with its measurement, and what this process has
     offered: for a status surface (I-6)."""

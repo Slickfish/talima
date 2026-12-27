@@ -184,6 +184,7 @@ def a_store(tmp_path):
     return store, made
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_off_the_retriever_makes_no_call_into_the_component(tmp_path, monkeypatch):
     store, _made = a_store(tmp_path)
     try:
@@ -200,6 +201,7 @@ def test_off_the_retriever_makes_no_call_into_the_component(tmp_path, monkeypatc
         store.close()
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_on_the_component_deals_the_order_inside_a_class_and_the_hits_name_it(tmp_path, monkeypatch):
     store, made = a_store(tmp_path)
     try:
@@ -224,6 +226,7 @@ def test_on_the_component_deals_the_order_inside_a_class_and_the_hits_name_it(tm
         store.close()
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_on_a_store_a_preferred_model_claim_stays_below_the_assertion_that_outranked_it(tmp_path, monkeypatch):
     """The verifier's probe, as a test: two extracted claims either side of a person's assertion."""
     store = TripleStore(tmp_path / "kb.db")
@@ -245,6 +248,7 @@ def test_on_a_store_a_preferred_model_claim_stays_below_the_assertion_that_outra
         store.close()
 
 
+@pytest.mark.memory_as_of("1.4.0")
 @pytest.mark.parametrize("named", [None, {}])
 def test_scores_that_name_no_component_move_nothing(tmp_path, monkeypatch, named):
     """Rule 3: the record names what dealt the order. A component that hands back scores and names nothing has
@@ -263,6 +267,7 @@ def test_scores_that_name_no_component_move_nothing(tmp_path, monkeypatch, named
         store.close()
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_a_component_that_applied_nothing_leaves_the_return_as_it_was(tmp_path, monkeypatch):
     store, _made = a_store(tmp_path)
     try:

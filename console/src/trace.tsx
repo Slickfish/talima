@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Failed } from "./api";
 import { type Opened, RecordView, openRecord } from "./record";
 import { AWAITING, type Asked, NOTHING_ASKED, Records } from "./records";
-import { EvidenceBox, ReviewBox } from "./side";
+import { type Reading, ReviewBox } from "./review";
+import { EvidenceBox } from "./side";
 import { Shown } from "./text";
 
 type Address = { id: string; asked: Asked };
@@ -30,7 +31,9 @@ export function Trace() {
   const [read, setRead] = useState<Opened | null>(null);
   const [failure, setFailure] = useState<Failed | null>(null);
   const [seen, setSeen] = useState(0);
+  const [reading, setReading] = useState<Reading>("");      // of the open record, after an act on it
   const wanted = useRef("");                                // the record asked for last: an earlier one is not opened
+  const readings = useRef({ begun: 0, shown: 0 });          // the last begun is spoken of; an earlier one that ends later is not shown
   const opened = read?.kept.lineage_id === at.id ? read : null;
   const level = opened?.kept.marking_in_force ?? "";
 
@@ -41,21 +44,35 @@ export function Trace() {
     setAt(next);
   }
   useEffect(() => {
-    const back = () => setAt(fromAddress());
+    const back = () => { const there = fromAddress(); wanted.current = there.id; setAt(there); };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
   }, []);
-  async function open(id: string) {
+  /** Reads a record and shows it. `again`: it is shown already, and stays, and is said to be old, where it cannot be read. */
+  async function open(id: string, again = false): Promise<void> {
     wanted.current = id;
+    const nth = ++readings.current.begun;
+    setReading(again ? "reading" : "");
     const got = await openRecord(id);
     if (wanted.current !== id) return;                      // another record was asked for while this one was read
-    if ("ok" in got) { setFailure(got); setRead(null); return; }
+    if (again && nth === readings.current.begun) setReading("ok" in got ? "failed" : "read");
+    if ("ok" in got) {
+      if (!again) { setFailure(got); setRead(null); }
+      return;
+    }
+    if (nth < readings.current.shown) return;
+    readings.current.shown = nth;
     const asked = fromAddress().asked;
     if (asked.classification && asked.classification !== got.kept.marking_in_force) {
       go({ id, asked: { ...asked, classification: got.kept.marking_in_force } }, "replace");
     }
     setFailure(null);
     setRead(got);
+  }
+  /** A record once more, after something was said of it: unless the person has gone on to another, which stays where it is. */
+  async function again(id: string): Promise<void> {
+    setSeen((n) => n + 1);
+    if (wanted.current === id) await open(id, true);
   }
   useEffect(() => {
     if (at.id) void open(at.id);
@@ -89,7 +106,7 @@ export function Trace() {
         {opened && (
           <>
             <ReviewBox key={`review-${opened.kept.lineage_id}`} kept={opened.kept} words={opened.words}
-              reviewed={() => { void open(opened.kept.lineage_id); setSeen(seen + 1); }}
+              reviewed={() => again(opened.kept.lineage_id)} reading={reading}
               next={at.asked.review === AWAITING ? () => { go({ ...at, id: "" }, "push"); setSeen(seen + 1); } : undefined} />
             <EvidenceBox key={`evidence-${opened.kept.lineage_id}`} kept={opened.kept} />
           </>

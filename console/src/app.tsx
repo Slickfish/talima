@@ -5,6 +5,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { read } from "./api";
 import { Ask } from "./ask";
+import { SearchSetup } from "./setup";
 import { Given } from "./text";
 import { Trace } from "./trace";
 
@@ -14,6 +15,7 @@ type Page = { path: string; name: string; linked: boolean; show: (who: Who | nul
 export const PAGES: Page[] = [
   { path: "/", name: "Ask", linked: true, show: (who) => <Ask proxy={who?.auth_mode === "proxy"} /> },
   { path: "/trace", name: "Traces", linked: true, show: () => <Trace /> },
+  { path: "/search-setup", name: "Set up web search", linked: false, show: () => <SearchSetup /> },
   {
     path: "/recalls", name: "Recalls and cases", linked: false,
     show: () => (

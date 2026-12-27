@@ -148,7 +148,7 @@ def test_b2_a_running_store_is_backed_up_and_the_holder_recorded(tmp_path):
     services = create_services(**paths_under(root))
     try:
         services.store.add(subject="interval training", relation="improves", object="VO2 max", weight=0.9, tier=1,
-                           granularity=Granularity.TOPIC, source="test")
+                           granularity=Granularity.TOPIC, source="extraction")
         folder, manifest, failures = backup.take_backup(root, tmp_path / "backups")
     finally:
         services.store_lock.release()

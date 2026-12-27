@@ -37,7 +37,7 @@ from backend.cortex.uses import count_uses                             # UF-3 (B
 from backend.eval.calibration_log import log_confidence as _log_confidence
 from backend.eval.citation_capture import capture_turn
 from backend.eval.fire_capture import capture_fire, observe as fire_observe
-from backend.kb.assertion import assertion_triples, detect_assertions
+from backend.kb.assertion import as_read, assertion_triples, detect_assertions, one_fact, read_of
 from backend.eval.ragas import TurnEvaluator
 from backend.kb.decompose import decompose
 from backend.kb.citation import (                          # F.5 / AU
@@ -75,7 +75,7 @@ from backend.providers.base import LLMProvider
 from backend.providers.model_map import ROLES, resolve
 from backend.router.model_kernel import ModelKernel
 from backend.loop.reference_gateway import admit_results
-from backend.tools.search import SearchRefused, SearchResult, WebSearchTool, should_trigger_search
+from backend.tools.search import SearchRefused, SearchResult, WebSearchTool, nothing_from, should_trigger_search, take_leave
 from backend.vector.chroma import VectorStore, mark_vector_failure    # BA fix 6
 
 MAX_VECTOR_CHUNKS = 5
@@ -356,9 +356,10 @@ def assemble_context(
                 return (tuple(nid for nid, _act in activation.top_k(MAX_CORTEX_LINES)), (),
                         legacy_cortex_section(activation, graph))
             # Node id and this turn's activation, both real; a node renders
-            # only with a live claim behind it, so the query's own tokens
-            # (always at 1.00) never appear.
-            lines = tuple(select_cortex(activation, retriever.store, level=shown_at))
+            # only with a live claim behind it that a question may be given
+            # (CM-2), so the query's own tokens (always at 1.00) never appear.
+            rule = getattr(hits, "rule", None)
+            lines = tuple(select_cortex(activation, retriever.store, level=shown_at, why=None if rule is None else rule.why))
             return tuple(line[0] for line in lines), lines, cortex_section(lines)
         own = activation
         names, rendered, section = told(activation, hippocampus)
@@ -392,12 +393,13 @@ def assemble_context(
             )
 
     block = ("\n\n" + "\n\n".join(block_parts)) if block_parts else ""
-    # CL-0 (G4) — nothing at both defaults. Under the legacy render there is
-    # one section, so no row is shown apart and none is named as one.
+    # CL-0 (G4), CM-2 — nothing where every setting gives what 1.4.0 gave. Under the legacy render
+    # there is one section, so no row is shown apart and none is named as one.
     from backend.kb import injection as _injection
     injected_under = _injection.context_keys(
         getattr(hits, "withheld", None),
-        frozenset() if legacy else getattr(hits, "unconfirmed", frozenset()))
+        frozenset() if legacy else getattr(hits, "unconfirmed", frozenset()),
+        getattr(hits, "withheld_up_to", None))
     if withheld:                                         # UI-0 B4 — what is left out is said on the record (I-6)
         injected_under["associations_withheld"] = withheld
     return AssembledContext(
@@ -591,8 +593,8 @@ class TurnHandle:
     # W10b (D4) — the id the record will carry, minted at the turn's start so
     # an action the first half takes can name it
     lineage_id: str | None = None
-    # CL-0 (G4) — what the record's `context` block says of the two injection
-    # settings when one is not at its default; None at both defaults
+    # CL-0 (G4), CM-2 — what the record's `context` block says of the injection
+    # settings; None where every one gives what 1.4.0 gave
     injection: "dict | None" = None
     # CL-3 — the learned components that dealt this turn's retrieval order
     # (`{kind: version}`), which the record names; None when none did
@@ -625,6 +627,7 @@ async def prepare_turn(
     provider: LLMProvider | None = None,
     search_tool: WebSearchTool | None = None,
     search_consents: dict | None = None,
+    search: str | None = None,
     pending_alerts: list | None = None,
     scope: str = "default",
     # v3.1 Phase 1 / 1b — work-unit attribution, the way scope is done:
@@ -746,7 +749,7 @@ async def prepare_turn(
     dynamic_block = ctx.block
     rendered_activation = ctx.rendered_activation
     names_shown = ctx.names
-    injection_context = ctx.injection        # CL-0 (G4): None at both defaults
+    injection_context = ctx.injection        # CL-0 (G4): None where every setting gives what 1.4.0 gave
     learned_context = ctx.learned            # CL-3: None unless a learned scorer dealt the order
 
     # CP — the fire capture's observation of THIS turn's rebuilt block, taken
@@ -788,6 +791,11 @@ async def prepare_turn(
     # rides beside it under `as_parsed`, named distinctly.
     for _cand in detect_assertions(user_message):
         _shaped = assertion_triples(_cand.text)
+        # CM-3 — where no row is made of it, what could be read of it, for the
+        # three boxes to open with; where it says two things, the first alone, in
+        # the stored form. A suggestion: only the person shortens anything.
+        _whole = _shaped[0] if _shaped else as_read(_cand.text)
+        _first = one_fact(_whole) if _whole is not None else None
         _declared = []
         for t in _shaped:
             _s, _r, _o = TripleStore.stored_form(t.subject, t.relation, t.object)
@@ -805,6 +813,9 @@ async def prepare_turn(
             "shaped":   bool(_shaped),
             "triples":  _declared,
             "endpoint": "/kb/assert/confirm",
+            **({} if _shaped else {"form": read_of(_cand.text)}),
+            **({} if _first is None else {"shorter": dict(zip(
+                ("subject", "relation", "object"), TripleStore.stored_form(_first.subject, _first.relation, _first.object)))}),
         }), state
 
     web_block_holder: list[str] = [""]
@@ -815,25 +826,33 @@ async def prepare_turn(
         # no offer on it.
         lit = activation is not None and not retriever.below(_carried)
         gap_density = float(activation.density) if lit else None
-        if should_trigger_search(user_message, gap_density=gap_density):
-            proposal = search_tool.proposal(user_message, gap_density=gap_density)
-            yield sse_event("kb_pressure_alert", {
-                "type":      "web_search",
-                "action":    "proposed",
-                "query":     user_message,
-                "reasons":   proposal["reasons"],
-                "endpoint":  proposal["endpoint"],
-            }), state
+        # CM-6 — `search`: a person asked for one, with words of their own. No rule has to notice the question then, and the
+        # leave asked for is for exactly those words.
+        own_words = (search or "").strip()
+        if own_words or should_trigger_search(user_message, gap_density=gap_density):
+            if not own_words:
+                proposal = search_tool.proposal(user_message, gap_density=gap_density)
+                yield sse_event("kb_pressure_alert", {
+                    "type":      "web_search",
+                    "action":    "proposed",
+                    "query":     user_message,
+                    "reasons":   proposal["reasons"],
+                    "endpoint":  proposal["endpoint"],
+                }), state
 
-            consent_key = (user_message or "").strip()
-            granted = bool(
-                search_consents and search_consents.get(consent_key, False)
-            )
+            consent_key = own_words or (user_message or "").strip()
+            # One leave, one search: it is used up before anything is sent, so two turns cannot both use it.
+            granted = take_leave(search_consents, consent_key, named=bool(own_words))
+            if own_words and not granted:
+                yield sse_event("kb_pressure_alert", {
+                    "type": "web_search", "action": "not_confirmed", "query": own_words,
+                    "detail": "no search was made: nobody confirmed these words in the last ten minutes (POST /search/confirm)",
+                }), state
             if granted:
                 from backend.memory import actions as _actions
                 try:
                     web_results = await search_tool.search(
-                        user_message, confirmed=True,
+                        own_words or user_message, confirmed=True,
                         trigger=_actions.Trigger(lineage_id=_lineage_id, accountable_identity=_accountable,
                                                  identity_mechanism=identity_mechanism),
                     )
@@ -844,18 +863,29 @@ async def prepare_turn(
                     # or its result is withheld, and the turn goes on without it.
                     web_results = []
                     yield sse_event("kb_pressure_alert", {
-                        "type": "web_search", "action": "not_recorded", "query": user_message,
+                        "type": "web_search", "action": "not_recorded", "query": consent_key,
                         "detail": str(e),
                     }), state
+                else:
+                    # CM-6 (UI-B48) — a search that brought nothing says why: no engine there, one that refuses the form
+                    # NEXUS asks for, engines behind it that did not answer, or no results.
+                    why_none, silent = nothing_from(web_results)
+                    if why_none:
+                        yield sse_event("kb_pressure_alert", {
+                            "type": "web_search", "action": "gave_nothing", "query": consent_key, "why": why_none, "silent": silent,
+                        }), state
                 if web_results:
                     # W5 — search results become prompt text in one place,
                     # backend/loop/reference_gateway.py, and this loop reads
                     # no field of a result itself. With
-                    # NEXUS_REFERENCE_GATEWAY off (the default) the block and
-                    # the frame are what they always were, byte for byte; on,
-                    # each result is judged, reduced and labelled, and what
-                    # was withheld is declared on the frame.
-                    _admission = admit_results(web_results)
+                    # NEXUS_REFERENCE_GATEWAY=off the block and the frame are
+                    # what they always were, byte for byte; on, as it is unless
+                    # that is said, each result is judged, reduced and labelled,
+                    # and what was withheld is declared on the frame.
+                    # CM-6 — of words that are the question's own the request says nothing, however the turn was asked for:
+                    # with the gateway off it is 1.4.0's, byte for byte.
+                    other_words = "" if own_words == (user_message or "").strip() else own_words
+                    _admission = admit_results(web_results, searched_for=other_words)
                     web_block_holder[0] = _admission.block
                     dynamic_block = dynamic_block + web_block_holder[0]
                     gateway_verdict = _admission.gateway
@@ -864,10 +894,8 @@ async def prepare_turn(
                         "n_results": len(_admission.results),
                         "results":   list(_admission.results),
                         **({"gateway": _admission.gateway} if _admission.gateway is not None else {}),
+                        **({"searched_for": own_words} if own_words else {}),
                     }), state
-                # Single-use consent — clear regardless of result count so a
-                # zero-result search doesn't lock in indefinite consent.
-                search_consents.pop(consent_key, None)
 
     # Stage 2.5 (Phase 7): predictive cortex generates an expected activation
     # map BEFORE inference. The propagation that produced `activation` was
@@ -1433,8 +1461,8 @@ async def complete_turn(
                     "activation": [list(r) for r in rendered_activation],
                     # BA fix 6 — the record carries the same declaration.
                     "extraction_failed": extraction_failed,
-                    # CL-0 (G4) — the injection settings, named only when one
-                    # is not at its default: no key at both defaults.
+                    # CL-0 (G4), CM-2 — the injection settings in force and what
+                    # they left out: no key where each gives what 1.4.0 gave.
                     **(handle.injection or {}),
                     # UI-0 — where the record's marking came from, named only
                     # when there is one: a later turn is marked by its history
@@ -1921,6 +1949,7 @@ async def run_turn(
     curiosity: CuriosityEngine | None = None,
     search_tool: WebSearchTool | None = None,
     search_consents: dict | None = None,
+    search: str | None = None,
     pending_alerts: list | None = None,
     lineage: "LineageStore | None" = None,
     scope: str = "default",
@@ -1950,7 +1979,7 @@ async def run_turn(
             retriever=retriever, hippocampus=hippocampus, summariser=summariser,
             procedural=procedural, kernel=kernel, vector_store=vector_store,
             predictive=predictive, provider=provider, search_tool=search_tool,
-            search_consents=search_consents, pending_alerts=pending_alerts,
+            search_consents=search_consents, search=search, pending_alerts=pending_alerts,
             scope=scope, work_units=work_units, session_id=session_id,
             work_unit=work_unit, work_unit_type=work_unit_type,
             accountable=accountable, actor=actor, decision_boundary=decision_boundary,

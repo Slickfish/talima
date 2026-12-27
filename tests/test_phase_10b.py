@@ -100,7 +100,7 @@ def test_search_confirm_records_consent(tmp_path):
     assert body["query"] == "latest python release"
     assert body["status"] == "consent_granted"
     assert "latest python release" in body["pending"]
-    assert services.search_consents.get("latest python release") is True
+    assert list(services.search_consents) == ["latest python release"]
 
 
 def test_search_confirm_revokes_consent(tmp_path):
@@ -322,7 +322,7 @@ def test_low_gap_density_triggers_proposal_when_kb_seeded(tmp_path, monkeypatch)
     # propagation runs (density will be near zero on the resulting tiny graph).
     services.store.add(
         subject="sparse", relation="describes", object="topic",
-        weight=0.05, tier=2, granularity=Granularity.TOPIC, source="t",
+        weight=0.05, tier=2, granularity=Granularity.TOPIC, source="wikidata",
     )
     with TestClient(app) as c:
         body = _post_chat(c, "tell me about sparse topic")
@@ -376,7 +376,7 @@ def test_web_results_appended_to_dynamic_block(tmp_path, monkeypatch):
     content = sys_msg["content"]
     assert "[WEB SEARCH" in content
     assert "Web Result A" in content
-    assert "https://a.example" in content
+    assert "host=a.example" in content and "https://a.example" not in content, "where it is from, and no address"
 
 
 # ---------- pre-Phase-10b regression spot-checks ----------

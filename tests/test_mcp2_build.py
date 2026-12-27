@@ -100,9 +100,9 @@ def _call(server, name, **args):
 # 1. The equivalence pin, and the console byte for byte
 # ---------------------------------------------------------------------------
 
-def _console_turn(root: Path):
+def _console_turn(root: Path, **more):
     """Arm A: `run_turn` on CE's rig, with the request it sent captured."""
-    rig = CERig(root, **RIG)
+    rig = CERig(root, **{**RIG, **more})
     seen = []
     orig = rig.provider.stream_chat
 
@@ -118,11 +118,11 @@ def _console_turn(root: Path):
     return record, block_sent
 
 
-def _two_call_turn(root: Path, *, tamper=None):
+def _two_call_turn(root: Path, *, tamper=None, **more):
     """Arm B: `prepare_turn`, the rig's own stub answer as the "model", then
     `complete_turn` — the same collaborators, the same question, the same
     answer text, under the same history-wrap setting as the rig."""
-    rig = CERig(root, **RIG)
+    rig = CERig(root, **{**RIG, **more})
     rig.turn = 1
     out: dict = {}
 
@@ -157,13 +157,15 @@ def _diff(a: dict, b: dict) -> dict:
     return {k: (a.get(k), b.get(k)) for k in COMPARED if a.get(k) != b.get(k)}
 
 
-def test_the_two_call_turn_equals_the_one_call_turn(tmp_path):
+@pytest.mark.parametrize("source", [pytest.param("asserted", marks=pytest.mark.memory_as_of("1.4.0")), "human_assertion"], ids=["1.4.0", "as it ships"])
+def test_the_two_call_turn_equals_the_one_call_turn(tmp_path, source):
     """THE PIN. Same block bytes; same record on every field MCP-1 marked
     unchanged (lineage_id, ts, record_hash and the seal excluded: minted per
     record). Printed beside each other."""
-    a, block_a = _console_turn(tmp_path / "a")
-    b, block_b = _two_call_turn(tmp_path / "b")
+    a, block_a = _console_turn(tmp_path / "a", source=source)
+    b, block_b = _two_call_turn(tmp_path / "b", source=source)
     da, db = a.to_dict(), b.to_dict()
+    assert len(da["injected"]) == RIG["kb_lines"], "a turn that is given nothing would compare nothing"
     diff = _diff(da, db)
     print(f"\nMCP2-1 ({sys.platform}) block bytes equal={block_a == block_b} ({len(block_a)} chars); "
           f"compared fields {COMPARED}; differing: {diff}")
@@ -175,6 +177,7 @@ def test_the_two_call_turn_equals_the_one_call_turn(tmp_path):
     assert da["record_scope"] == db["record_scope"] == FULL_TURN
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_companion_a_planted_handle_divergence_is_named(tmp_path):
     """COMPANION: one id dropped from the handle's hits between the halves.
     The record's injected set is what names it."""
@@ -185,6 +188,7 @@ def test_companion_a_planted_handle_divergence_is_named(tmp_path):
     assert "injected" in diff and len(b.injected) == len(a.injected) - 1
 
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_the_console_is_pinned_byte_for_byte_against_the_base(tmp_path):
     """Six turns on CE's rig: request hash, context hash, answer hash,
     injected and cited sets equal the literals measured at fd75e52 before
@@ -552,7 +556,7 @@ def test_the_mcp_contract_lists_every_tool_with_its_schema(tmp_path):
     # 1 = MCP-2; 2 = W0b (`nexus_status.replay_capture`), a recorded bump; 3 = W6; 4 = W9 (`nexus_commit`,
     # `nexus_status.identity`); 5 = W10b (`nexus_record_action`); 6 = UI-0 (the marking on `nexus_retrieve`, the
     # marking and the grade on `nexus_assert_confirm`).
-    assert c["contract_version"] == MCP_CONTRACT_VERSION == 6
+    assert c["contract_version"] == MCP_CONTRACT_VERSION == 7
     assert "identity" in next(t["output_schema"] for t in c["tools"] if t["name"] == "nexus_status")["properties"]
     status_schema = next(t["output_schema"] for t in c["tools"] if t["name"] == "nexus_status")
     assert "replay_capture" in status_schema["properties"], "W0b: the kept bytes' size rides nexus_status"
@@ -594,7 +598,7 @@ def test_the_http_surfaces_read_the_scope_and_the_counters(tmp_path, monkeypatch
                           archive_db_path=root / "archive.db", snapshots_dir=root / "snapshots")
     client = TestClient(create_app(svc))
     before = client.get("/cortex/stats").json()["mcp"]
-    assert before["coverage"]["present"] is False and before["contract_version"] == 6   # W0b 1 -> 2; W6 2 -> 3; W9 3 -> 4; W10b 4 -> 5; UI-0 5 -> 6
+    assert before["coverage"]["present"] is False and before["contract_version"] == 7   # W0b 1 -> 2; W6 2 -> 3; W9 3 -> 4; W10b 4 -> 5; UI-0 5 -> 6; CM-6 6 -> 7
     rt = NexusRuntime.open(root=root, owner="alice")
     rt.services.store.add(subject="python", relation="is_a", object="programming_language", weight=0.8,
                           tier=1, granularity=Granularity.TOPIC, source="human_assertion")
@@ -656,3 +660,20 @@ def test_assert_confirm_is_law3_gated_and_the_refusal_is_recorded(tmp_path):
     assert ok["stored"] >= 1 and ok["refused"] == 0
     assert conn.execute("SELECT COUNT(*) FROM triples").fetchone()[0] > n_triples
     assert rconn.execute("SELECT COUNT(*) FROM refused_requests").fetchone()[0] == 2
+
+
+def test_an_archived_statement_is_not_said_to_be_stored(tmp_path):
+    """CM-6, as `/kb/assert/confirm` has it: stated again it stays archived, and is given to no question. Of one marked above the
+    level the user gave, that is not told."""
+    rt = _runtime(tmp_path / "d", owner="alice")
+    srv = build_server(rt, with_lifespan=False)
+    say = lambda level=None: _call(srv, "nexus_assert_confirm", sentence="The dose was 600mg.", confirmed=True, classification=level)      # noqa: E731
+    claim = say("SECRET")["beliefs"][0]["belief_id"]
+    rt.services.store.archive_ids([claim], reason="asked to")
+    for level, stored in (("SECRET", 0), ("TOP SECRET", 0)):
+        got = say(level)
+        assert (got["stored"], got["refused"], got["beliefs"][0].get("archived")) == (stored, 0, True), got
+    claim = _call(srv, "nexus_assert_confirm", sentence="The mast was 12m.", confirmed=True, classification="SECRET")["beliefs"][0]["belief_id"]
+    rt.services.store.archive_ids([claim], reason="asked to")
+    below = _call(srv, "nexus_assert_confirm", sentence="The mast was 12m.", confirmed=True)
+    assert below["stored"] == 1 and "archived" not in below["beliefs"][0]

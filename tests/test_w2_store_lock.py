@@ -359,6 +359,7 @@ ANSWERED = {
     ("scripts/history_shape_replay.py", "_turn"): "a store the replay builds in its own temp directory",
     ("scripts/measure_cycle_cost.py", "main"): "a synthetic store in a temp directory",
     ("scripts/measure_retrieval.py", "main_async"): "a copy of the store it measures",
+    ("scripts/outside_check.py", "check"): "a store the check makes in its own temp directory (CM-6)",
     ("scripts/measure_trails.py", "main"): "a copy of the store it measures",
     ("scripts/pairing_exclusion_probe.py", "main"): "a copy of the store it probes",
     ("scripts/render_block_probe.py", "main"): "a copy of the store it probes",

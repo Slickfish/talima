@@ -452,6 +452,11 @@ write_files:
           restart: unless-stopped
           environment:
             SEARXNG_BASE_URL: http://searxng:8080/
+            GRANIAN_HOST: 0.0.0.0         # the image binds `::`, which a host without IPv6 refuses
+          # CM-6 — as shipped the image refuses JSON, which is how NEXUS asks (403).
+          configs:
+            - source: searxng_settings
+              target: /usr/local/searxng/settings.template.yml
           networks: [internal, egress]
 
         # The console's Caddy, under the three profiles whose console it serves
@@ -565,6 +570,19 @@ write_files:
               - subnet: ${NEXUS_FRONT_SUBNET:-172.31.240.0/24}
                 ip_range: ${NEXUS_FRONT_POOL:-172.31.240.0/25}
         egress: {}
+
+      # CM-6 — what the search engine is told beside its own defaults. It holds no
+      # secret: the image puts a random one in the place of `ultrasecretkey` when it
+      # first starts. deploy/search-engine.yml holds the same, for a PC.
+      configs:
+        searxng_settings:
+          content: |
+            use_default_settings: true
+            search:
+              formats: [html, json]
+            server:
+              secret_key: "ultrasecretkey"
+              image_proxy: true
 
       volumes:
         nexus_data: {}

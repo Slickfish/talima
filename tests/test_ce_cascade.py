@@ -37,6 +37,9 @@ from backend.loop.state import NexusLoopState
 from tests.fixtures.ce_rig import (STOP_AFTER_COLLAPSE, STOP_AFTER_MICRO, STOP_AFTER_SNIP,
                                    STOP_BELOW_T1, STOP_TIER4_RAN, CERig, stop_reason_of)
 
+# CM-2 — CE's rig was measured with the model's own answers among the sources, and its figures are of those requests.
+pytestmark = pytest.mark.memory_as_of("1.4.0")
+
 RULE = ("S1.1: at entry (compaction.py:561) and after each of tiers 1-3 (:574, :587, :601) the cascade "
         "compares the live estimate t() (:544) against the NEXT tier's threshold (5734/6553/7208/7782, "
         ":35-38) and returns if below, else fires the next tier (:568/:581/:594/:608) and checks again; "

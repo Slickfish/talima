@@ -123,7 +123,7 @@ def test_c1_the_levels_are_closed_and_ordered_and_nothing_is_defaulted():
 
 # ---------------------------------------------------------------- C2
 
-SAMPLES = {"message": "hello", "concepts": ["relay"], "sentence": SENTENCE, "confirmed": True}
+SAMPLES = {"message": "hello", "concepts": ["relay"], "sentence": SENTENCE, "confirmed": True, "look": "none", "keep": [1]}
 QUERY_SAMPLES = {"date": "2099-01-01T00:00:00+00:00"}
 
 
@@ -337,8 +337,8 @@ def test_c6_a_source_is_marked_at_the_highest_ever_declared_and_graded_as_last_s
         assert marked == resp.json()["seeded"]
 
 
-@pytest.mark.parametrize("seeder", ["seed_conceptnet", "seed_wikidata"])
-def test_c6_the_network_seeds_mark_every_claim_they_admit(tmp_path, seeder, monkeypatch):
+@pytest.mark.parametrize("service", ["conceptnet", "wikidata"])
+def test_c6_the_network_seeds_mark_every_claim_they_admit(tmp_path, service, monkeypatch):
     """The two seeds that ask a service: the route hands its marks on, and each claim they add carries them."""
     from backend import server
     from backend.classification import SourceMarks
@@ -348,17 +348,17 @@ def test_c6_the_network_seeds_mark_every_claim_they_admit(tmp_path, seeder, monk
     async def fake(concepts, *, confirmed, store, marks=None, **_more):
         seen["marks"] = marks
         store.add(subject=concepts[0], relation="is_a", object="radio site", weight=0.5, tier=2,
-                  granularity=Granularity.TOPIC, source=seeder, marks=marks)
+                  granularity=Granularity.TOPIC, source=service, marks=marks)
         return type("Result", (), {"seeded": 1, "warnings": [], "refusals": {}})()
-    monkeypatch.setattr(server, seeder, fake)
+    monkeypatch.setattr(server, f"seed_{service}", fake)
     with cl_rig.session(tmp_path) as live:
-        path = "/kb/seed/" + seeder.split("_")[1]
+        path = f"/kb/seed/{service}"
         resp = live.client.post(path, headers=live.bearer, json={
             "concepts": ["relay station"], "confirmed": True, "classification": "SECRET", "reliability": "D3"})
         assert resp.status_code == 200, resp.text
         assert seen["marks"] == SourceMarks(classification="SECRET", reliability="D3", route=path)
         assert resp.json()["marks"] == {"classification": "SECRET", "reliability": "D3", "claims": 1}
-        ids = [t.id for t in live.services.store.all() if t.source == seeder]
+        ids = [t.id for t in live.services.store.all() if (t.subject, t.object, t.source) == ("relay station", "radio site", service)]
         assert live.services.store.marks_in_force(ids) == {ids[0]: {"classification": "SECRET", "reliability": "D3"}}
 
 
@@ -455,6 +455,7 @@ def test_c9_the_state_carries_the_marking_until_the_history_is_gone():
 
 # ---------------------------------------------------------------- C10
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_c10_a_claim_read_out_of_a_marked_answer_keeps_the_marking(tmp_path):
     question = "does caffeine improve endurance?"
     with cl_rig.session(tmp_path) as live:

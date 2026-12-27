@@ -38,7 +38,7 @@ ANTHROPIC_EXTRACTION_MODEL=       # the extraction model under anthropic; unset 
 NEXUS_EMBED_URL=                  # the api backends' embedder, an OpenAI-compatible base URL (/embeddings appended), with NEXUS_EMBED_MODEL: both or neither (W3; Anthropic offers no embedder); neither = the idle scans do not embed, said on /cortex/stats.embedder
 NEXUS_EMBED_MODEL=                # the embedding model at NEXUS_EMBED_URL
 NEXUS_EMBED_API_KEY=              # that endpoint's own key when it wants one; sent as Authorization: Bearer
-SEARXNG_URL=http://localhost:8888  # optional, Phase 10a/b
+SEARXNG_URL=http://localhost:8888  # optional, Phase 10a/b; docs/SEARCH_SETUP.md starts an engine there (CM-6)
 NEXUS_STARTUP_PROBE=background     # sync | background | off  (Packet R.2)
 NEXUS_PROBE_CONNECT_TIMEOUT=0.5    # seconds (Packet R.2; 0.25 through v1.1.0, DIGEST-B1); since W3 also every provider's health() connect, which /healthz awaits; at 0.25 or under it reaches only the first address of a name that has two (localhost where it is ::1 first)
 NEXUS_RECALIBRATION=on             # on | off — kill switch (Packet S.2)
@@ -63,7 +63,7 @@ NEXUS_HEBBIAN_TOPK=20                      # nodes paired per turn (AM); PROVISI
 NEXUS_SUBSTRATE_CLOCK_REFRESH=off          # off | on — on is the rollback: re-promotion refreshes the decay clock (pre-AN.2)
 NEXUS_CITATION_CAPTURE=off                 # off | on — on captures per-turn labelling rows (AO); off writes nothing
 NEXUS_FIRE_CAPTURE=off                     # off | on — on captures one row per compaction fire and the next-turn check (CP); off writes nothing
-NEXUS_REFERENCE_GATEWAY=off                # off | on — on judges, reduces and labels content from outside before it reaches the prompt (search results) and refuses an undeclared source at the store (W5); off is the request, the record and the store as before, byte for byte; any other value is off, and /cortex/stats.reference_gateway says so
+NEXUS_REFERENCE_GATEWAY=on                 # on | off — on (the default since 1.5.0, CM-6) judges, reduces and labels content from outside before it reaches the prompt (search results) and refuses an undeclared source at the store (W5); off is the rollback: the request, the record and the store as before, byte for byte; any other value is on, and /cortex/stats.reference_gateway names it
 NEXUS_CITATION_RULES=on                    # on | off — off is the F.5 citation test exactly (AU); the version on done/lineage/capture says which ran
 NEXUS_PROMPT_RENDER=narrow                 # narrow | legacy — legacy is the rollback: the pre-AW dynamic block byte for byte; the record names which render it saw
 NEXUS_CURIOSITY_PLACEMENT=idle             # idle | turn — turn is the rollback: curiosity called on every turn exactly as before AX.1; idle runs it on the KAIROS cycle
@@ -93,7 +93,9 @@ NEXUS_INTERCEPT_DATA_ROOT=                 # the interceptor's own folder (kb.db
 NEXUS_INTERCEPT_OWNER=                     # the accountable identity on every intercepted record, asserted never authenticated; unset = unattributed; behind the identity proxy the proxy's login is recorded instead
 NEXUS_INTERCEPT_INJECT=off                 # off | on — off is the shipped default and the rollback: a pure recorder, nothing added to a request, no memory engine loaded; on adds NEXUS's retrieval block as one delimited system block
 NEXUS_INTERCEPT_PROXY_HEADERS=             # behind the identity proxy: the proxy's own headers, named, to keep from the provider (comma-separated; each exact, or a prefix ending in *); unset = guessed from the identity header's first word; the identity header and the forwarding headers stay here either way
-NEXUS_SELF_EXTRACTION_RENDER=claim         # claim | association | omit — how a claim the model's own answer left in the store is shown: claim is the rollback, the block as before; association keeps its slot and shows it under its own header unless a person confirmed it; omit gives an unconfirmed one no slot (CL-0)
+NEXUS_SELF_EXTRACTION_RENDER=omit          # omit | claim | association — how a claim the model's own answer left in the store is shown: omit, the default since 1.5.0, gives an unconfirmed one no slot; NEXUS_SELF_EXTRACTION_RENDER=claim is the rollback, each shown as a claim; association keeps its slot and shows it under its own header unless a person confirmed it (CL-0, CM-2)
+NEXUS_ASSOCIATIONS_AT_ZERO=hide            # hide | show — hide gives no slot to an association worth 0.00 (under 0.005), and it takes no place in the search; NEXUS_ASSOCIATIONS_AT_ZERO=show is the rollback (CM-2)
+NEXUS_ASKED_WORDS=capped                   # capped | uncapped — capped holds the words of questions asked before (`recurring_query_term`) and the associations, together, to a fifth of the slots; NEXUS_ASKED_WORDS=uncapped is the rollback: such words count as claims (CM-2, UF-B16)
 NEXUS_INJECTION_MIN_WEIGHT=0               # 0 to 1 — 0 is the rollback, every retrieved row as before; above 0, a row whose weight at injection is under it fills no slot (CL-0)
 NEXUS_LABEL_QUESTIONS=off                  # off | on — off is the rollback: the idle cycle asks nothing and makes no call into the pass; on queues label questions for the console, each a `kb_pressure_alert` of type `label_question` (CL-2)
 NEXUS_LABEL_QUESTIONS_PER_DAY=5            # 0 to 50 — the most label questions offered in any 24 hours of the process; anything else is 5, and /cortex/stats.label_questions says so (CL-2)
@@ -132,8 +134,9 @@ model_routed          {model, capability, override_active}
 triples_injected      [{s, r, o, w, g, tier}, …]
 rag_injected          {source, n_results, results}
                        # results: [{title, url, snippet, engine}, …]; source is "web" (no kb producer exists)
-                       # + gateway, only with NEXUS_REFERENCE_GATEWAY on (W5): {state, admitted, withheld,
+                       # + gateway, unless NEXUS_REFERENCE_GATEWAY=off (W5): {state, admitted, withheld,
                        #   by_rule, withheld_results}; n_results and results are then the admitted ones
+                       # + searched_for, where the turn named the words to search for in `search` (CM-6)
 prediction_generated  {expected_nodes, n_predicted}
 token                 {t}
 triples_extracted     [{subject, relation, object, confidence}, …]
@@ -234,14 +237,22 @@ boundary wrong and passes while being wrong.
 - `semantic_duplicates` — near-duplicate triples found, user review required
 - `cortex_drift` — fingerprint distance >= warn or alert threshold
 - `web_search` — temporal/gap signal triggered, search proposed (Law 3); `action: not_recorded` when the
-  consented search's action could not be recorded and it was not sent, or its result was withheld (W10b)
+  consented search's action could not be recorded and it was not sent, or its result was withheld (W10b);
+  `not_confirmed` when a turn named words to search for that nobody confirmed, and nothing was sent; `gave_nothing`
+  when a search brought no result, with `why` (`unreachable`, `no_answer`, `refused_json`, `failed`, `not_understood`,
+  `engines_did_not_answer`, `no_results`) and `silent`, the public engines that did not answer, by name (CM-6)
 - `assertion` — the user stated something that could become a belief, offered
   for confirmation (Law 3). O.2b built the detector and `POST
   /kb/assert/confirm` and built no offer, so the feature was reachable only by
   someone who had read the source; S.4 is the offer. The payload declares what
   *would* be stored, including `shaped: false` when the sentence cannot be
   turned into a triple — an operator learning their claim is unstorable is
-  more useful than silence.
+  more useful than silence. Then it carries `form`, what could be read of it, for
+  the three boxes a person fills: a guess, and every sentence noticed for a plain
+  verb alone is told that way, never as a row; and where a sentence states two facts,
+  `shorter`, the first alone: a suggestion, and only the person shortens anything
+  (CM-3). `POST /kb/assert/shape` says the same of any statement, before it is
+  confirmed, and writes nothing.
 - `label_question` — the idle cycle asks a person whether one claim is right (CL-2; off by default). The
   payload carries the claim, how many recorded turns were given it as a source, what people have said of it, and the three request
   bodies for `POST /outcome/confirm` (`right`, `wrong`, `not_sure`). An offer writes nothing: a click is the
@@ -313,7 +324,44 @@ statements as they run on the paths it drives (every name resolved), which names
 the seal's UPDATE of `sealed_block` and a read; neither sees a path no test drives. Ruling 6 covers `reopen`: the worklist's exit needs a reversal to
 survive, and none existed.
 
-**Content from outside passes a reference gateway, switched off by default; it reduces and measures (W5, tier 2).**
+**Facts from outside, asked for and chosen by a person (CM-6, tier 1 for what is stored and sent).** Two rules over all of
+it: no word leaves this machine without a person's confirmation for that request, and nothing found outside becomes a stored
+fact without a person choosing it. **A search with a person's own words**: `POST /search/confirm` for exactly those words, then
+`search` on `/chat` with the same ones, at most 400 characters. One confirmation is one search, used up before anything is
+sent, and it lapses after ten minutes; without one, or for other words, the turn sends nothing and says so (`not_confirmed`).
+Given with `with_search: true` it is for a turn that names the words in `search`, and one that only asks them does not spend
+it; without, as before CM-6, a question of exactly those words spends it too. Where the words are not the question's own the
+model is told what was searched for, in a line of the web section; the frame names them always (`searched_for`). A search that brought nothing says why (`gave_nothing`, `why`): `unreachable` (nothing took
+the connection, and nothing was sent), `no_answer` (it was sent, and no answer came), `refused_json`, `failed` (an error's
+status), `not_understood` (no search engine's answer), `engines_did_not_answer` with their names, `no_results`. **`POST
+/search/execute`**, which the previous console calls and whose results it writes into the question itself, hands out what the
+reference gateway admits, each with the site for its `url` and the page's own address under `address`, and the verdict under
+`gateway`; with the gateway off, what it always did. **Whether an engine is there**: `POST /search/engine`, recorded, which
+carries no words, takes no confirmation and asks only where the address itself says that it is on this machine or its own
+network; any other reads `elsewhere` and is asked nothing. **Facts from
+Wikidata**: `POST /kb/outside/find` sends a word and gives the items that bear it, each with its description;
+`POST /kb/outside/statements` sends the id of the one that was picked and gives its statements, each as the row it would be,
+with the gate's refusal and whether the store holds it (`held`: when it was last brought in, `null` where nobody recorded
+that, and whether it is archived; the answer is at one level, "not declared", and of a claim that carries a classification it says nothing); `POST /kb/outside/keep` sends nothing and stores the ones that were
+ticked, out of what this process was itself sent in the last half hour (`unknown_look` after that), but not one that is held
+and archived, which would stay so (`archived` among the refusals). **What stays archived is not said to be stored**, there, by the
+three old seed routes, and by `/kb/assert/confirm` and `nexus_assert_confirm`, which give it `archived: true` (MCP contract 7). Where
+the claim is marked above the level that the request carries, the answer does not tell that it is archived: it reads as for a claim
+that is not, with the claim's id where the route gives one, and `GET /belief/{id}/provenance` names that a level above holds more
+(`other_levels`), as it does of any claim. Each is Law 3, each refusal is recorded, and
+each request sent is an action. **Where a claim came from** is `claim_origins`: append-only, in the claim's own transaction, one row each time a fact is
+brought in or kept from a page, with when, the item's id or the page's address and its name, and for an item the action
+that found it. `/lineage/{id}`
+shows it on a source (`brought_in`), `/belief/{id}/provenance` on the claim. A fact kept from a page is the person's own statement
+(`page: {address, name}` on `/kb/assert/confirm`), and an address with a name and password in it is refused. **The old seed route**
+(`POST /kb/seed/wikidata`) stores, on its one confirm and unticked, statements of the item that bears the word, as its name, another
+name of it or its id, among the fifty that Wikidata names first, and as many as the request asks for (`per_concept_limit`, 20 where it
+does not say); where several of those items do or none does it stores nothing for the word and names them in `warnings`.
+**`GET /actions`** lists the latest requests that are on no record: a route's, and those of a turn that left none
+(`turn_without_a_record`). It names no person, no level and no word; gated. Nothing here runs on a timer or by a model's choice, no page
+is fetched, and no model reads a claim out of one. Contract versions 1.
+
+**Content from outside passes a reference gateway, on by default since CM-6; it reduces and measures (W5, tier 2).**
 The establish found two flows from outside the runtime and nothing joining them. A consented search's results
 were appended to the dynamic block as free text (the engine's name, the title, the whole url, 160 characters of
 snippet): nothing judged them, because the gate judges triple terms, and no line carried a class, so a snippet
@@ -325,8 +373,8 @@ test, its provenance, whether it may be stored, how it may reach the prompt), an
 states that table as an information-flow rule, compared with the code row for row. **`NEXUS_REFERENCE_GATEWAY=off`
 is the request, the record and the store as before, byte for byte**: three request hashes captured on the base
 before any gateway code, through `/chat`, with a web block and a seeded external row
-(`tests/_w5_gateway_pin.json`); only the literal `on` is on, and any other value is named on
-`/cortex/stats.reference_gateway` and treated as off. **On:** `backend/loop/reference_gateway.py` is the one place
+(`tests/_w5_gateway_pin.json`); only the literal `off` is off, and any other value but `on` is named on
+`/cortex/stats.reference_gateway` and treated as on. **On:** `backend/loop/reference_gateway.py` is the one place
 search results become prompt text (the loop hands it the results and reads no field itself; the off render is the
 loop's old lines moved there unchanged). A result's address is cut to its host, its engine's name kept only as one
 run of at most sixteen letters and digits once lower-cased (`google scholar` and `brave.images` read `unknown`),
@@ -643,10 +691,12 @@ claim at the turn's level or below, and the class beside it (`src=`) is the
 strongest among those claims; no claim marked above the turn has a part in
 either. The model that answers is chosen from that same graph. The rows are left
 out before the claims are picked, so none takes a place from one of the turn's
-own. `context.associations_withheld` counts the association rows among the first
-rows the search for its words looks at (four times as many as the block may
-hold), not every one that matches, and the names the graph would have added. A
-citation forecast is read off the same graph, so none is formed for such a turn: its `forecast`
+own. `context.associations_withheld` counts every association row that holds one
+of the words the search goes by, and the names the graph would have added; where
+no setting leaves a row out of the search (below: `NEXUS_SELF_EXTRACTION_RENDER`
+at `claim` or `association`, the other two rollbacks, no floor) it counts, of the
+rows, those among the first the search looks at (four times as many as the block
+may hold). A citation forecast is read off the same graph, so none is formed for such a turn: its `forecast`
 is NULL, `context.forecast_withheld` says why, and `done` has no
 `citation_forecast`. Nor is it offered a web search because the graph is lit
 faintly. (An exchange through the interceptor has a forecast at no
@@ -671,17 +721,26 @@ the list is not shown to be complete:
   that were put together: `hebbian_update`, the compaction frames,
   `context.associations_withheld`, `kairos_consolidation`, `chain_appended`,
   the figures on a `cortex_drift` or `semantic_duplicates` card, and `rests_on`
-  and `evidence` on a question about a claim (UI-B29).
+  and `evidence` on a question about a claim (UI-B29). And `context.withheld` on a
+  record from before 1.5.0 (it has no `withheld_of`): the record as the instance
+  gives it holds that count, and the pages and the flags tell none of it below a
+  level that has been carried here.
+- **A claim that a higher answer states and a lower one states too** is one row, at
+  the higher level. The answer that states it below is told how many claims were read
+  out of it, and the next record there counts one fewer left out than the lower
+  answers account for, which confirms a guess at that very claim.
 - **A work unit is one thing at every level.** A turn that names a unit a higher
   one opened or closed is told so (`unit_first_seen`,
   `unit_closed_at_time_of_turn`).
 - **Leave to search is given to the words**, not to a turn: a turn at any level
   that asks the same ones uses it up.
 - **What a person did with a higher answer**, where a setting lets it count: under
-  a policy that lets a weight move, a review of that answer moves the claims it
-  used, for every turn after; with `NEXUS_SELF_EXTRACTION_RENDER` at
-  `association` or `omit`, one that confirms a claim changes how every turn is
-  shown it.
+  a policy that lets a weight move, what was said of a claim there moves that claim
+  for every turn after (a verdict on the answer alone moves none, and a review from
+  before CM-4 moved each claim the answer used); and what confirms a claim read out
+  of an answer changes whether every turn is shown it, or how, unless
+  `NEXUS_SELF_EXTRACTION_RENDER` is `claim`, the other two rollbacks of 1.5.0
+  are set and there is no floor.
 - **What learned**, where one is installed and switched on: it was fitted on every
   level's records. `NEXUS_LEARNED_RANKING` orders every turn's claims by one
   (UI-B40), and `NEXUS_PLAUSIBILITY_REPORT` puts a score of one on what a turn
@@ -830,7 +889,8 @@ request, so nothing is read out of it. Where nothing is kept, `kept` is false an
 `before_capture` and `removed`, each with its sentence. A request is text
 written by others: it is served as data and never interpreted. Gated, and
 declared per-person: it names the record's accountable identity. Contract
-version 1.
+version 2 (2: `record_scope` and `identity_mechanism` are null on a disposed
+record, for they went with the rest, CM-0).
 
 **What the reference gateway kept from the model is on the record (UI-1).** Until
 UI-1 its verdicts were on the `rag_injected` frame alone, so a trace read later
@@ -844,7 +904,7 @@ a key of the unsealed `context`, because it is the evidence that planted text
 did not reach the model. NULL on MCP's and the interceptor's records: no web
 search runs on those doors.
 
-**What stands out in a record, and the records to look through (UI-1).** Four
+**What stands out in a record, and the records to look through (UI-1).** Five
 flags are derived on each read, by one function for `GET /lineage/{lineage_id}` and
 for the list, and stored nowhere: `superseded_source` (a source has been
 superseded, by an act at the record's level or below; `since` counts those
@@ -852,7 +912,10 @@ replaced after the answer), `self_sourced` (every source from this instance's
 memory is something it made out of its own earlier turns, and none of them came
 from a person or from outside; it is not raised where a recorded web search gave
 the model something, or may have, and what else the model was given is not looked
-at), `prominence_zero` (a source was shown at prominence 0.00) and
+at), `prominence_zero` (a source was shown at prominence 0.00), `all_left_out`
+(memory held something on the question and a setting gave none of it a place:
+CM-2; `n` is the sum of the record's `context.withheld`, and `at_least: true` says
+that a record from before 1.5.0 can have missed some) and
 `gateway_withheld`. Each is about what the turn was given, never about a person,
 and none says an answer is wrong. A record's own answer says too what it cannot
 tell: `higher_levels` names the levels above its own that a turn or a claim here
@@ -882,7 +945,30 @@ the sources, the unit, the model and the start of the record's id. A record whos
 source was marked since is found at that marking and at no lower one. An unknown
 value is refused by name. **No filter, search or count is by a person, and no row names one:** a list
 narrowed to one person's work is the aggregate the just-culture line forbids.
-Contract version 2 (2: `review=awaiting` and `order`, UF-1).
+Contract version 4 (2: `review=awaiting` and `order`, UF-1; 3: a disposed
+record's `record_scope` is null and it is in no list narrowed to one, a source's
+use is `cited: null` where an error stood in the answer's place, and a claim the
+store no longer holds has nothing waiting for a review, CM-0; 4: `review.about`,
+CM-4).
+
+**A review says what it judges (CM-4).** An answer can be wrong and the claim it
+used right: one word for both marked a true claim down, or stood for sentences
+that nothing the model was shown supports. So there are two acts, both
+`POST /outcome/confirm`. *The answer*: `references: {"lineage_id": …, "about":
+"answer"}` with a direction. It is recorded, sealed, counted and shown as the
+record's review, and it labels no claim: it writes no recalibration row, moves no
+weight and no association, and resolves no stated confidence; the response says
+so. It can be given for any record to which an answer came. *A claim*:
+`references: {"belief_ids": [n], "lineage_id": …}`, one act a claim; that is the
+label, and it reviews no record. **What was never such an act is refused by name
+and recorded nowhere**: `unknown_about`, `answer_names_no_claim` (claims, or a
+supersede, beside it), `answer_has_no_magnitude`, `no_such_record`, `no_answer`.
+**No earlier act changes its meaning**: one that names a record and says nothing
+of the kind still judges the answer and every claim it used, and is hashed as it
+was. `review.about` on a record and in the search says which the latest was:
+`answer`, or `answer and claims`. `verify_labels` knows a verdict on an answer from
+an act that has lost its claims, and names a verdict of right or wrong that
+carries a claim; `scripts/cl_label_count.py` counts verdicts and labels apart.
 
 **A review that can count (UF-1).** A review of an answer is worth making when
 the answer can be read, and a record holds none of its words: it seals their
@@ -908,7 +994,14 @@ when the record is disposed of. Disposal does not reach the words that a
 request kept of a later turn carries: that request is the later record's, and
 stays as long as a record has it; nor those in the capture's file. No row is
 shared: a copy kept for a turn above a record's level is never looked at for it.
-Gated; it names no person. Contract version 1.
+**No answer, and an error in its place (CM-0).** Before 1.3.0 an error of
+Ollama's was taken for the answer. Its text is made again from the status and the
+model's name, and `server_error` holds it (`status`, `said`, `reply`) only where
+it has the hash the record holds; `reason` is then `no_answer`. It is null
+otherwise. The hash proves the text and not who wrote it: a model that repeated
+the server's words would have the same one. Gated; it names no person. Contract
+version 2 (2: `server_error`; `record_scope` and `hash_of` null on a disposed
+record, CM-0).
 **The review queue** is the record search asked for `review=awaiting` and
 `order=oldest`: the answers nobody has reviewed whose review would count for a
 claim, by the rule `POST /outcome/confirm` counts by (a claim the record was
@@ -923,7 +1016,7 @@ Contract version 1.
 
 **Advice recall — the first backward read of the record (AR).** Given a
 claim, every sealed answer that rested on it: `GET /belief/{belief_id}/recall`
-(paginated, oldest first, contract version 3), built from the **injected**
+(paginated, oldest first, contract version 4), built from the **injected**
 set and never the cited flag — the flag under-reports by about a fifth,
 measured, and a recall that misses affected answers is wrong in the unsafe
 direction. Keyed on the claim **id**: `add()` returns the same id across
@@ -952,8 +1045,9 @@ and in its ratchet classification.* The recall route returns `accountable`
 per row, labelled by the record's `identity_mechanism` (W4; version 1
 printed `asserted` on every row): `asserted`, recorded and never
 authenticated, or `proxy`, taken from a loopback identity proxy's header,
-the proxy having authenticated the person and NEXUS not; nothing in the
-system could label it `verified`. It carries that declaration in all three
+the proxy having authenticated the person and NEXUS not; null on a disposed
+record, whose own word for it went with the rest (version 4, CM-0); nothing in
+the system could label it `verified`. It carries that declaration in all three
 places. Two derived guards hold the line
 (`tests/test_just_culture_guard.py`): the person-field population is
 derived — every DDL column ending `_by`, every actor-vocabulary field as
@@ -1106,7 +1200,7 @@ memory engine (NEXUS's retrieval block added as one delimited system block), loa
 refuses a configuration in which injection is not on, and left out of the standalone reach by rule. The project's suite calls no provider: a stub upstream speaking both protocols is its
 truth, and `scripts/intercept_smoke.py` is the check an operator runs with their own key.
 
-**The label ledger, the held-out set and the two injection settings (CL-0).** A label is what a confirmed act says
+**The label ledger, the held-out set and what may fill a slot (CL-0, CM-1, CM-2).** A label is what a confirmed act says
 about one claim: an accepted outcome that is confirming or contradicting, for each claim it resolved; a supersede; an
 assertion; an archival, which is counted and is neither verdict. `backend/learn/labels.py` reads them from the rows
 the store already keeps, on every call, and stores nothing; `verify_labels()` names an act with no claim, a claim
@@ -1119,13 +1213,43 @@ claim's evidence, the renders and the question ranking read every label, the hel
 `scripts/cl_evaluate.py` (a component's pairwise order accuracy beside the null, prominence order, with the label
 counts, and `not computed` where there is no pair). `/cortex/stats.labels` is the ledger counted: `total`,
 `by_kind`, `by_label`, `by_claim`, `by_record`, `usable`, `training`, `held_out`, `acts`, `claims`, `split`,
-`minimum` and `under_minimum`; never by who gave a label. `/cortex/stats.injection` is the two settings as read
-now (`self_extraction`, `min_weight`), each with `in_force` and `understood`: a value that is not understood is the
-default, and is said. The lineage record's `context` block gains keys only when one of the two settings is not at
-its default: `self_extraction` (`association` or `omit`), `unconfirmed` (the ids shown under
-`[UNCONFIRMED — extracted from earlier answers, confirmed by no one]`, under `association`), `min_weight`, and
-`withheld` (`unconfirmed` and `under_floor`: candidates given no slot, by rule). At both defaults the block is as
-before and no label is read. The cited flag is not changed by either setting: a row shown as unconfirmed can still
+`minimum` and `under_minimum`; never by who gave a label.
+
+**What may fill a slot.** As shipped since 1.5.0, a question is given what a person or an outside source stated and
+what a person confirmed. A claim read out of the model's own answer, one in an association's words too, has no slot until a
+person has confirmed it, and nobody refuted it since; an association worth 0.00 has none; and associations hold a fifth of
+the slots at most, the words of questions asked before counted among them, and none where the claims fill four fifths. The activation section names
+no concept that only such claims hold (under the `legacy` prompt render it does, as before). Each has its rollback:
+`NEXUS_SELF_EXTRACTION_RENDER=claim`, `NEXUS_ASSOCIATIONS_AT_ZERO=show`, `NEXUS_ASKED_WORDS=uncapped`; with the three set and
+no floor the request, the record and the statements of the search are 1.4.0's. `/cortex/stats.injection` is the four
+settings as read now (`self_extraction`, `associations_at_zero`, `asked_words`, `min_weight`), each with `in_force`,
+`values` (the default first) and `understood`: a value that is not understood is the
+default, and is said. The lineage record's `context` block names what was in force, and nothing that was not:
+`self_extraction` (`omit` or `association`), `unconfirmed` (the ids shown under
+`[UNCONFIRMED — extracted from earlier answers, confirmed by no one]`, under `association`), `associations` (`{at_zero: "hide",
+asked_words: "capped"}`), `min_weight`, and
+`withheld` with `withheld_of`. The interceptor's record carries the same keys where it adds a block, and where it adds
+none its note says whether memory held nothing or what it held was left out. **What a setting leaves out takes no place (CM-1)**: it is left out before the search is
+cut, by the question's words, by the semantic index and by a relation trail. The rows are then given in one order, their
+tier, what each is worth now and its id. Where there are more than the twenty places, they are dealt by turns among the words
+of the question, and the turns are for what a person or an outside source stated, or a person confirmed: each word, the one
+that fewest of those rows hold first, gives a place to the best of them that holds it and has none yet. Any other row, an
+answer of the model's that nobody confirmed, a word that was asked before, or what the index or a trail alone found, has no
+turn, and is given the places that the turns leave free, the one that stands highest first. So a word asked alone has twenty
+of its rows given, each of four has five and each of eight two at the least, where so many stated rows hold it, and a word
+that few hold is not crowded out by one that many do. **Known limit**: with the index or the trails switched on (both are off
+as shipped), what they alone found is given no place where the words of the question fill every one, however high it stands
+(CM-B8). `withheld` is
+`{under_floor, at_zero, unconfirmed}` (`at_zero` where its rule is in force), and `withheld_of` says what it counts: `matches`, every live row that holds one of the words
+the search went by, once, by the first reason that leaves it out: above the turn's level (told apart, as
+`associations_withheld`), under the floor, an association at 0.00, unconfirmed. A claim marked above the level that the
+turn carries with the sources it is given is not counted, because that it is there is that level's to know: on a store that
+holds one, on this question or not, `withheld_up_to` names the level the count goes up to (`not declared` for none), and
+Traces says under every answer's sources what is not told, as Ask does where an answer had none. The record can stand above that level, by a source marked since or by a name that was
+shown, and its count does not. The words the search goes by are the question's first eight;
+common words, numbers and words in other scripts are none, and a question that holds none is not searched and has `withheld: null`. What
+the index and the trails passed over is not in it. A record without `withheld_of`, from before 1.5.0, counted the
+candidates the search had kept: at most 80, and those of the two channels. The cited flag is changed by none of them: a row shown as unconfirmed can still
 be marked cited. `scripts/cl_label_count.py --db <kb.db>` is the operator's read-only count of an instance's labels;
 it says first when the usable labels are under 100.
 
@@ -1261,17 +1385,17 @@ edge by co-activity; the claim path is unchanged: each retrieved claim still fol
 keeping the higher of the edge's weight and the claim's stored weight, so a contradicting move that takes a retrieved
 claim's edge below the claim's own weight is undone, as far as that weight, the next time the claim is retrieved;
 one that leaves the edge at or above that weight stands, as a confirming move does. A later confirmed outcome on that record (`POST /outcome/confirm`
-with `references.lineage_id`, confirming or contradicting) moves each traced edge by `sign x |magnitude| x e`, `e` the
+with `references.lineage_id`, confirming or contradicting, and not `about` the answer alone, which moves nothing: CM-4) moves each traced edge by `sign x |magnitude| x e`, `e` the
 trace's eligibility halved every seven days (a named constant, fitted to nothing; nothing past eight half-lives),
 inside S.2's envelope by S.2's own rules and names: `association` among `movable_classes`, `max_delta`,
 `cumulative_max` over the edge's applied total, the weight clamped to the envelope's floor and ceiling. A confirming
 move forms a missing edge; a contradicting one on a missing edge is refused (`no_edge`); neutral, or an outcome naming
 claims only, moves nothing; an outcome that resolves no claim (its `belief_ids`, or without them the claims its
-record cites) is refused before any move (`no_beliefs_resolved`, recorded as not accepted), and with a `lineage_id`
+record cites), and is not `about` the answer alone, is refused before any move (`no_beliefs_resolved`, recorded as not accepted), and with a `lineage_id`
 its 422 carries `association` with `moved: 0` and `not_moved`.
 Each move, applied or refused, is a row of `association_events`, the ninth governance table, sealed and recomputed
 like the other eight, and the moved edges are persisted when they move; the response to an outcome naming a
-`lineage_id` carries `association` (`traced`, `moved`, `refused`, `skipped_frozen`) and `/cortex/stats.association`
+`lineage_id`, and not `about` the answer alone, carries `association` (`traced`, `moved`, `refused`, `skipped_frozen`) and `/cortex/stats.association`
 the counts. Under the shipped `v0-immovable`
 every move is refused and recorded. **Frozen, nothing is written**: both writers (`AssociationStore.lay_traces`,
 `AssociationStore.move`) ask the freeze first and count what they did not write, and their pairs are the freeze
@@ -1309,14 +1433,25 @@ whether associations should be rows at all is still an open question. Retrieving
 longer earn its own place (B-18); the weight of a pair still rises with what is near, and a row keeps the highest weight it
 was offered at.
 
+**A trial's policy is told as one (CM-5).** An installed policy stays in force until another is installed, and a name is
+used once. A name that starts `acceptance-` is a trial's: `scripts/acceptance_governed_adaptation.py` names its own so.
+`GET /governance/envelope` says whether the one in force is (`trial`), and `/cortex/stats.policy` gives its name (`in_force`),
+whether it is the compiled default, whether it is a trial's, and what it `permits`, and no person. The script says on every
+way out that its trial is still in force, what it permits and what was in force before it, by what it was told where the
+instance answers nothing by then, and puts that policy's content back under a name of its own when a person types `yes`, then
+or later (`--put-back`), unless another policy was installed while the question waited. A name given with `--version` has
+`acceptance-` put before it. Both acts are governance rows, sealed
+as any other. `scripts/unfreeze_decision.py` says what the policy in force permits and what it has moved.
+
 **What an unfreeze leaves to the order of writing (C-48, answered on the rig).** A search takes its share of rows by tier,
-then stored weight, then id, so where more claims match a word than the share holds, and they stand level, the one written
+then what each is worth now, then id (CM-1, above; with the three rollbacks of 1.5.0 set and no floor by tier, then stored
+weight, then id, and many more stand level), so where more claims match a word than the share holds, and they stand level, the one written
 first is taken first. While learning is frozen only a claim that is said again moves up, because the claim path stays on:
 an answer, a person or a seed run that states it once more can raise its weight or its tier. The others beyond the share are not shown.
 Once learning is live the id still chooses among claims that stand level, but which those are moves: each cycle sets the
 tiers by how far a claim has faded since it was last used or first read, and one read out of an answer falls within days, one
 from an outside source within months, a person's in most of a year. So of one kind the longest unused fall first, a claim
-that is used stays, and younger ones come forward. On the rig, with 20 places and a question a
+that is used stays, and younger ones come forward. On the rig, as 1.4.0 searched, with 20 places and a question a
 day: of 100 claims made six hours apart, 15 of the 20 shown gave way to younger ones on the second live day, and the 5 that
 answers use stayed; of 40 claims of one age, which fall together, the same 20 were shown every day. An unfreeze therefore
 changes what is shown from its first cycle, before anything is learned.
@@ -1328,13 +1463,16 @@ its lock (`held_now` in `backend/store_lock.py` asks for it and gives it back at
 not taken for a free one) or something listens where NEXUS serves, and answer in words, exit 0 or 1. The first finds what
 the first live cycle writes by running the product's own four methods on a copy, which it deletes; of a hosted store, which
 is not copied, it counts the pairs that clear and are no association yet. At several levels the second tells no
-association's words, because nothing says at which a pair was said. **Neither unfreezes anything, and no release does.**
+association's words, because nothing says at which a pair was said. Turns that were not given their sources in one way do
+not compare, and 1.5.0 changed that way: where the baseline holds two, the first says not to unfreeze, and where the two
+times differ in it, the second says so and compares neither what was shown nor what was used (CM-2). **Neither unfreezes anything, and no release does.**
 
 **What still stands between CL-4 and being switched on**, after UF-3: (1) learning must be live, which is the operator's
 decision above, because a frozen instance refuses its traces and its moves; (2) an envelope that names `association` among
 its movable classes, installed by a confirmed act, because the shipped one permits nothing and with the switch on nothing
-else moves an edge; (3) reviews that say right or wrong, because they are its only teacher, and the queue on Traces is
-where they are made; (4) three of its own open findings, a move made without the graph's lock, one committed before the
+else moves an edge; (3) outcomes of a size above 0 that say right or wrong and name the record, because they are its only
+teacher, and nothing on the console makes one: what Traces and Ask send has size 0 and moves no weight (BACKLOG CM-B21), and a
+verdict on the answer alone traces nothing (CM-4); (4) three of its own open findings, a move made without the graph's lock, one committed before the
 edge it names is there, and traces that are never pruned; (5) its half-life of seven days, which is fitted to nothing. It
 stays off.
 

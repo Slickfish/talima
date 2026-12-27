@@ -33,8 +33,12 @@ import pytest
 from backend.kb.citation import CITATION_TEST_VERSION
 from tests import _proc
 from tests._tracked import REPO
+from tests import _as_of
 from tests.fixtures import cl_rig, uf_rig
 from tests.test_ui1_traces import act, claim, write
+
+# CM-2 — the days these scripts are read against were lived under 1.4.0's memory, own answers among the sources.
+pytestmark = pytest.mark.memory_as_of("1.4.0")
 
 CROSSED = 300
 
@@ -584,7 +588,8 @@ def test_the_runbook_explains_the_lines_the_scripts_print(lived):
     page = (REPO / "docs" / "OPERATOR_RUNBOOK.md").read_text(encoding="utf-8")
     section = page[page.index("## The unfreeze decision"):]
     section = section[:section.index("\n## ", 5)]
-    printed = " ".join((_run("unfreeze_decision", lived["before"])[1] + _run("unfreeze_after", lived["after"], learning="live")[1]).split())
+    shipped = dict.fromkeys(_as_of.AS_OF["1.4.0"], "")                      # as an operator reads them, at what ships (CM-2)
+    printed = " ".join((_run("unfreeze_decision", lived["before"], **shipped)[1] + _run("unfreeze_after", lived["after"], learning="live", **shipped)[1]).split())
     named = [" ".join(m.split()) for m in re.findall(r"^- \*\*(.+?)\*\*", section, re.M | re.S)]
     assert len(named) >= 12 and [n for n in named if n not in printed] == []
     commands = re.findall(r"^    python scripts/(\w+)\.py", section, re.M)

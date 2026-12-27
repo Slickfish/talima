@@ -37,6 +37,7 @@ under a rule that answers for loopback in general.
 from __future__ import annotations
 
 import _socket
+import re
 import socket
 import sys
 import threading
@@ -64,6 +65,9 @@ ANSWERED = {
     ("route:search_execute", "actions.recorded_get"): "POST /search/execute: a runtime action, recorded",
     ("route:kb_seed_conceptnet", "actions.recorded_get"): "a ConceptNet seed's requests: runtime actions, recorded",
     ("route:kb_seed_wikidata", "actions.recorded_get"): "a Wikidata seed's requests: runtime actions, recorded",
+    ("route:outside_find", "actions.recorded_get"): "a word looked up in Wikidata on a confirm: a runtime action, recorded (CM-6)",
+    ("route:outside_statements", "actions.recorded_get"): "the statements of the match that was picked: the same",
+    ("route:search_engine", "actions.recorded_get"): "whether a search engine is there: a runtime action, recorded, with no words",
     ("cycle", "anchor.stamp"): "anchoring: `block_anchors` is its record (D5)",
     ("turn", "replay_capture._run"): "the record's environment capture: `git`, `nvidia-smi`, once a process",
     ("turn", "replay_capture.nexus_environment"): "the same capture's `uname`, run by the standard library's "
@@ -132,7 +136,7 @@ def _respond(request: httpx.Request) -> httpx.Response:
         body = {"edges": [{"start": {"@id": "/c/en/sleep"}, "end": {"@id": "/c/en/rest"}, "rel": {"@id": "/r/IsA"},
                            "weight": 2.0}]}
     elif "api.php" in url:
-        body = {"search": [{"id": "Q1"}]}
+        body = {"search": [{"id": "Q1", "label": "sleep"}]}
     elif "sparql" in url:
         body = {"results": {"bindings": [{"propLabel": {"value": "instance of"}, "valueLabel": {"value": "habit"}}]}}
     else:
@@ -201,6 +205,16 @@ def _drive(svc, client, bearer) -> dict:
                        ("/kb/seed/conceptnet", {"concepts": ["sleep", "rest"], "confirmed": True}),
                        ("/kb/seed/wikidata", {"concepts": ["sleep"], "confirmed": True})):
         out["statuses"].append((path, client.post(path, headers=bearer, json=body).status_code))
+    # CM-6 — an engine is looked for on this machine and its network alone, which the rig's address is not.
+    away, svc.search_tool.base_url = svc.search_tool.base_url, "http://localhost:8888"
+    out["statuses"].append(("/search/engine", client.post("/search/engine", headers=bearer, json={}).status_code))
+    svc.search_tool.base_url = away
+    # CM-6 — a word looked up, a match picked and a statement kept, each on its own confirm.
+    look = {"word": "sleep"}
+    for path, more in (("/kb/outside/find", {}), ("/kb/outside/statements", {"item": "Q1"}), ("/kb/outside/keep", {"keep": [0]})):
+        resp = client.post(path, headers=bearer, json={**look, **more, "confirmed": True})
+        out["statuses"].append((path, resp.status_code))
+        look = {"look": resp.json().get("look", look.get("look", ""))}
     for _ in range(2):
         out["statuses"].append(("/kairos/cycle", client.post("/kairos/cycle?force_snapshot=false",
                                                              headers=bearer).status_code))
@@ -244,7 +258,8 @@ def _verdict(svc, events, stamps) -> dict:
     """What the trace says: each event not answered for; the recorder's requests against the rows; anchoring's
     requests against its calls."""
     from backend.memory import actions as act
-    recorded = sorted(act.target_of(e["url"]) for e in events if e["kind"] == "http"
+    # CM-6 — a ConceptNet request has its word in the address, and its row says `{word}` there
+    recorded = sorted(re.sub(r"(/c/en/).+", r"\1{word}", act.target_of(e["url"])) for e in events if e["kind"] == "http"
                       and fz.method_of(e["chain"]) == "actions.recorded_get")
     stamped = sum(1 for e in events if e["kind"] == "http" and fz.method_of(e["chain"]) == "anchor.stamp")
     return {"unanswered": unanswered(events), "recorded": recorded, "rows": sorted(t for _k, t in _rows(svc)),

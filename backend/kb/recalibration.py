@@ -300,6 +300,23 @@ class Envelope:
 # exactly: no class may move and the permitted delta is zero.
 DEFAULT_ENVELOPE = Envelope(version="v0-immovable")
 
+# CM-5 — how a trial's policy is named: scripts/acceptance_governed_adaptation.py installs `acceptance-<time>`, and an installed
+# policy stays in force until another is installed. A name that starts so is told as a trial's wherever it is in force.
+TRIAL_PREFIX = "acceptance-"
+
+
+def is_trial(version: "str | None") -> bool:
+    return bool(version) and version.startswith(TRIAL_PREFIX)
+
+
+def permits(policy: dict) -> str:
+    """CM-5 — what a policy (`Envelope.to_dict`) lets move, in words."""
+    classes = policy["movable_classes"]
+    if not policy["max_delta"] or not classes:
+        return "permits no movement at all"
+    most = "with no bound in all" if policy["cumulative_max"] is None else f"{policy['cumulative_max']:g} in all for one claim"
+    return f"permits {policy['max_delta']:g} an act, {most}, of the class{'es' if len(classes) > 1 else ''} {', '.join(classes)}"
+
 
 @dataclass(frozen=True)
 class EnvelopeRecord:
@@ -576,6 +593,18 @@ class RecalibrationStore:
         row = self._envelope_row_in_force()
         return Envelope.from_dict(json.loads(row["policy_json"])) if row \
             else DEFAULT_ENVELOPE
+
+    def policy_in_force(self) -> dict:
+        """CM-5 — the policy in force for a status surface: its name, whether it is the compiled default or a trial's, and what it
+        permits. No actor: who installed it is `/governance/envelope`'s, which is declared per-person."""
+        active, installed = self.active_envelope(), self.installed_envelope_version()
+        trial = is_trial(installed)
+        return {"in_force": active.version, "is_default": installed is None, "trial": trial,
+                "permits": {"max_delta": active.max_delta, "cumulative_max": active.cumulative_max,
+                            "movable_classes": list(active.movable_classes)},
+                "note": ("a trial's policy, still in force: `python scripts/acceptance_governed_adaptation.py --put-back` puts back "
+                         "what was there before it" if trial else
+                         "the compiled default: no weight may move" if installed is None else "installed by a person")}
 
     def _envelope_row_in_force(self):
         return self.conn.execute(

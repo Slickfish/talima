@@ -32,17 +32,19 @@ from scripts._readonly import assert_write_refused, open_read_only, store_line  
 
 def events(db) -> dict:
     """The outcome events as the route recorded them: accepted by direction, and refused. A neutral outcome and a
-    refused one label nothing; they are counted so that the difference is visible."""
-    out = {"confirming": 0, "contradicting": 0, "neutral": 0, "refused": 0, "supersedes": 0}
+    refused one label nothing; they are counted so that the difference is visible. A verdict on a whole answer (CM-4) labels
+    nothing either, whatever it says, and is counted apart from both."""
+    from backend.learn.labels import about_the_answer
+    out = {"confirming": 0, "contradicting": 0, "neutral": 0, "refused": 0, "supersedes": 0,
+           "answers": {"confirming": 0, "contradicting": 0, "neutral": 0}}
     if not db.has_table("outcome_events"):
         return out
-    for row in db.execute("SELECT direction, accepted, COUNT(*) FROM outcome_events "
-                          "GROUP BY direction, accepted").fetchall():
-        direction, accepted, n = row[0], row[1], int(row[2])
+    for row in db.execute("SELECT direction, accepted, references_json FROM outcome_events").fetchall():
+        direction, accepted, verdict = row[0], row[1], about_the_answer(json.loads(row[2] or "{}"))
         if not accepted:
-            out["refused"] += n
-        elif direction in out:
-            out[direction] += n
+            out["refused"] += 1
+        elif direction in out["answers"]:
+            (out["answers"] if verdict else out)[direction] += 1
     out["supersedes"] = int(db.execute("SELECT COUNT(*) FROM outcome_events WHERE accepted = 1 "
                                        "AND recall_count IS NOT NULL").fetchone()[0])
     return out
@@ -71,6 +73,8 @@ def lines(found: dict) -> list:
         f"  outcome labels {c['by_kind']['outcome']} (outcome events accepted: confirming {e['confirming']}, "
         f"contradicting {e['contradicting']}, neutral {e['neutral']} which label nothing; refused {e['refused']} "
         f"which label nothing)",
+        f"  verdicts on whole answers: {e['answers']['confirming']} right, {e['answers']['contradicting']} wrong, "
+        f"{e['answers']['neutral']} not sure. They label no claim",
         f"  supersede labels {c['by_kind']['supersede']} (supersede acts {e['supersedes']})",
         f"  assertion labels {c['by_kind']['assertion']}",
         f"  archival labels {c['by_kind']['archival']} (archived {c['by_label']['archived']}, unarchived "

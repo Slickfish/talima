@@ -113,6 +113,7 @@ def _turn(state, store, lineage, hippocampus, question=f"tell me about python {R
 # 1. The cascade is unchanged with the capture on
 # ---------------------------------------------------------------------------
 
+@pytest.mark.memory_as_of("1.4.0")
 def test_cascade_unchanged_with_capture_on(tmp_path, monkeypatch):
     """CE's rig (2000-character answers, 17 KB lines, 76-character question,
     16 turns: fires at 11–15, every tier) under capture off and on: the same

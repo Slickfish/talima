@@ -66,10 +66,12 @@ ANSWERED = {
     ("scripts/_as.py", "send", "ollama_tokeniser.count", "httpx.post"):
         (1, "a token count (num_predict 0, prompt_eval_count read); no text generated"),
     ("scripts/acceptance_governed_adaptation.py", "import", "httpx"): (1, "NEXUS's own HTTP routes, never a model"),
-    ("scripts/acceptance_governed_adaptation.py", "send", "Runner.post", "self.c.post"):
+    ("scripts/acceptance_governed_adaptation.py", "send", "Runner._sent", "self.c.request"):
         (1, "NEXUS's own HTTP routes; the app's loop takes the model text through reply_stream"),
-    ("scripts/acceptance_governed_adaptation.py", "send", "main", "r.post"):
+    ("scripts/acceptance_governed_adaptation.py", "send", "the_run", "r.post"):
         (4, "the script's own Runner.post, above: NEXUS's routes, never a model"),
+    ("scripts/acceptance_governed_adaptation.py", "send", "put_back", "r.post"):
+        (2, "the same: the policy's route and one idle cycle"),
     ("scripts/citation_judge.py", "import", "backend.providers"):
         (3, "collect_reply, the reply chokepoint, with get_provider and the model map"),
     ("scripts/history_shape_harness.py", "import", "backend.providers"): (1, "the real provider for the loop"),

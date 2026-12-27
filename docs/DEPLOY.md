@@ -17,7 +17,7 @@ suite (`tests/test_w3_deploy.py`, `tests/test_w3_backup.py`,
 | `nexus-ollama` | `ollama` | `internal` only | nothing | uid 10001 |
 | `nexus-api` | `api` | `internal` and `egress` (its model server is on the internet) | nothing | uid 10001 |
 | `ollama` | `ollama` | `internal` and `egress` (its first-start pull) | nothing | the image's default (root) |
-| `searxng` | `search` | `internal` and `egress` | nothing | the image's default |
+| `searxng` | `search` | `internal` and `egress` | nothing | the image's default; compose tells it to give its results as JSON, which NEXUS asks for (`docs/SEARCH_SETUP.md`) |
 | `hosted-t1`, `hosted-t2`, `hosted-t3` | `hosted` | `internal` and `front`, both without a route out | nothing | the Caddy image's default (root), every capability dropped |
 | `nexus-t1`, `nexus-t2`, `nexus-t3` | `hosted` | none of its own: it joins its tester's pod (`hosted-tN`) | nothing | uid 10001 |
 | `postgres` | `hosted` | `internal` only | nothing | the image's default (`postgres`) |

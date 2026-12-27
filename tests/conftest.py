@@ -835,6 +835,36 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "sqlite_only(reason): W3b — a test about SQLite's own behaviour (its SQL as the oracle, "
                    "its files, its barriers), skipped by name under the Postgres fixture")
+    config.addinivalue_line(
+        "markers", "memory_as_of(release): CM-2 — a test held to an earlier release's memory, by its rollbacks "
+                   "(tests/_as_of.py); every other test runs at the defaults that ship")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _memory_as_of_module(request):
+    """CM-2 — a module that says so runs under an earlier release's memory, its own fixtures with it."""
+    from tests import _as_of
+    release = _as_of.named_by(request.node)
+    if release is None:
+        yield
+        return
+    with _as_of.held(release):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _memory_as_of(request):
+    """CM-2 — and so does a test that says so. What a module's own fixtures made was made before a test's mark could hold, so
+    a test that is given one of those has its module marked, or this stops it."""
+    from tests import _as_of
+    release = _as_of.named_by(request.node)
+    if release is None:
+        yield
+        return
+    earlier = _as_of.made_before_it(request)
+    assert not earlier, f"{request.node.nodeid} is given {', '.join(earlier)}, made before its mark held: mark the module (pytestmark)"
+    with _as_of.held(release):
+        yield
 
 
 def pytest_collection_modifyitems(config, items):

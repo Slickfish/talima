@@ -30,7 +30,8 @@ if str(ROOT) not in sys.path:
 from scripts._console import force_utf8_stdio                                      # noqa: E402
 from scripts._env import load_env                                                 # noqa: E402
 from scripts._unfreeze import (DAYS, ENOUGH, GO_BACK, NO, OK, PROCEDURE, UNREADABLE, Refused, _when, associations,  # noqa: E402
-                               by_settings, cannot_open, counted, edges, gate, level_with_another, not_all, of_a_side, one_level, run, told, turns)
+                               by_settings, cannot_open, counted, drawn, edges, gate, level_with_another, not_all, of_a_side, of_the_claims,
+                               one_level, run, told, turns, ways)
 from scripts._readonly import is_url, open_read_only                              # noqa: E402
 from scripts.unit_ledger import _instant, _plain                                  # noqa: E402
 
@@ -67,6 +68,7 @@ def _a_turn(side: dict, what: str) -> float:
 def body(args) -> int:
     from backend import ledger
     from backend.kb.as_of import AsOfRefused
+    from backend.kb.injection import RENDER_SETTING
     from backend.memory.neocortex import DEFAULT_RECURRENCE_THRESHOLD
     from backend.store import as_database
     try:
@@ -83,6 +85,7 @@ def body(args) -> int:
         after = ledger.read(conn, view, since=it["since"], until=it["until"])
         before = ledger.read(conn, view, since=it["after"] - args.days * 86400.0, until=it["since"])
         made, graph, level = written_since(conn, it["after"]), edges(conn), level_with_another(conn)
+        given = [drawn(conn, it["after"] - args.days * 86400.0, it["since"]), drawn(conn, it["since"], it["until"])]
         mixed_before, mixed_after = not_all(seen, True, it["after"] - args.days * 86400.0, it["since"]), not_all(seen, False, it["since"], it["until"])
     finally:
         conn.close()
@@ -111,7 +114,8 @@ def body(args) -> int:
         print(f"      …and {len(made['associations']) - LISTED} more")
     print(f"   words of questions asked often: {made['asked_often']}")
     print(f"   pairs of terms used at all: {graph['used']}, {graph['used_enough']} of them often enough to become an association")
-    print(f"\n4. LEFT TO THE ORDER OF WRITING (C-48): {level[0]} of {level[1]} live claims, level with another in tier and stored weight")
+    claims, held = of_the_claims(level)
+    print(f"\n4. LEFT TO THE ORDER OF WRITING (C-48): {level[0]} of {claims}, level with another in tier and {level[2]}.{held}")
     back, look, few = [], [], []
     if unused:
         back.append(f"{unused} association(s) were made of pairs nobody used {need} times: something other than the count of uses is letting them through")
@@ -125,7 +129,8 @@ def body(args) -> int:
         few.append(f"the time before has {then['judged']} turn(s) whose sources were judged")
     if since["turns"] < ENOUGH:
         few.append(f"the time after has {since['turns']} turn(s)")
-    for what in ("shown", "used") if not few else ():
+    one_way = len(set(given[0]) | set(given[1])) < 2
+    for what in ("shown", "used") if not few and one_way else ():
         if _a_turn(since, what) < FELL * _a_turn(then, what):
             look.append(f"claims {what} fell from {_a_turn(then, what):.2f} a turn to {_a_turn(since, what):.2f}")
     said_of = [(side["wrong"], side["wrong"] + side["right"]) for side in (then, since)]
@@ -143,6 +148,9 @@ def body(args) -> int:
               "it is then the last unfreeze")
     if cannot_open():
         print(f"   {cannot_open()}")
+    if not one_way:
+        print(f"   What was shown and used does not compare: before, {ways(given[0]) or 'none'}; after, {ways(given[1]) or 'none'} ({RENDER_SETTING}; "
+              "1.5.0 changed its default). A fall can be that, and not what learning did. Name fewer --days, so that both are of one way")
     if few:
         print(f"   Too few to compare what was shown and used: {' and '.join(few)}, and {ENOUGH} are needed on each side")
     if min(n for _wrong, n in said_of) < REVIEWS:

@@ -68,6 +68,8 @@ RECALL_PATH = "/belief/{belief_id}/recall"
 # (UI-0): the recall is bound to one level, and says which and what others its
 # set holds; `claim_withheld` joins them on a view below the claim's marking,
 # where `claim` is null (tests/test_ui0_one_level.py). The rows did not change.
+# Version 4 (CM-0): a disposed record's `identity_label` is null, for how its
+# identity was established went with it (tests/test_cm0_small_things.py, A1).
 RECALL_RESPONSE_KEYS_V1 = frozenset({
     "belief_id", "resolved", "claim", "records", "total", "limit", "offset", "sorted_by",
     "read_from", "per_person", "note", "contract_version"})
@@ -424,7 +426,7 @@ def test_recall_response_shape_pinned(fx, tmp_path):
     """The recall response is a contract, and a change to it is a version bump."""
     _svc, client = _client(fx, tmp_path)
     got = client.get(f"/belief/{fx.rev3}/recall?limit=3&offset=2", headers=H).json()
-    assert set(got) == RECALL_RESPONSE_KEYS_V3 and got["contract_version"] == RECALL_CONTRACT_VERSION == 3
+    assert set(got) == RECALL_RESPONSE_KEYS_V3 and got["contract_version"] == RECALL_CONTRACT_VERSION == 4
     assert (got["classification"], got["other_levels"]) == ("not declared", [])
     assert all(set(r) == RECALL_ROW_KEYS_V2 for r in got["records"])
     assert {r["identity_label"] for r in got["records"]} <= RECALL_IDENTITY_LABELS_V2
